@@ -60,8 +60,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -169,7 +170,10 @@ class ExamSideSession(context: Context) {
 
     internal fun release(token: Int) {
         if (token != 0 && hostToken == token) {
-            (webView?.parent as? ViewGroup)?.removeView(webView)
+            val wv = webView ?: return
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            // Halt Chromium JS timers & rendering immediately when ExamSIDE is closed/hidden.
+            wv.onPause()
         }
     }
 
@@ -340,8 +344,8 @@ class ExamSideSession(context: Context) {
 
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                progress = newProgress
-                if (newProgress >= 100) loading = false
+                if (newProgress != progress && (loading || newProgress >= 100)) progress = newProgress
+                if (newProgress >= 100 && loading) loading = false
             }
 
             override fun onReceivedTitle(view: WebView?, newTitle: String?) {
@@ -803,21 +807,15 @@ internal fun ExamSidePane(
         }
 
         // Hairline separator with slim loading / download progress bar overlaid along its edge.
-        Box(Modifier.fillMaxWidth().height(2.dp).background(palette.border.toComposeColor().copy(alpha = 0.65f))) {
-            if (session.downloading) {
-                val pulse by rememberInfiniteTransition(label = "examPdfPulse").animateFloat(
-                    initialValue = 0.35f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-                    label = "examPdfAlpha",
-                )
-                Box(Modifier.fillMaxSize().alpha(pulse).background(palette.accent.toComposeColor()))
-            } else if (session.loading) {
-                val target = (session.progress / 100f).coerceIn(0.08f, 1f)
-                val fraction by animateFloatAsState(target, tween(160), label = "examProgress")
-                Box(Modifier.fillMaxWidth(fraction).height(2.dp).background(palette.accent.toComposeColor()))
-            }
-        }
+        // Isolated into its own composable + drawBehind so progress/pulse updates never recompose
+        // or relayout the rest of ExamSidePane or allocate an offscreen alpha layer.
+        ExamSideProgressBar(
+            downloading = { session.downloading },
+            loading = { session.loading },
+            progress = { session.progress },
+            trackColor = palette.border.toComposeColor().copy(alpha = 0.65f),
+            barColor = palette.accent.toComposeColor(),
+        )
 
         Box(Modifier.weight(1f).fillMaxWidth().background(palette.desk.toComposeColor())) {
             if (mounted && (session.webViewAlive || session.errorText == null)) {
@@ -844,6 +842,45 @@ internal fun ExamSidePane(
             }
         }
     }
+}
+
+@Composable
+private fun ExamSideProgressBar(
+    downloading: () -> Boolean,
+    loading: () -> Boolean,
+    progress: () -> Int,
+    trackColor: Color,
+    barColor: Color,
+) {
+    val isDownloading = downloading()
+    val isLoading = !isDownloading && loading()
+    val pulseState = if (isDownloading) {
+        rememberInfiniteTransition(label = "examPdfPulse").animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "examPdfAlpha",
+        )
+    } else {
+        null
+    }
+    val fractionState = if (isLoading) {
+        animateFloatAsState((progress() / 100f).coerceIn(0.08f, 1f), tween(160), label = "examProgress")
+    } else {
+        null
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .drawBehind {
+                drawRect(trackColor)
+                when {
+                    pulseState != null -> drawRect(barColor, alpha = pulseState.value)
+                    fractionState != null -> drawRect(barColor, size = Size(size.width * fractionState.value, size.height))
+                }
+            },
+    )
 }
 
 @Composable

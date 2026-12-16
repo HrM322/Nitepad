@@ -17,15 +17,19 @@ EXPECTED_ABIS=""
 SIGNED=false
 EXPECTED_SHA256=""
 ALLOW_DEBUGGABLE=false
+EXPECT_PROFILE=false
+EXPECTED_LABEL=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --package) EXPECTED_PKG="$2"; shift 2 ;;
     --version-code) EXPECTED_VC="$2"; shift 2 ;;
     --abis) EXPECTED_ABIS="$2"; shift 2 ;;
+    --label) EXPECTED_LABEL="$2"; shift 2 ;;
     --signed) SIGNED=true; shift ;;
     --expected-sha256) EXPECTED_SHA256="$(echo "$2" | tr '[:upper:]' '[:lower:]' | tr -d ':')"; shift 2 ;;
     --allow-debuggable) ALLOW_DEBUGGABLE=true; shift ;;
+    --expect-profile) EXPECT_PROFILE=true; shift ;;
     *) echo "::error::Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -136,6 +140,7 @@ ABIS=$(echo "$BADGING" | sed -n "s/^native-code: //p" | tr -d "'" | tr ' ' '\n' 
 
 [ -z "$EXPECTED_PKG" ] || [ "$PKG" = "$EXPECTED_PKG" ] || fail "package=$PKG expected=$EXPECTED_PKG"
 [ -z "$EXPECTED_VC" ] || [ "$VC" = "$EXPECTED_VC" ] || fail "versionCode=$VC expected=$EXPECTED_VC"
+[ -z "$EXPECTED_LABEL" ] || [ "$LABEL" = "$EXPECTED_LABEL" ] || fail "label=$LABEL expected=$EXPECTED_LABEL"
 [ -n "$MIN_SDK" ] && [ "$MIN_SDK" -eq 26 ] || fail "minSdk=$MIN_SDK expected=26"
 [ -n "$TGT_SDK" ] && [ "$TGT_SDK" -eq 36 ] || fail "targetSdk=$TGT_SDK expected=36"
 
@@ -258,9 +263,14 @@ PY
   fi
 fi
 
+HAS_PROF=$(python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); print("yes" if "assets/dexopt/baseline.prof" in z.namelist() else "no")' "$APK")
+if [ "$EXPECT_PROFILE" = true ] && [ "$HAS_PROF" != "yes" ]; then
+  fail "missing assets/dexopt/baseline.prof (ART baseline profile)"
+fi
+
 if [ ${#FAILS[@]} -gt 0 ]; then
   exit 1
 fi
 
 MB=$(python3 -c "print(f'{$SIZE/1048576:.1f} MB')")
-echo "::notice::VERIFIED $NAME | $MB ($SIZE B) | pkg=$PKG | v=$VN ($VC) | label=$LABEL | sdk=$MIN_SDK..$TGT_SDK | abis=$ABIS | $SIG_SUMMARY | elf=$ELF_STATUS | zipalign=ok"
+echo "::notice::VERIFIED $NAME | $MB ($SIZE B) | pkg=$PKG | v=$VN ($VC) | label=$LABEL | sdk=$MIN_SDK..$TGT_SDK | abis=$ABIS | $SIG_SUMMARY | elf=$ELF_STATUS | prof=$HAS_PROF | zipalign=ok"

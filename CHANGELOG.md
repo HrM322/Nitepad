@@ -2,6 +2,27 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.0.0] - 2026-12-16
+
+### Added
+- **ART baseline profile & high refresh rate** — Added `androidx.profileinstaller:1.4.1` and opt-in `-PincludeArtProfile=true` (enabled in CI releases; off by default so `./gradlew :app:assembleRelease` remains reproducible for F-Droid) to ship the merged `assets/dexopt/baseline.prof` for AOT Compose compilation. Added `enableHighRefreshRate()` in `EditorActivity` to prefer the highest refresh-rate display mode (90/120/144 Hz) matching the current physical resolution.
+- **Expanded repository visual gallery** — Added 5 new dark-mode 8-bit PNG showcases: `docs/previews/infinite-canvas.png`, `docs/previews/templates-and-covers.png`, `docs/previews/rich-blocks-and-code.png`, `docs/previews/spotify-lockscreen.png`, and `docs/assets/architecture-overview.png`, displayed in a visible 2-column gallery in `README.md`.
+- **APK verification checks** — Extended `tools/verify-apk.sh` with `--label` (verifies `application-label:` matches `Nitepad`) and `--expect-profile` (verifies `assets/dexopt/baseline.prof` is packaged).
+
+### Changed
+- **Unified official app identity (`Nitepad` / `com.nitepad`)** — Removed the separate `dev` build type (`com.nitepad.dev` / **Nitepad Dev**) and `app/src/{dev,debug}/` label overrides so there is a single R8-optimized release app named **Nitepad** (`com.nitepad`). Added opt-in `-PusePublicSigning=true` to fall back to the consistent public keystore (`app/signing/dev-public.p12`, v2 + v3) in CI when private `KEYSTORE_*` secrets are absent, while keeping bare `./gradlew :app:assembleRelease` strictly unsigned for F-Droid.
+- **Simplified CI & release pipeline** — Consolidated `.github/workflows/android-release.yml` into a single `build-apk` job publishing `nitepad-1.0.0-{arm64-v8a,armeabi-v7a,x86_64,universal}.apk` + `SHA256SUMS.txt` as the latest full GitHub Release, and stripped `android.util.Log.v`/`d` calls in R8 release builds.
+- **Smoothness & lag fixes**:
+  - Moved `FontCatalog.init`, `TemplateLibrary.init`, `AudioPlayback.init`, and `AudioRecording.init` off the main thread onto `Dispatchers.IO` before `compose()`.
+  - Extracted `CompanionSplitLayout` + `CompanionSplitState` using a custom Compose `Layout` measure pass so dragging the split-screen divider performs zero recompositions; annotated `PaneActions` `@Immutable` and memoized it with `remember`.
+  - Skipped drawing `Backstage` via `drawWithContent` while completely occluded by an open note (preserving scroll state without overdraw).
+  - Offloaded Spotify `CookieManager.getCookie` (2-second cooldown + `force` on auth/popup completion) and `flush()` to `Dispatchers.IO`, deduplicated `SpotifyPlaybackService.update` via `lastNotifiedTitle`, skipped redundant `progress` state writes, and configured `setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, !backgroundPlayback)`.
+  - Removed `.alpha(0f)` offscreen layer from parked `SpotifyKeepAliveHost` (adding `.clipToBounds()`), and extracted `SpotifyProgressBar` / `ExamSideProgressBar` into isolated `drawBehind` composables.
+  - Updated `ExamSideSession.release` to call `webView.onPause()` immediately when closed/hidden, and skipped redundant `progress` writes.
+  - Guarded Liquid Glass `moved++` invalidations in `GlassBackdrop` and `GlassSurface` so they only increment when `positionInWindow()` or `size` actually change, and reused cached `Outline`/`Path` and `RuntimeShader` objects across draws.
+- **Upgrading note** — Because `v0.9.13` shipped under an ephemeral CI debug key and `v0.9.15` used `com.nitepad.dev`, upgrading to `v1.0.0` is a one-time backup + install + uninstall of the older preview. Future releases from `v1.0.0` onward update in place.
+- Bumped version to `1.0.0` (`versionCode = 77`).
+
 ## [0.9.15] - 2026-12-16
 
 ### Added

@@ -9,37 +9,44 @@
 ## Build commands
 
 ```bash
-# 1. Run JVM unit tests & compile dev Kotlin
-./gradlew :app:testDebugUnitTest :app:compileDevKotlin
+# 1. Run JVM unit tests & compile Release Kotlin
+./gradlew :app:testDebugUnitTest :app:compileReleaseKotlin
 
-# 2. Build optimized, dev-signed APKs (com.nitepad.dev — ready to install)
-./gradlew :app:assembleDev -PsplitApks=true
+# 2. Build ready-to-install per-ABI + universal release APKs (matches CI without private secrets)
+./gradlew :app:assembleRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
-# 3. Build single reproducible universal release APK (com.nitepad — matches F-Droid)
+# 3. Build single reproducible unsigned universal release APK (com.nitepad — matches F-Droid)
 ./gradlew :app:assembleRelease
 
-# 4. Build per-ABI + universal release APKs (all share the same versionCode)
-./gradlew :app:assembleRelease -PsplitApks=true
+# 4. Build per-ABI + universal release APKs with your private keystore.properties
+./gradlew :app:assembleRelease -PsplitApks=true -PincludeArtProfile=true
 
 # 5. Build debug APK (com.nitepad.debug)
 ./gradlew :app:assembleDebug
 ```
 
+### Optional Gradle properties
+
+| Property | Default | Effect |
+| --- | :---: | --- |
+| `-PsplitApks=true` | `false` | Emits `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal` APKs sharing the same `versionCode`. |
+| `-PincludeArtProfile=true` | `false` | Enables AGP's ART baseline profile merge (`assets/dexopt/baseline.prof`) for faster AOT Compose startup and scrolling. Kept off by default so bare `assembleRelease` stays deterministic for F-Droid. |
+| `-PusePublicSigning=true` | `false` | Signs `release` with the consistent public fallback keystore (`app/signing/dev-public.p12`) when no private `keystore.properties` is provided. |
+
 > **Why all ABI splits share one `versionCode`:** On GitHub Releases, keeping the same `versionCode` across `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal` lets users switch freely between a single-ABI APK and the universal APK without triggering `INSTALL_FAILED_VERSION_DOWNGRADE`.
 
-## Signing channels
+## Build types & signing
 
-Nitepad defines three Gradle build types:
+Nitepad defines two Gradle build types:
 
 | Build type | Application ID | Launcher name | Optimized (R8) | Keystore |
 | --- | --- | --- | :---: | --- |
-| `release` | `com.nitepad` | Nitepad | Yes | Private (`keystore.properties` / GitHub Secrets); otherwise unsigned |
-| `dev` | `com.nitepad.dev` | Nitepad Dev | Yes | Public `app/signing/dev-public.p12` (consistent across CI runs) |
-| `debug` | `com.nitepad.debug` | Nitepad Debug | No | Public `app/signing/dev-public.p12` (when present) |
+| `release` | `com.nitepad` | **Nitepad** | Yes | Private (`keystore.properties` / GitHub Secrets); public `app/signing/dev-public.p12` only with `-PusePublicSigning=true`; otherwise unsigned |
+| `debug` | `com.nitepad.debug` | Nitepad | No | Public `app/signing/dev-public.p12` (when present) |
 
 All signing configs explicitly enable **APK Signature Scheme v2 + v3** (v1/v4 disabled; `minSdk 26` / Android 8.0+ always supports v2+, and `targetSdk >= 30` strictly requires it).
 
-### Setting up private production release signing (`com.nitepad`)
+### Setting up private release signing (`com.nitepad`)
 
 1. Generate a private PKCS#12/JKS keystore once (store it safely **outside** Git):
    ```bash
@@ -54,35 +61,37 @@ All signing configs explicitly enable **APK Signature Scheme v2 + v3** (v1/v4 di
    - `KEY_ALIAS`
    - `KEY_PASSWORD`
 
-   Once set, CI automatically switches from publishing `*-dev.apk` + `release-unsigned.apk` to publishing privately signed `*-release.apk` builds (`com.nitepad`).
+   Once set, CI automatically signs `com.nitepad` with your private key instead of passing `-PusePublicSigning=true`. *(Note: switching from the public fallback key to a new private key requires a one-time uninstall/reinstall on existing devices.)*
 
 ## Verifying an APK
 
 CI runs `tools/verify-apk.sh` on every generated APK before uploading. You can run it locally too:
 
 ```bash
-tools/verify-apk.sh app/build/outputs/apk/dev/app-arm64-v8a-dev.apk \
-  --package com.nitepad.dev \
-  --version-code 76 \
+tools/verify-apk.sh app/build/outputs/apk/release/app-arm64-v8a-release.apk \
+  --package com.nitepad \
+  --label Nitepad \
+  --version-code 77 \
   --abis arm64-v8a \
   --signed \
+  --expect-profile \
   --expected-sha256 4297ebd20ea95d3a82cb4dd0231a3d4dc8ba74de380f503c260c465a551e2d4c
 ```
 
 It checks:
-- ZIP integrity (`testzip`), absence of duplicate entries, and presence of `AndroidManifest.xml`, `resources.arsc`, and `classes.dex`
+- ZIP integrity (`testzip`), absence of duplicate entries, and presence of `AndroidManifest.xml`, `resources.arsc`, `classes.dex`, and (with `--expect-profile`) `assets/dexopt/baseline.prof`
 - `resources.arsc` stored uncompressed (required for `targetSdk >= 30`)
 - `zipalign -c -p 4` alignment
-- `aapt2` badging & manifest XML tree (`package`, `versionCode`, `minSdk = 26`, `targetSdk = 36`, not `debuggable`, not `testOnly`, `launchable-activity`, `FileProvider`/`AppStorageDocumentsProvider` authorities, `android:exported` on every component with an `intent-filter`, and matching `native-code` ABIs)
+- `aapt2` badging & manifest XML tree (`package`, `application-label`, `versionCode`, `minSdk = 26`, `targetSdk = 36`, not `debuggable`, not `testOnly`, `MAIN`/`LAUNCHER` activity or alias, `FileProvider`/`AppStorageDocumentsProvider` authorities, `android:exported` on every component with an `intent-filter`, and matching `native-code` ABIs)
 - 16 KB ELF `PT_LOAD` segment alignment (`p_align >= 16384`) on all 64-bit `.so` files
 - `apksigner verify --verbose --print-certs` confirming v2 + v3, single signer, and matching certificate SHA-256
 
 ## Troubleshooting APK installation
 
 - **"App not installed as package appears to be invalid":**
-  1. Make sure you did **not** download `*-release-unsigned.apk` (unsigned APKs cannot be installed without signing via `apksigner`). Download **`nitepad-<version>-arm64-v8a-dev.apk`** (or `universal-dev.apk`) instead.
+  1. Download **`nitepad-<version>-arm64-v8a.apk`** (or `universal.apk`) directly from the latest [GitHub Release](https://github.com/HrM322/Nitepad/releases/latest).
   2. Verify the download completed cleanly by comparing against **`SHA256SUMS.txt`** (`sha256sum -c SHA256SUMS.txt`).
   3. Confirm your device matches the APK ABI (`arm64-v8a` for most modern phones/tablets; `universal` if unsure) and runs **Android 8.0 or newer**.
   4. If installing from a PC, run `adb install -r nitepad-*.apk` to print the exact `INSTALL_FAILED_*` / `INSTALL_PARSE_FAILED_*` code.
-- **"Package conflicts with an existing package":**
-  - Releases `v0.9.13` and `v0.9.14` shipped `debug` APKs (`com.nitepad.debug`) signed with an ephemeral per-run key. Starting in `v0.9.15`, `dev` APKs use `com.nitepad.dev` (**Nitepad Dev**) with a **consistent** public dev key, so they install cleanly side by side without conflicting — and all future `dev` updates install right on top.
+- **"Package conflicts with an existing package" (upgrading from `v0.9.13` / `v0.9.15`):**
+  - `v0.9.13` shipped under an ephemeral per-run debug key (`com.nitepad.debug`) and `v0.9.15` used `com.nitepad.dev` (`Nitepad Dev`). Starting in `v1.0.0`, Nitepad is unified as **`com.nitepad`** (**Nitepad**). Back up your notes, install `v1.0.0`, copy your files across, and uninstall the older preview once. Every future release updates cleanly in place.

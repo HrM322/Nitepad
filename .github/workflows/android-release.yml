@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional tag (e.g. v0.9.15) to publish a GitHub Release from this run"
+        description: "Optional tag (e.g. v1.0.0) to publish a GitHub Release from this run"
         required: false
         type: string
       prerelease:
@@ -27,7 +27,7 @@ permissions:
 
 env:
   GRADLE_OPTS_CI: "-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
-  DEV_CERT_SHA256: "4297ebd20ea95d3a82cb4dd0231a3d4dc8ba74de380f503c260c465a551e2d4c"
+  PUBLIC_CERT_SHA256: "4297ebd20ea95d3a82cb4dd0231a3d4dc8ba74de380f503c260c465a551e2d4c"
 
 jobs:
   test:
@@ -57,10 +57,10 @@ jobs:
           echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
 
-      - name: Run JVM unit tests & compile Dev Kotlin
+      - name: Run JVM unit tests & compile Release Kotlin
         run: |
           set -o pipefail
-          if ! ./gradlew :app:testDebugUnitTest :app:compileDevKotlin --no-daemon --console=plain \
+          if ! ./gradlew :app:testDebugUnitTest :app:compileReleaseKotlin --no-daemon --console=plain \
               "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}" 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"; then
             python3 - "$RUNNER_TEMP/gradle-test.log" <<'PY'
           import re, sys
@@ -71,7 +71,6 @@ jobs:
                   picked.append(line.strip())
               elif line.strip() == "* What went wrong:":
                   picked.extend(l.strip() for l in lines[idx:idx+6] if l.strip())
-          # Deduplicate preserving order
           seen, uniq = set(), []
           for p in picked:
               if p not in seen:
@@ -156,7 +155,7 @@ jobs:
           errs = [x for x in items if x[0] == "Error"]
           warns = [x for x in items if x[0] == "Warning"]
           print(f"::notice::Lint summary (rc={sys.argv[2]}): {len(fatals)} fatal, {len(errs)} error, {len(warns)} warning")
-          for sev, iid, where, msg in (fatals + errs)[:15]:
+          for sev, iid, where, msg in (fatals + errs)[:10]:
               where = where.split("/Nitepad/")[-1]
               msg = msg.replace("\n", " ").replace("%", "%25")[:220]
               print(f"::warning::[Lint {sev} {iid}] {where} - {msg}")
@@ -167,15 +166,11 @@ jobs:
           fi
 
   build-apk:
-    name: Build & verify ${{ matrix.variant }} APK
+    name: Build & verify release APKs
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [dev, release]
     steps:
       - uses: actions/checkout@v7
 
@@ -195,9 +190,8 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
           "$SDKM" --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
-      - name: Configure release signing (when repository secrets are set)
+      - name: Configure release signing
         id: signing
-        if: matrix.variant == 'release'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -212,25 +206,24 @@ jobs:
           keyAlias=$KEY_ALIAS
           keyPassword=$KEY_PASSWORD
           EOF
-            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "mode=private" >> "$GITHUB_OUTPUT"
           else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "mode=public" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Assemble ${{ matrix.variant }} APK
+      - name: Assemble release APKs (per-ABI + universal, ART baseline profile)
         run: |
           set -o pipefail
-          ARGS=(--no-daemon --console=plain "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}")
-          if [ "${{ matrix.variant }}" = "dev" ]; then
-            TASK=":app:assembleDev"
-            ARGS+=(-PsplitApks=true)
-          else
-            TASK=":app:assembleRelease"
-            if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
-              ARGS+=(-PsplitApks=true)
-            fi
+          ARGS=(
+            --no-daemon --console=plain
+            "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}"
+            -PsplitApks=true
+            -PincludeArtProfile=true
+          )
+          if [ "${{ steps.signing.outputs.mode }}" = "public" ]; then
+            ARGS+=(-PusePublicSigning=true)
           fi
-          if ! ./gradlew "$TASK" "${ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
+          if ! ./gradlew :app:assembleRelease "${ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
             python3 - "$RUNNER_TEMP/gradle-build.log" <<'PY'
           import re, sys
           lines = open(sys.argv[1], errors="replace").read().splitlines()
@@ -260,60 +253,41 @@ jobs:
           chmod +x tools/verify-apk.sh
           V="${{ needs.test.outputs.version_name }}"
           C="${{ needs.test.outputs.version_code }}"
-          VARIANT="${{ matrix.variant }}"
-          OUT="app/build/outputs/apk/${VARIANT}"
+          MODE="${{ steps.signing.outputs.mode }}"
+          OUT="app/build/outputs/apk/release"
           ls -lh "$OUT/"
+          echo "$MODE" > dist/.signing-mode
 
-          if [ "$VARIANT" = "dev" ]; then
-            for ABI in arm64-v8a armeabi-v7a x86_64 universal; do
-              SRC="$OUT/app-${ABI}-dev.apk"
-              DST="dist/nitepad-${V}-${ABI}-dev.apk"
-              [ -f "$SRC" ] || { echo "::error::Missing $SRC (found: $(ls "$OUT"))"; exit 1; }
-              cp "$SRC" "$DST"
-              EXP_ABIS="$ABI"
-              [ "$ABI" = "universal" ] && EXP_ABIS="arm64-v8a,armeabi-v7a,x86_64"
-              tools/verify-apk.sh "$DST" \
-                --package com.nitepad.dev \
-                --version-code "$C" \
-                --abis "$EXP_ABIS" \
-                --signed \
-                --expected-sha256 "$DEV_CERT_SHA256"
-            done
-          elif [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
-            echo "signed" > dist/.signed
-            for ABI in arm64-v8a armeabi-v7a x86_64 universal; do
-              SRC="$OUT/app-${ABI}-release.apk"
-              DST="dist/nitepad-${V}-${ABI}-release.apk"
-              [ -f "$SRC" ] || { echo "::error::Missing $SRC (found: $(ls "$OUT"))"; exit 1; }
-              cp "$SRC" "$DST"
-              EXP_ABIS="$ABI"
-              [ "$ABI" = "universal" ] && EXP_ABIS="arm64-v8a,armeabi-v7a,x86_64"
-              tools/verify-apk.sh "$DST" \
-                --package com.nitepad \
-                --version-code "$C" \
-                --abis "$EXP_ABIS" \
-                --signed
-            done
-          else
-            SRC="$OUT/app-release-unsigned.apk"
-            DST="dist/nitepad-${V}-universal-release-unsigned.apk"
+          for ABI in arm64-v8a armeabi-v7a x86_64 universal; do
+            SRC="$OUT/app-${ABI}-release.apk"
+            DST="dist/nitepad-${V}-${ABI}.apk"
             [ -f "$SRC" ] || { echo "::error::Missing $SRC (found: $(ls "$OUT"))"; exit 1; }
             cp "$SRC" "$DST"
-            tools/verify-apk.sh "$DST" \
-              --package com.nitepad \
-              --version-code "$C" \
-              --abis "arm64-v8a,armeabi-v7a,x86_64"
-          fi
+            EXP_ABIS="$ABI"
+            [ "$ABI" = "universal" ] && EXP_ABIS="arm64-v8a,armeabi-v7a,x86_64"
+            VARGS=(
+              --package com.nitepad
+              --label Nitepad
+              --version-code "$C"
+              --abis "$EXP_ABIS"
+              --signed
+              --expect-profile
+            )
+            if [ "$MODE" = "public" ]; then
+              VARGS+=(--expected-sha256 "$PUBLIC_CERT_SHA256")
+            fi
+            tools/verify-apk.sh "$DST" "${VARGS[@]}"
+          done
           ls -lh dist/
 
       - name: Clean up temporary keystore
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/release.jks"
 
-      - name: Upload ${{ matrix.variant }} APK artifact
+      - name: Upload release APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: apk-${{ matrix.variant }}
+          name: apk-release
           path: dist/
           include-hidden-files: true
 
@@ -330,18 +304,14 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          pattern: apk-*
+          name: apk-release
           path: dist
-          merge-multiple: true
 
       - name: Generate checksums & combined artifact
         run: |
-          if [ -f dist/.signed ]; then
-            echo "signed=true" >> "$GITHUB_ENV"
-            rm -f dist/.signed dist/*-dev.apk
-          else
-            echo "signed=false" >> "$GITHUB_ENV"
-          fi
+          MODE=$(cat dist/.signing-mode 2>/dev/null || echo "public")
+          echo "SIGNING_MODE=$MODE" >> "$GITHUB_ENV"
+          rm -f dist/.signing-mode
           (cd dist && LC_ALL=C sha256sum *.apk > SHA256SUMS.txt)
           ls -lh dist/
           cat dist/SHA256SUMS.txt
@@ -370,42 +340,45 @@ jobs:
           ## Nitepad ${TAG} (versionCode ${C})
 
           ### Which APK should I download?
-          EOF
-            if [ "$signed" = "true" ]; then
-              cat >> "$out" <<EOF
           | File | Device | Notes |
           | --- | --- | --- |
-          | \`nitepad-${V}-arm64-v8a-release.apk\` | **Most Android phones & tablets (64-bit ARM)** | **Recommended** — smallest download |
-          | \`nitepad-${V}-universal-release.apk\` | Any supported Android device | All ABIs bundled in one APK |
-          | \`nitepad-${V}-armeabi-v7a-release.apk\` | Older 32-bit ARM phones | Smaller download for 32-bit ARM |
-          | \`nitepad-${V}-x86_64-release.apk\` | Chromebooks / x86_64 emulators | 64-bit x86 |
+          | \`nitepad-${V}-arm64-v8a.apk\` | **Most Android phones & tablets (64-bit ARM)** | **Recommended** — smallest download, ready to install |
+          | \`nitepad-${V}-universal.apk\` | Any supported Android device | All ABIs bundled in one APK |
+          | \`nitepad-${V}-armeabi-v7a.apk\` | Older 32-bit ARM phones | Smaller download for 32-bit ARM |
+          | \`nitepad-${V}-x86_64.apk\` | Chromebooks / x86_64 emulators | 64-bit x86 |
           | \`SHA256SUMS.txt\` | Verification | SHA-256 checksums for every APK |
 
-          Signed with the repository release keystore (\`com.nitepad\`, APK Signature Scheme v2 + v3).
+          App name: **Nitepad** · Package ID: \`com.nitepad\` · Android 8.0+ (API 26–36) · R8-optimized with bundled ART baseline profile.
+
+          ### Upgrading from earlier previews (\`v0.9.13\` / \`v0.9.15\`)
+          - \`v1.0.0\` unifies the app back to the single official **Nitepad** (\`com.nitepad\`) — no more \`Nitepad Dev\` name or separate duplicate app going forward.
+          - Because \`v0.9.13\` used a one-time temporary CI debug key (which Android cannot overwrite directly) and \`v0.9.15\` used \`com.nitepad.dev\`, this is a **one-time switch**:
+            1. Export/back up any notes or settings you want to keep from the older install.
+            2. Install **Nitepad ${TAG}** (you can install it first while copying notes over via Files / backup ZIP).
+            3. Uninstall the old \`v0.9.13\` / \`Nitepad Dev\` app once you confirm everything is moved.
+          - Starting from \`v1.0.0\`, every future release updates cleanly **in place** as the same **Nitepad** app.
+          EOF
+
+            if [ "$SIGNING_MODE" = "private" ]; then
+              cat >> "$out" <<EOF
+
+          > **Signing:** Signed with the repository's private release keystore (\`com.nitepad\`, APK Signature Scheme v2 + v3).
           EOF
             else
               cat >> "$out" <<EOF
-          | File | Device | Notes |
-          | --- | --- | --- |
-          | \`nitepad-${V}-arm64-v8a-dev.apk\` | **Most Android phones & tablets (64-bit ARM)** | **Recommended** — ready to install, R8-optimized |
-          | \`nitepad-${V}-universal-dev.apk\` | Any supported Android device | Ready to install, all ABIs bundled |
-          | \`nitepad-${V}-armeabi-v7a-dev.apk\` | Older 32-bit ARM phones | Ready to install |
-          | \`nitepad-${V}-x86_64-dev.apk\` | Chromebooks / x86_64 emulators | Ready to install |
-          | \`nitepad-${V}-universal-release-unsigned.apk\` | F-Droid / self-signing only | **Unsigned** \`com.nitepad\` — sign with \`apksigner\` before installing |
-          | \`SHA256SUMS.txt\` | Verification | SHA-256 checksums for every APK |
 
-          > **Signing note:** The \`*-dev.apk\` builds (\`com.nitepad.dev\`, launcher name **Nitepad Dev**) are release-optimized (R8-minified, non-debuggable, v2 + v3 signed) with the repository's **consistent public dev key** (SHA-256 \`42:97:EB:D2:0E:A9:5D:3A:82:CB:4D:D0:23:1A:3D:4D:C8:BA:74:DE:38:0F:50:3C:26:0C:46:5A:55:1E:2D:4C\`) so future \`dev\` updates install cleanly without signature conflicts — and they install **side by side** with older \`v0.9.13\`/\`v0.9.14\` \`debug\` builds (\`com.nitepad.debug\`). To publish privately signed \`com.nitepad\` release APKs instead, configure \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, and \`KEY_PASSWORD\` (see [\`docs/building.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/building.md)).
+          > **Signing note:** Signed (APK Signature Scheme v2 + v3) with the repository's consistent public release keystore (\`app/signing/dev-public.p12\`, SHA-256 \`42:97:EB:D2:0E:A9:5D:3A:82:CB:4D:D0:23:1A:3D:4D:C8:BA:74:DE:38:0F:50:3C:26:0C:46:5A:55:1E:2D:4C\`) because private \`KEYSTORE_*\` secrets are not yet configured. **Only download APKs directly from this repository's GitHub Releases** and verify against \`SHA256SUMS.txt\`. See [\`docs/building.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/building.md) to switch to a private keystore later.
           EOF
             fi
 
             cat >> "$out" <<EOF
 
           ### Highlights
-          - **Fixed APK packaging & verification** — Release-optimized, per-ABI (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`, \`universal\`) APKs sharing the same \`versionCode\` (no downgrade error when switching ABIs), explicit v2 + v3 signing, stable public dev keystore (no more ephemeral-key conflicts between CI runs), and automated \`tools/verify-apk.sh\` checks (ZIP integrity, uncompressed \`resources.arsc\`, \`zipalign\`, \`aapt2\` manifest/provider/exported rules, 16 KB ELF alignment, and \`apksigner verify\`).
-          - **Built-in Spotify with login & background playback** — \`open.spotify.com\` (Made For You) in Home and split-screen beside notes, direct **Log in** button (now visible down to \`340.dp\`), in-app \`window.open\` OAuth popup, sign-in tip banner, ExamSIDE-safe **Sign out**, smart \`mediaPlayback\` foreground notification (starts when a track plays or on pause, with **Play / Pause**, **Next**, and **Stop**), and a live green indicator dot on the editor toolbar headphones button while running in the background. See [\`docs/spotify.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/spotify.md).
-          - **WebView crash hardening** — Both Spotify and ExamSIDE now handle \`onRenderProcessGone\` and missing/updating Android System WebView gracefully with a **Retry** / **Open in browser** overlay instead of crashing.
-          - **Built-in ExamSIDE** — Embedded \`questions.examside.com\` browser with split-screen docking, night invert, and direct PDF import.
-          - **Repository organization** — Split \`SpotifySession.kt\` out of \`SpotifyPane.kt\`, added \`docs/building.md\`, \`docs/README.md\`, \`tools/README.md\`, \`tools/verify-apk.sh\`, \`app/signing/\`, \`keystore.properties.example\`, \`SECURITY.md\`, and \`.github/dependabot.yml\`.
+          - **Unified final app identity** — Single **Nitepad** (\`com.nitepad\`) APK channel with R8 minification, resource shrinking, per-ABI + universal splits sharing \`versionCode ${C}\`, and explicit v2 + v3 signing.
+          - **Major smoothness & lag fixes** — Enabled the merged ART baseline profile (\`assets/dexopt/baseline.prof\`) + \`androidx.profileinstaller\` for ahead-of-time Compose compilation; requested native high refresh rate (90/120/144 Hz at the same physical resolution); moved startup font/template/audio disk init off the main thread; isolated companion split-screen resizing into a custom \`Layout\` pass and stabilized \`PaneActions\` to eliminate drag recompositions; skipped drawing \`Backstage\` while occluded by an open note; moved Spotify \`CookieManager\` IPC off the main thread and deduplicated notification/progress updates; removed full-screen \`alpha(0f)\` offscreen layer from parked Spotify playback; isolated WebView progress bars into \`drawBehind\`; paused ExamSIDE's \`WebView\` immediately when closed or backgrounded; and optimized Liquid Glass layout-change checks and \`Path\`/\`RuntimeShader\` reuse.
+          - **Built-in Spotify with login & background playback** — \`open.spotify.com\` (Made For You) in Home and split-screen, in-app OAuth popup, sign-in tip banner, ExamSIDE-safe **Sign out**, smart \`mediaPlayback\` notification, live green toolbar dot, and WebView crash hardening. See [\`docs/spotify.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/spotify.md).
+          - **Built-in ExamSIDE** — Embedded \`questions.examside.com\` browser with split-screen docking, night invert, one-tap PDF import, and WebView crash hardening.
+          - **Complete repository gallery & docs** — Added new visual previews for Infinite Canvas, Templates & Covers, Rich Blocks & Code, Spotify Lockscreen/Login, and the Architecture overview.
 
           ### Full Changelog
           See [\`CHANGELOG.md\`](https://github.com/HrM322/Nitepad/blob/main/CHANGELOG.md).
@@ -415,8 +388,10 @@ jobs:
           if [ -n "$EXPLICIT_TAG" ]; then
             write_notes "$RUNNER_TEMP/notes.md"
             FLAGS=(--title "Nitepad ${TAG}" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA")
-            if [ "${{ inputs.prerelease }}" = "true" ] || [ "$signed" != "true" ]; then
+            if [ "${{ inputs.prerelease }}" = "true" ]; then
               FLAGS+=(--prerelease)
+            else
+              FLAGS+=(--latest)
             fi
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" dist/* --clobber

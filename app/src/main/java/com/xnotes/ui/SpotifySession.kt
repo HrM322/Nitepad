@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Message
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -26,6 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.xnotes.R
 import com.xnotes.platform.SpotifyPlaybackService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 const val SPOTIFY_HOME_URL = "https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S"
 internal const val SPOTIFY_SURFACE_ARGB = 0xFF121212.toInt()
@@ -118,6 +125,9 @@ class SpotifySession(context: Context) {
     private var inBackground = false
     private var stoppedWithoutBg = false
     private var serviceStarted = false
+    private var lastNotifiedTitle: String? = null
+    private var lastAuthCheckMs: Long = 0L
+    private val cookieScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * Returns the shared [WebView] (or a harmless placeholder [View] if Android System WebView is
@@ -293,7 +303,10 @@ class SpotifySession(context: Context) {
 
     fun toggleBackgroundPlayback() {
         backgroundPlayback = !backgroundPlayback
-        webView?.keepAliveInBackground = backgroundPlayback
+        webView?.let { wv ->
+            wv.keepAliveInBackground = backgroundPlayback
+            runCatching { wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !backgroundPlayback) }
+        }
         if (started) {
             if (backgroundPlayback) {
                 if (SpotifyUrl.hasTrackTitle(title) || inBackground) {
@@ -344,7 +357,7 @@ class SpotifySession(context: Context) {
         (popup.parent as? ViewGroup)?.removeView(popup)
         runCatching { popup.destroy() }
         flushCookies()
-        refreshAuthState()
+        refreshAuthState(force = true)
     }
 
     /** Stops playback, tears down the live [WebView] and service, keeping [currentUrl] for next open. */
@@ -373,6 +386,7 @@ class SpotifySession(context: Context) {
 
     fun destroy() {
         stopAndReset()
+        cookieScope.cancel()
         onOpenExternal = null
         onExternalStop = null
     }
@@ -395,19 +409,28 @@ class SpotifySession(context: Context) {
         }
 
     private fun flushCookies() {
-        runCatching { CookieManager.getInstance().flush() }
+        cookieScope.launch {
+            runCatching { CookieManager.getInstance().flush() }
+        }
     }
 
-    private fun refreshAuthState() {
-        val authed = runCatching {
-            val cm = CookieManager.getInstance()
-            SpotifyUrl.hasSessionCookie(
-                cm.getCookie("https://open.spotify.com"),
-                cm.getCookie("https://accounts.spotify.com"),
-                cm.getCookie("https://spotify.com"),
-            )
-        }.getOrDefault(signedIn)
-        if (authed != signedIn) signedIn = authed
+    private fun refreshAuthState(force: Boolean = false) {
+        val now = SystemClock.uptimeMillis()
+        if (!force && now - lastAuthCheckMs < 2_000L) return
+        lastAuthCheckMs = now
+        cookieScope.launch {
+            val authed = runCatching {
+                val cm = CookieManager.getInstance()
+                SpotifyUrl.hasSessionCookie(
+                    cm.getCookie("https://open.spotify.com"),
+                    cm.getCookie("https://accounts.spotify.com"),
+                    cm.getCookie("https://spotify.com"),
+                )
+            }.getOrNull() ?: return@launch
+            withContext(Dispatchers.Main.immediate) {
+                if (authed != signedIn) signedIn = authed
+            }
+        }
     }
 
     private fun ensureServiceStarted() {
@@ -420,11 +443,13 @@ class SpotifySession(context: Context) {
             },
         )
         SpotifyPlaybackService.start(appContext, title)
+        lastNotifiedTitle = title
         serviceStarted = true
     }
 
     private fun stopService() {
         serviceStarted = false
+        lastNotifiedTitle = null
         SpotifyPlaybackService.bridge = null
         SpotifyPlaybackService.stop(appContext)
     }
@@ -439,13 +464,17 @@ class SpotifySession(context: Context) {
             }
             return
         }
-        SpotifyPlaybackService.update(appContext, title)
+        if (title != lastNotifiedTitle) {
+            lastNotifiedTitle = title
+            SpotifyPlaybackService.update(appContext, title)
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildWebView(context: Context): SpotifyWebView {
         val wv = SpotifyWebView(context)
         wv.keepAliveInBackground = backgroundPlayback
+        runCatching { wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !backgroundPlayback) }
         defaultUserAgent = wv.settings.userAgentString
         with(wv.settings) {
             javaScriptEnabled = true
@@ -515,7 +544,7 @@ class SpotifySession(context: Context) {
                     if (SpotifyUrl.shouldFlushCookies(url)) flushCookies()
                 }
                 view?.title?.takeIf { it.isNotBlank() && it != url }?.let { title = it }
-                refreshAuthState()
+                refreshAuthState(force = true)
                 syncNotificationTitle()
                 syncNav(view)
             }
@@ -557,8 +586,8 @@ class SpotifySession(context: Context) {
 
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                progress = newProgress
-                if (newProgress >= 100) loading = false
+                if (newProgress != progress && (loading || newProgress >= 100)) progress = newProgress
+                if (newProgress >= 100 && loading) loading = false
             }
 
             override fun onReceivedTitle(view: WebView?, newTitle: String?) {

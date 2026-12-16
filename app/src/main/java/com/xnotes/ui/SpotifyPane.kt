@@ -48,8 +48,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -102,7 +104,7 @@ internal fun SpotifyKeepAliveHost(
     }
 
     if (parked && session.started && session.webViewAlive) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
             val fallbackW = constraints.maxWidth.coerceAtLeast(1)
             val fallbackH = constraints.maxHeight.coerceAtLeast(1)
             val maxDim = maxOf(fallbackW, fallbackH)
@@ -116,7 +118,6 @@ internal fun SpotifyKeepAliveHost(
                     },
                     onRelease = { session.release(tokenHolder[0]) },
                     modifier = Modifier
-                        .alpha(0f)
                         .layout { measurable, _ ->
                             val w = (session.lastWidthPx.takeIf { it > 0 } ?: fallbackW).coerceAtMost(maxDim)
                             val h = (session.lastHeightPx.takeIf { it > 0 } ?: fallbackH).coerceAtMost(maxDim)
@@ -439,13 +440,14 @@ internal fun SpotifyPane(
         }
 
         // Hairline separator with slim loading progress bar overlaid along its edge.
-        Box(Modifier.fillMaxWidth().height(2.dp).background(palette.border.toComposeColor().copy(alpha = 0.65f))) {
-            if (session.loading) {
-                val target = (session.progress / 100f).coerceIn(0.08f, 1f)
-                val fraction by animateFloatAsState(target, tween(160), label = "spotifyProgress")
-                Box(Modifier.fillMaxWidth(fraction).height(2.dp).background(accent))
-            }
-        }
+        // Isolated into its own composable + drawBehind so progress ticks never recompose or
+        // relayout the rest of the pane or its WebView.
+        SpotifyProgressBar(
+            loading = { session.loading },
+            progress = { session.progress },
+            trackColor = palette.border.toComposeColor().copy(alpha = 0.65f),
+            barColor = accent,
+        )
 
         if (session.isOnAuthPage) {
             Row(
@@ -502,6 +504,31 @@ internal fun SpotifyPane(
             }
         }
     }
+}
+
+@Composable
+private fun SpotifyProgressBar(
+    loading: () -> Boolean,
+    progress: () -> Int,
+    trackColor: Color,
+    barColor: Color,
+) {
+    val active = loading()
+    val fractionState = if (active) {
+        animateFloatAsState((progress() / 100f).coerceIn(0.08f, 1f), tween(160), label = "spotifyProgress")
+    } else {
+        null
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .drawBehind {
+                drawRect(trackColor)
+                val f = fractionState?.value ?: return@drawBehind
+                drawRect(barColor, size = Size(size.width * f, size.height))
+            },
+    )
 }
 
 @Composable

@@ -4,6 +4,10 @@ Nitepad embeds the official Spotify Web Player (`https://open.spotify.com/sectio
 
 Nitepad is not affiliated with or endorsed by Spotify AB. Spotify accounts, playlists, and streams are governed by Spotify's own terms and privacy policy.
 
+<p align="center">
+  <img src="previews/spotify-lockscreen.png" alt="Spotify in-app login and Android lockscreen mediaPlayback notification" width="96%" />
+</p>
+
 ## Where it lives
 
 - **Home sidebar & rail** — **Spotify** opens the full-pane web player.

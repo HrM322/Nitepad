@@ -8,6 +8,7 @@ Key features:
 • PDFs & rich blocks: fast PDFium rendering, PDF export, typed text boxes, syntax-highlighted code blocks, images, and voice recordings.
 • Built-in ExamSIDE browser: browse free competitive-exam PYQs (questions.examside.com) full-screen or docked beside your notes, with one-tap PDF paper import.
 • Built-in Spotify Web Player: open Made For You full-screen or docked beside a note, sign in to your own Spotify account (with scoped in-app OAuth popups and ExamSIDE-safe Sign out), keep music playing when switching to ExamSIDE, and keep playing in the background across apps or with the screen off via a media playback notification (Play/Pause, Next, Stop).
+• Smooth & high refresh rate: AOT ART baseline profile, native 90/120/144 Hz support, unbuffered stylus input, and fluid split-screen resizing.
 • Local-first & private: your notes stay on your device with no ads, telemetry, or Nitepad account required. Built-in web panes only load when you open them.
 
 Nitepad is built on the open-source xnotes-android project and is unaffiliated with ExamSIDE or Spotify AB.

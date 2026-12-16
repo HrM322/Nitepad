@@ -7,37 +7,42 @@ plugins {
 }
 
 // Release signing is read from a gitignored keystore.properties when present.
-// F-Droid builds without that file, producing an unsigned universal APK it verifies
-// against the published (signed) binary for reproducible builds.
+// When building GitHub Releases without a private keystore configured yet, CI passes
+// `-PusePublicSigning=true` to sign `com.nitepad` with the consistent public keystore
+// under `app/signing/dev-public.p12` so updates install in place. Plain
+// `./gradlew :app:assembleRelease` (used by F-Droid) stays unsigned and reproducible.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val hasReleaseSigning = keystorePropertiesFile.exists()
 val keystoreProperties = Properties().apply {
     if (hasReleaseSigning) keystorePropertiesFile.inputStream().use { load(it) }
 }
 
-// Public, non-secret dev-channel keystore (like Android's default debug.keystore) so
-// CI-built `dev` and `debug` APKs keep a stable signature across upgrades. Never used
-// for the production `release` build (`com.nitepad`). See app/signing/README.md.
-val devKeystoreFile = file("signing/dev-public.p12")
-val hasDevSigning = devKeystoreFile.exists()
+val publicKeystoreFile = file("signing/dev-public.p12")
+val usePublicSigning = providers.gradleProperty("usePublicSigning").orNull.equals("true", ignoreCase = true)
+val hasPublicSigning = publicKeystoreFile.exists()
 
 // Pass `-PsplitApks=true` to emit per-ABI + universal APKs sharing the same versionCode
 // (so users can switch between arm64-v8a and universal without downgrade errors).
 val splitApks = providers.gradleProperty("splitApks").orNull.equals("true", ignoreCase = true)
+
+// Pass `-PincludeArtProfile=true` to include AGP's merged ART baseline profile
+// (assets/dexopt/baseline.prof) so Compose/AndroidX pre-compile ahead of time for smoother
+// startup and scrolling. Default false keeps F-Droid from-source builds reproducible.
+val includeArtProfile = providers.gradleProperty("includeArtProfile").orNull.equals("true", ignoreCase = true)
+
 val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
 android {
     namespace = "com.xnotes"
     compileSdk = 36
-    // Pinned toolchain for the vendored native builds (F-Droid reproducibility).
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.nitepad"
         minSdk = 26
         targetSdk = 36
-        versionCode = 76
-        versionName = "0.9.15"
+        versionCode = 77
+        versionName = "1.0.0"
         if (!splitApks) {
             ndk {
                 abiFilters += supportedAbis
@@ -86,9 +91,9 @@ android {
     }
 
     signingConfigs {
-        if (hasDevSigning) {
-            create("dev") {
-                storeFile = devKeystoreFile
+        if (hasPublicSigning) {
+            create("public") {
+                storeFile = publicKeystoreFile
                 storeType = "PKCS12"
                 storePassword = "android"
                 keyAlias = "nitepad-dev"
@@ -119,29 +124,19 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            if (hasDevSigning) signingConfig = signingConfigs.getByName("dev")
+            if (hasPublicSigning) signingConfig = signingConfigs.getByName("public")
         }
         release {
-            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
-            // R8 shrinks/optimises release builds (see proguard-rules.pro for the few keeps). R8
-            // output is reproducible (pinned AGP fixes the R8 version + mapping); the one
-            // non-reproducible artefact, the baseline profile, is dropped below (see ArtProfile).
+            when {
+                hasReleaseSigning -> signingConfig = signingConfigs.getByName("release")
+                usePublicSigning && hasPublicSigning -> signingConfig = signingConfigs.getByName("public")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-        }
-        create("dev") {
-            initWith(getByName("release"))
-            applicationIdSuffix = ".dev"
-            versionNameSuffix = "-dev"
-            isDebuggable = false
-            isMinifyEnabled = true
-            isShrinkResources = true
-            matchingFallbacks += listOf("release")
-            if (hasDevSigning) signingConfig = signingConfigs.getByName("dev")
         }
     }
 
@@ -173,12 +168,11 @@ kotlin {
     }
 }
 
-// F-Droid runs verified builds: its from-source APK must byte-match the released one. AGP's
-// auto-merged baseline profile (assets/dexopt/baseline.prof, built from the Compose/AndroidX
-// library profiles) is not reproducible across build hosts, so omit it from release builds.
-// Tradeoff: slightly slower first-run startup (no ART pre-warm profile).
+// F-Droid runs verified builds where the auto-merged ART baseline profile can vary across build
+// hosts. Omit it by default, and enable it via `-PincludeArtProfile=true` on GitHub Releases for
+// smoother first-run Compose startup and scrolling.
 tasks.configureEach {
-    if (name.contains("ArtProfile")) enabled = false
+    if (!includeArtProfile && name.contains("ArtProfile")) enabled = false
 }
 
 dependencies {
@@ -187,6 +181,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.profileinstaller)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
