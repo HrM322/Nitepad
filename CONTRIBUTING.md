@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for taking a look at **Nitepad** (based on [xnotes](https://github.com/shardulvs/xnotes-android)). The codebase is small enough to read before changing it, and clean changes matter more than fast ones. See [docs/architecture.md](docs/architecture.md) for the repository layout and [docs/examside.md](docs/examside.md) for the ExamSIDE verification checklist.
+Thanks for taking a look at **Nitepad** (based on [xnotes](https://github.com/shardulvs/xnotes-android)). The codebase is small enough to read before changing it, and clean changes matter more than fast ones. See [docs/architecture.md](docs/architecture.md) for the repository layout, [docs/examside.md](docs/examside.md) for the ExamSIDE verification checklist, and [docs/spotify.md](docs/spotify.md) for Spotify login/background-playback checks.
 
 ## Before you open a PR
 

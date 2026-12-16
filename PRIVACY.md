@@ -1,29 +1,37 @@
 # Privacy Policy
 
-**Nitepad** is built for focused, local-first study. Your notes stay on your device, and Nitepad does not collect analytics, crash reports, or telemetry.
+Nitepad is designed to be **local-first**. Your notes, sketches, PDFs, voice recordings, and preferences stay on your device.
 
-## Notes and Local Data
+## What Nitepad does not collect
 
-- **Notes & sketches:** Stored locally inside the folder you choose or Nitepad's app-private storage (`.xnote`, `.xcanvas`, and imported PDFs). Nitepad has no account system and never uploads your notebooks to any server.
-- **Settings & backups:** Saved on your device. If you export a settings backup (`nitepad-settings-*.zip`), it goes only where you choose to save it.
+- No Nitepad account or sign-up is required.
+- No analytics, telemetry, crash-reporting SDKs, or advertising trackers are bundled.
+- `dependenciesInfo` is disabled in the release APK, and your `.xnote`, `.xcanvas`, and imported PDF files are never uploaded by Nitepad.
 
-## Built-in ExamSIDE & Spotify Viewers
+## When Nitepad uses the network
 
-Nitepad declares `INTERNET` and `ACCESS_NETWORK_STATE` permissions solely to load the embedded **ExamSIDE** question bank (`https://questions.examside.com/` and linked `*.examgoal.com` pages) and the embedded **Spotify Web Player** (`https://open.spotify.com/` and `*.spotify.com`, including `spotify.link` redirects) when you open them, and to fetch ExamSIDE images and PDFs you choose to import (including redirects to ExamGOAL's CDN on `*.examgoal.net`).
+Nitepad only initiates network requests when **you** explicitly open one of its two built-in web panes:
 
-- Until you open ExamSIDE or Spotify, Nitepad makes no network requests on its own.
-- While using either viewer, Android's system WebView communicates directly with the respective service over HTTPS and stores normal first-party session cookies/cache on your device (third-party cookies are disabled); your usage on those sites is governed by their own privacy policies.
-- For Spotify playback, Nitepad grants Android WebView's `RESOURCE_PROTECTED_MEDIA_ID` (Widevine EME) permission strictly to HTTPS `spotify.com` / `*.spotify.com` origins and denies all other protected WebView permissions (camera, microphone, MIDI, etc.). It also uses a desktop Linux Chrome User-Agent string (reusing the device WebView's Chromium version) so `open.spotify.com` serves the Web Player, and keeps the WebView attached offscreen inside the app while you close the pane or switch to ExamSIDE so audio stays playing (pausing when Nitepad leaves the screen, or immediately when you choose **Stop & close**).
-- ExamSIDE PDF downloads follow HTTPS redirects only within the allowed `examside.com`, `examgoal.com`, and `examgoal.net` hosts and do not send WebView cookies to `*.examgoal.net`.
-- Links to other websites open in your default external browser; non-HTTP(S) schemes (such as `spotify:` or `intent:`) are blocked inside the WebView.
+1. **ExamSIDE** (`questions.examside.com` and ExamGOAL paper/asset CDNs) — loads past-year exam questions and downloads PDFs you choose to import. Third-party cookies remain **disabled** on the ExamSIDE `WebView`.
+2. **Spotify Web Player** (`open.spotify.com` and `accounts.spotify.com`) — loads the embedded Spotify Web Player and plays audio streams (using Android Widevine protected-media playback, granted strictly to HTTPS `spotify.com` origins).
+   - **Third-party cookies (scoped):** Enabled **only** on the Spotify `WebView` and its sign-in popup so Spotify's login flow and anti-bot challenges (such as reCAPTCHA / Turnstile) can complete. They remain disabled on ExamSIDE.
+   - **Federated sign-in hosts:** If you choose a third-party sign-in option on Spotify's login screen, the embedded view or popup may also load `appleid.apple.com`, `facebook.com` (`www.` / `m.`), or `accounts.google.com` (`accounts.youtube.com`, `myaccount.google.com`).
+   - **Credentials & sign-out:** Nitepad never reads or stores your Spotify password. It checks Android's `CookieManager` only for the presence of Spotify's `sp_dc` cookie to show whether you are signed in. Choosing **⋮ → Sign out** clears cookies and `WebStorage` for Spotify's origins (`open.spotify.com`, `accounts.spotify.com`, `spotify.com`) without touching ExamSIDE cookies.
+   - Neither `WebView` is created until you open its pane for the first time.
 
-## Optional Permissions
+Both ExamSIDE and Spotify are independent third-party services governed by their own privacy policies and terms of service.
 
-- **Microphone (`RECORD_AUDIO` / foreground microphone service):** Requested only when you record an audio note inside a page.
-- **Notifications (`POST_NOTIFICATIONS`):** Optional; used on Android 13+ while recording audio or saving a PDF in the background.
-- **Camera:** Launched via Android's system camera intent only when you insert a photo.
+## Android permissions
 
-## Changes & Contact
+| Permission | Why it is requested |
+| --- | --- |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Load ExamSIDE and the Spotify Web Player when opened. |
+| `RECORD_AUDIO`, `FOREGROUND_SERVICE_MICROPHONE` | Record optional voice notes inside the editor (`RecordingService`). |
+| `FOREGROUND_SERVICE_DATA_SYNC` | Finish exporting large notebooks to PDF (`PdfExportService`). |
+| `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Keep Spotify Web Player audio running while you switch apps or lock the screen (`SpotifyPlaybackService`). |
+| `WAKE_LOCK` | Hold a partial CPU wake lock **only** while Spotify background playback is active and Nitepad is in the background, preventing premature sleep interruption. Released on resume or stop. |
+| `POST_NOTIFICATIONS` | Show ongoing controls for active voice recording, PDF export, and Spotify background playback on Android 13+. |
 
-Questions or privacy concerns can be opened on the repository issue tracker:
-https://github.com/HrM322/Nitepad/issues
+## Deleting your data
+
+You can delete notes inside the app (and empty Trash), clear your Spotify session via **⋮ → Sign out**, or uninstall Nitepad / clear app data in Android Settings to remove all local files, caches, and WebView cookies completely.

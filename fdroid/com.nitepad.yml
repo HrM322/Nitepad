@@ -9,8 +9,8 @@ AutoName: Nitepad
 Description: |-
   Nitepad is a handwriting-first notebook for phones and tablets, built for
   pen and stylus input and focused study (based on xnotes). Write, sketch,
-  annotate PDFs, and browse ExamSIDE past-year questions right beside your
-  notes with pressure-sensitive, variable-width ink.
+  annotate PDFs, browse ExamSIDE past-year questions, and play Spotify
+  right beside your notes with pressure-sensitive, variable-width ink.
 
   Features:
 
@@ -20,6 +20,7 @@ Description: |-
   * Multi-page documents with several page sizes and an infinite canvas
   * Import and export PDF files
   * Built-in ExamSIDE viewer (questions.examside.com) with split-screen note solving, night invert and PDF import
+  * Built-in Spotify Web Player (open.spotify.com) with account login, split-screen docking, scoped Sign out and background playback (Play/Pause, Next, Stop notification controls)
   * Save and open notebooks in the .xnote and .xcanvas formats
   * Undo and redo
   * Side panel with page thumbnails, contents and bookmarks
@@ -30,14 +31,14 @@ RepoType: git
 Repo: https://github.com/HrM322/Nitepad.git
 
 Builds:
-  - versionName: 0.1.0
-    versionCode: 1
-    commit: v0.1.0
+  - versionName: 0.9.14
+    versionCode: 75
+    commit: v0.9.14
     subdir: app
     gradle:
       - yes
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 0.1.0
-CurrentVersionCode: 1
+CurrentVersion: 0.9.14
+CurrentVersionCode: 75

@@ -236,10 +236,11 @@ jobs:
           ## Nitepad ${TAG} (versionCode ${C})
 
           ### Highlights
-          - Built-in **ExamSIDE** viewer (\`questions.examside.com\`) with full-screen browsing, draggable split-screen solving, night-invert mode, and direct PYQ PDF import (including \`pdf-cdn.examgoal.net\` redirect handling without forwarding cookies to the CDN).
-          - Built-in **Spotify** Web Player (\`open.spotify.com\`, opening on Made For You) in the Backstage sidebar/rail, Home header, and editor toolbars, with split-screen docking, offscreen keep-alive while taking notes or using ExamSIDE, desktop/mobile user-agent toggle, and scoped Widevine protected-media permission for HTTPS \`*.spotify.com\`.
-          - Standalone \`com.nitepad\` application ID (installs side by side with upstream \`xnotes\` while keeping \`.xnote\` and \`.xcanvas\` compatibility).
-          - New adaptive extruded \`N\` launcher icon (with Android 13+ monochrome layer) and four night-study colour presets (**Nitepad**, **Midnight**, **Amber**, **Rosewood**).
+          - Built-in **Spotify** Web Player (\`open.spotify.com\`, opening on Made For You) in Home and docked split-screen beside notes, with offscreen keep-alive while taking notes or using ExamSIDE, scoped Widevine protected-media permission for HTTPS \`*.spotify.com\`, and desktop / sanitized mobile user-agent toggle.
+          - **Spotify account login** — direct **Log in** button (\`accounts.spotify.com\`), per-WebView third-party cookies scoped strictly to Spotify (ExamSIDE stays isolated), an in-app \`window.open\` popup overlay for federated OAuth providers (preserved while switching away for OTP/2FA codes), \`sp_dc\` session detection across all Spotify cookie jars, and ExamSIDE-safe **Sign out** (see [\`docs/spotify.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/spotify.md) for Google WebView and reCAPTCHA caveats).
+          - **Background Spotify playback** — \`mediaPlayback\` foreground service with **Play / Pause**, **Next**, and **Stop** notification controls, \`onWindowVisibilityChanged\` keep-alive, a conditional \`PARTIAL_WAKE_LOCK\` held only while backgrounded, and a **Background playback: On / Off** toggle in \`⋮\`.
+          - Built-in **ExamSIDE** viewer (\`questions.examside.com\`) with full-screen browsing, draggable split-screen solving, night-invert mode, and direct PYQ PDF import.
+          - Standalone \`com.nitepad\` application ID (installs side by side with upstream \`xnotes\` while keeping \`.xnote\` and \`.xcanvas\` compatibility), adaptive extruded \`N\` launcher icon, refreshed \`README.md\`, \`CHANGELOG.md\`, and store metadata.
           - Verified checksums included in \`SHA256SUMS.txt\`.
 
           ### APK Signing

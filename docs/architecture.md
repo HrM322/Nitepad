@@ -1,50 +1,37 @@
-# Repository Architecture
+# Architecture Overview
 
-Nitepad is a single-module Android application (`:app`) written in Kotlin with Jetpack Compose for UI, OpenGL ES for stroke rendering, and two vendored native libraries (PDFium and Tree-sitter) built via CMake/NDK. It is based on [xnotes](https://github.com/shardulvs/xnotes-android).
+Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`, Kotlin package `com.xnotes`) combining a Jetpack Compose UI with a low-latency OpenGL ES 3.0 ink renderer and native C/C++ libraries for PDF rendering and syntax highlighting.
 
-## Top-Level Layout
+## Repository layout
 
-```text
-Nitepad/
-├── .github/                 Issue & pull request templates
-├── app/                     Android application module (applicationId: com.nitepad)
-│   ├── build.gradle.kts     SDK 26–36, JVM 17, NDK 27.0.12077973, CMake 3.22.1
-│   ├── proguard-rules.pro   R8 keep rules for release builds
-│   └── src/
-│       ├── main/
-│       │   ├── AndroidManifest.xml
-│       │   ├── assets/      19 bundled font families, templates, & licenses
-│       │   ├── cpp/         Vendored PDFium & Tree-sitter C/C++ sources + JNI bridges
-│       │   ├── java/com/xnotes/
-│       │   │   ├── canvas/  OpenGL/surface view integration & stylus input
-│       │   │   ├── core/    Pure-Kotlin document model, strokes, shapes, tabs, PDF, audio, text
-│       │   │   ├── format/  .xnote / .xcanvas serialization & codecs
-│       │   │   ├── gl/      GLSL shaders & GPU rendering pipeline
-│       │   │   ├── platform/Storage, FileProvider, recording service, & system bridges
-│       │   │   ├── settings/Preferences, themes, backups, & JSON migration
-│       │   │   ├── ui/      Jetpack Compose screens, toolbars, Backstage, & ExamSIDE viewer
-│       │   │   └── EditorActivity.kt
-│       │   └── res/         Vector drawables, adaptive launcher icons, colours, & strings (EN / ZH)
-│       └── test/java/com/xnotes/   JVM unit tests (JUnit 4)
-├── docs/
-│   ├── assets/              Banner, exact vector icon, & brand/theme showcase
-│   ├── previews/            Deterministic UI layout previews rendered from the codebase
-│   ├── screenshots/         Live Android captures of the core editor & file explorer
-│   ├── architecture.md      This document
-│   └── examside.md          ExamSIDE integration details & device smoke-test checklist
-├── fastlane/metadata/       Store listing text, changelog, icon (512×512), & feature graphic (1024×500)
-├── fdroid/                  F-Droid build metadata (com.nitepad.yml)
-├── gradle/                  Gradle wrapper & version catalog (libs.versions.toml)
-└── tools/                   Scripts & patches for syncing vendored PDFium
-```
+| Path | Purpose |
+| --- | --- |
+| `app/src/main/java/com/xnotes/` | Kotlin source (UI, document model, rendering, storage, platform services) |
+| `app/src/main/cpp/` | Vendored PDFium and Tree-sitter sources + JNI bindings (`libxnotespdf`, `libxnotests`) |
+| `app/src/main/res/` | Android resources, themes, notification icons, and localized strings |
+| `app/src/main/assets/` | Bundled fonts (Inter, JetBrains Mono, Fira, etc.), templates, and third-party licenses |
+| `app/src/test/java/com/xnotes/` | JVM JUnit 4 unit tests (`ExamSideUrlTest`, `SpotifyUrlTest`, `SettingsTest`) |
+| `docs/` | Feature docs (`examside.md`, `spotify.md`, `architecture.md`), branding assets, previews, and screenshots |
+| `fastlane/` | Play Store / F-Droid Fastlane metadata, changelogs, and store graphics |
+| `fdroid/` | F-Droid build recipe (`com.nitepad.yml`) |
+| `tools/` | Helper scripts and patches for syncing vendored PDFium |
+| `.github/` | CI/release workflow (`android-release.yml`) and issue/PR templates |
 
-## `applicationId` vs Kotlin `namespace`
+## Key packages (`com.xnotes`)
 
-- **`applicationId`** is `com.nitepad` (`.debug` suffix on debug builds), so Nitepad installs side by side with upstream `xnotes`. `FileProvider` and `AppStorageDocumentsProvider` bind dynamically to `${applicationId}` / `context.packageName`.
-- **Kotlin `namespace`** stays `com.xnotes` so existing JNI symbols (`Java_com_xnotes_*`, `libxnotespdf`, `libxnotests`), launcher icon activity-alias class names, and `.xnote` / `.xcanvas` format identifiers remain 100% compatible with upstream notebooks.
+- **`EditorActivity.kt`** — Single-task host activity managing navigation between `Backstage` (Home, ExamSIDE, Spotify, Preferences, About, Trash) and the note/canvas editor, plus split-screen `CompanionPane` (`EXAMSIDE` / `SPOTIFY`) docking, divider state, `BackHandler` precedence, and shared `ExamSideSession` / `SpotifySession` ownership.
+- **`ui/`** — Jetpack Compose screens, floating `Toolbar` / `InfiniteToolbar`, `Backstage`, popups, `XnotesIcons`, and embedded companion panes:
+  - `ExamSidePane.kt` / `ExamSideUrl.kt` — ExamSIDE `WebView`, host allowlist, and PDF import handoff (see [`examside.md`](examside.md)).
+  - `SpotifyPane.kt` / `SpotifyUrl.kt` — Spotify Web Player `WebView` (`SpotifyWebView` visibility keep-alive), `SpotifyKeepAliveHost` offscreen parking, scoped `window.open` auth popup, `sp_dc` session inspection, and URL/DRM routing (see [`spotify.md`](spotify.md)).
+- **`platform/`** — Android system integrations and foreground services:
+  - `RecordingService.kt` — Voice recording (`microphone`, notification ID `41`).
+  - `PdfExportService.kt` — Background PDF export (`dataSync`, notification ID `42`).
+  - `SpotifyPlaybackService.kt` — Background Spotify playback (`mediaPlayback`, notification ID `43`) with media actions (`Play / Pause`, `Next`, `Stop`) and a conditional `PARTIAL_WAKE_LOCK` held only while backgrounded.
+- **`core/` / `settings/`** — Local `.xnote` / `.xcanvas` document persistence, preferences, and theme palettes.
 
-## Key Nitepad Additions
+## Build & native layer
 
-- **ExamSIDE viewer:** `ui/ExamSidePane.kt` (shared `ExamSideSession`, `WebView` lifecycle, split/full-screen UI, night-invert toggle, manual-redirect PDF downloader) and `ui/ExamSideUrl.kt` (pure-Kotlin host allowlists, navigation classifier, cookie scoping, and PDF stem formatter).
-- **Split-screen & navigation:** `EditorActivity.kt` mounts the single `ExamSideSession` in either `Backstage` or the draggable split pane beside the editor; `ui/Toolbar.kt` and `ui/InfiniteToolbar.kt` pin the ExamSIDE toggle on the trailing edge.
-- **Branding & themes:** `res/drawable/ic_launcher_{foreground,monochrome}.xml` and `res/values*/colors.xml` define the extruded mint/indigo adaptive `N` icon on `#080B12`. `settings/Preferences.kt` and `ui/MaterialColourPicker.kt` add the four night-study presets (**Nitepad**, **Midnight**, **Amber**, **Rosewood**) at the front of the colour picker.
+- **Gradle / AGP / Kotlin** — Gradle 8.13, AGP 8.12.3, Kotlin 2.2.21, Compose BOM `2026.05.01`, `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`, JVM target 17.
+- **NDK / CMake** — NDK `27.0.12077973`, CMake `3.22.1`, ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`.
+- **Upstream compatibility** — Kotlin `namespace` (`com.xnotes`), JNI symbols (`Java_com_xnotes_*`), and `.xnote` / `.xcanvas` format keys are intentionally kept unchanged from upstream `xnotes-android` so existing notebooks remain readable.
+- **CI & releases** — `.github/workflows/android-release.yml` runs `:app:testDebugUnitTest`, builds parallel `debug` and `release` APKs (optionally signed when `KEYSTORE_*` secrets or gitignored `keystore.properties` are supplied; otherwise `release-unsigned`), writes `SHA256SUMS.txt`, and publishes to GitHub Releases on explicit tags (`v*`), `workflow_dispatch`, or matching draft releases.

@@ -1,165 +1,165 @@
-<p align="center">
-  <img src="docs/assets/nitepad-banner.png" alt="Nitepad — Handwriting-first notes, PDFs & built-in ExamSIDE for Android" width="100%" />
+<div align="center">
+
+<picture>
+  <img src="docs/assets/nitepad-banner.png" alt="Nitepad — Notes, PDFs, ExamSIDE & Spotify for Android" width="100%" />
+</picture>
+
+<br />
+
+### Your complete late-night study desk on Android.
+Write fluid vector notes, annotate PDFs, solve ExamSIDE past-year questions side by side, and play Spotify in the background — all in one fast, local-first app.
+
+<p>
+  <a href="https://github.com/HrM322/Nitepad/releases"><img src="https://img.shields.io/github/v/release/HrM322/Nitepad?include_prereleases&style=for-the-badge&color=4AE8A8&labelColor=0E1422" alt="Latest Release" /></a>
+  <a href="https://github.com/HrM322/Nitepad/actions/workflows/android-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/HrM322/Nitepad/android-release.yml?style=for-the-badge&label=CI&color=6C63FF&labelColor=0E1422" alt="Build Status" /></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-1ED760?style=for-the-badge&logo=android&logoColor=white&labelColor=0E1422" alt="Android 8.0+" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-94A3B8?style=for-the-badge&labelColor=0E1422" alt="MIT License" /></a>
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
-  <img src="https://img.shields.io/badge/Kotlin-2.2.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.2.21" />
-  <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
-  <img src="https://img.shields.io/badge/App%20ID-com.nitepad-4AE8A8?style=flat-square" alt="App ID com.nitepad" />
-  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
-</p>
+[Download APK](https://github.com/HrM322/Nitepad/releases) · [Highlights](#-everything-in-one-place) · [Previews](#-see-it-in-action) · [Spotify Guide](docs/spotify.md) · [ExamSIDE Guide](docs/examside.md) · [Build from Source](#-build-from-source)
 
-<p align="center">
-  <strong>Local-first handwriting notes, PDF annotation, infinite canvases, built-in <a href="https://questions.examside.com/">ExamSIDE</a> PYQ practice, and <a href="https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S">Spotify</a> Web Player for Android phones and tablets.</strong>
-</p>
-
-<p align="center">
-  <a href="#brand--night-study-themes">Themes</a> ·
-  <a href="#examside-integration">ExamSIDE</a> ·
-  <a href="#spotify-integration">Spotify</a> ·
-  <a href="#screenshots">Screenshots</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#build-from-source">Build</a> ·
-  <a href="#repository-layout">Repo Layout</a> ·
-  <a href="#privacy--credits">Privacy</a>
-</p>
+</div>
 
 ---
 
-Nitepad is based on [xnotes](https://github.com/shardulvs/xnotes-android) and ships under its own package ID (`com.nitepad`) so it installs cleanly alongside upstream `xnotes` while staying fully compatible with `.xnote` and `.xcanvas` notebooks. Your notes stay on your device with no account required, no ads, and no telemetry.
+## ✨ Everything in one place
 
-## Brand & Night-Study Themes
+Stop juggling four different apps while revising. Nitepad keeps your **ink, PDFs, question bank, and focus playlist** in a single distraction-free workspace.
 
-Nitepad introduces an adaptive extruded **`N`** launcher icon (with an Android 13+ monochrome themed layer) rendered from `ic_launcher_{foreground,monochrome}.xml`, plus four night-study palettes leading the **Material Colour Picker** alongside 12 classic and Base2Tone presets.
+| | Feature | What you get |
+| :---: | :--- | :--- |
+| ✒️ | **Fluid Vector Ink** | OpenGL ES 3.0 rendering with fountain/ballpoint/highlighter tools, pressure & tilt support, shape snapping, lasso select, and crisp zoom at any scale. |
+| ♾️ | **Notebooks & Infinite Canvas** | Create structured multi-page `.xnote` notebooks (ruled, grid, dot, blank, custom templates) or boundless `.xcanvas` mind-maps and scratchpads. |
+| 📄 | **PDFs & Rich Blocks** | Native PDFium rendering for fast annotation, one-tap PDF export, typed text boxes, syntax-highlighted code blocks (Tree-sitter), images, and voice recordings. |
+| 🎓 | **Built-in ExamSIDE** | Browse 39+ free competitive-exam PYQ banks (`questions.examside.com`) full-screen or docked beside your rough work, with one-tap PDF paper import. |
+| 🎧 | **Spotify with Login & Background Play** | Built-in **Made For You** Web Player with **account login**, scoped OAuth popups, split-screen docking, seamless playback when swapping to ExamSIDE, and **background playback** (screen off & across apps) with shade controls. |
+| 🌙 | **Themes & Local-First Privacy** | Midnight mint & indigo defaults, adaptive dark/light themes, Material You accents, zero ads, zero telemetry, and everything saved straight to your device. |
 
+---
+
+## 🎧 Built-in Spotify — Now with Login & Background Playback
+
+Queue your playlists without leaving your notes — and keep them playing even after you lock your phone or jump to another app.
+
+- **Log in to your account** — Tap **Log in** to sign in via `accounts.spotify.com`, with an in-app popup for federated OAuth providers (Apple, Facebook, Google) that stays open if you switch apps for an OTP. Third-party cookies are enabled **only** for Spotify (ExamSIDE stays isolated), and **Sign out** clears only Spotify's session.
+- **Plays in the background** — Powered by a dedicated `mediaPlayback` foreground service, window-visibility keep-alive, and a conditional wake lock held only while backgrounded. Control playback right from the notification shade (**Play / Pause**, **Next**, **Stop**), or flip **⋮ → Background playback** off anytime.
+- **Zero-interruption study flow** — Start a track, dock Spotify next to a notebook, or tap the graduation cap to swap the companion pane to ExamSIDE — your music keeps rolling seamlessly.
+- **Full controls, zero bloat** — Opens lazily on first tap, starts in desktop player mode (with a sanitized mobile-site toggle), and shuts down completely on **Stop & close**.
+
+> See [**`docs/spotify.md`**](docs/spotify.md) for sign-in tips (including Google WebView & OEM battery settings) and full host/DRM security boundaries.
+
+---
+
+## 📸 See it in action
+
+### Spotify docked beside your notes *(with background playback)*
 <p align="center">
-  <img src="docs/assets/brand-and-themes.png" alt="Nitepad adaptive launcher icon variants (squircle, circle, monochrome) and the four night-study colour presets: Nitepad, Midnight, Amber, and Rosewood" width="100%" />
+  <img src="docs/previews/spotify-split.png" alt="Spotify Web Player docked beside a Nitepad study note with background playback notification" width="96%" />
 </p>
 
-## ExamSIDE Integration
+### ExamSIDE PYQs side by side with rough work
+<p align="center">
+  <img src="docs/previews/examside-split.png" alt="ExamSIDE question docked beside a Nitepad physics notebook" width="96%" />
+</p>
 
-Browse **39 free exams across 10 categories** directly from [questions.examside.com](https://questions.examside.com/) without switching apps. A single shared `WebView` session keeps your current question and history intact when moving between full-screen browsing and side-by-side solving.
+<details>
+<summary><strong>More screenshots &amp; layout previews</strong> (Editor, Explorer, ExamSIDE Home, Themes)</summary>
+<br />
+<p align="center">
+  <img src="docs/previews/examside-home.png" alt="ExamSIDE full-screen browser inside Nitepad" width="96%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/editor.png" alt="Nitepad handwriting and PDF editor" width="47%" />
+  &nbsp;
+  <img src="docs/screenshots/explorer.png" alt="Nitepad library and notebook explorer" width="47%" />
+</p>
+<p align="center">
+  <img src="docs/assets/brand-and-themes.png" alt="Nitepad branding and dark/light theme palettes" width="96%" />
+</p>
+</details>
 
-- **Full-screen browser & quick access:** Open **ExamSIDE** from the Backstage sidebar/rail, the Home header, an empty folder, or the first-run welcome screen.
-- **Split-screen solving:** Tap **Solve** in the ExamSIDE bar — or the pinned graduation-cap toggle on the trailing edge of the paged and infinite-canvas toolbars — to open your notes beside (tablets/landscape) or below (phones) the question with a draggable divider, swap-side button, and expand toggle.
-- **Direct PDF import:** Tap any light or dark paper PDF (English or Hindi) on `pdf.questions.examgoal.com`. Nitepad follows HTTPS redirects to `pdf-cdn.examgoal.net` without forwarding WebView cookies to the CDN, verifies the `%PDF` header (64 MB cap), converts generic names like `en-dark.pdf` into readable note titles, and opens the import dialog without closing your active note.
-- **Night invert:** Optional CSS inversion tuned for late-night practice that automatically disables Chromium algorithmic darkening while active (preventing double-inversion) and preserves visibility of black-ink physics and chemistry PNG diagrams.
-- **Scoped navigation:** Only `examside.com` / `*.examside.com` and `examgoal.com` / `*.examgoal.com` render inside the viewer; external links open in your default browser. For ExamGOAL Room Google Sign-In, use **⋮ → Open in browser**.
+---
 
-Read the full routing table, security details, and on-device smoke-test checklist in [docs/examside.md](docs/examside.md).
+## 📥 Download & Install
 
-## Spotify Integration
+Grab the latest APK directly from [**GitHub Releases**](https://github.com/HrM322/Nitepad/releases):
 
-Play music directly from the [Spotify Web Player](https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S) (**Made For You**) without leaving Nitepad.
+1. Open the newest release (e.g. `v0.9.14`).
+2. Download **`nitepad-<version>-debug.apk`** to install right away (ready-to-install debug-signed build), or **`nitepad-<version>-release.apk`** when a signed release build is published *(if only `release-unsigned.apk` is listed, sign it locally with `apksigner` before installing)*.
+3. Optionally verify integrity against **`SHA256SUMS.txt`**.
+4. Open the APK on Android 8.0+ and allow installs from your browser/files app.
 
-- **Quick access:** Open **Spotify** from the Backstage sidebar/rail, the Home header, the first-run welcome screen, or the pinned headphones toggle on the paged and infinite-canvas toolbars.
-- **Continuous playback while studying:** Once opened, hiding the Spotify pane or switching the split pane to ExamSIDE parks the shared `WebView` offscreen so playback keeps running while you write notes or solve PYQs. Playback pauses automatically when Nitepad leaves the screen, or immediately via **⋮ → Stop & close**.
-- **Web Player compatibility & scoping:** Uses a desktop Chrome User-Agent (matching the device WebView's Chromium version, with a **⋮ → Mobile site / Desktop site** toggle), grants `RESOURCE_PROTECTED_MEDIA_ID` (Widevine EME) strictly to HTTPS `spotify.com` / `*.spotify.com` origins, disables algorithmic darkening to preserve Spotify's native dark UI and album art, blocks `spotify:`/`intent:` auto-redirects, and opens non-Spotify links externally. Sign in with your Spotify email/password or one-time code; third-party OAuth (such as Google Sign-In) should be completed in your browser.
+> **Note:** Debug (`com.nitepad.debug`) and release (`com.nitepad`) APKs can be installed side by side without overwriting each other's notes.
 
-<table>
-  <tr>
-    <td width="50%">
-      <img src="docs/previews/examside-home.png" alt="Layout preview of Nitepad's Backstage sidebar with the full-screen ExamSIDE question bank" width="100%" />
-      <p align="center"><sub><strong>Full-screen ExamSIDE</strong> — layout preview rendered from Nitepad's UI spec</sub></p>
-    </td>
-    <td width="50%">
-      <img src="docs/previews/examside-split.png" alt="Layout preview of Nitepad's split-screen ExamSIDE question viewer beside a dark dot-grid notebook" width="100%" />
-      <p align="center"><sub><strong>Split-screen solving</strong> — layout preview with draggable divider and toolbar toggle</sub></p>
-    </td>
-  </tr>
-</table>
+---
 
-## Screenshots
-
-The two captures below show the underlying note editor and file explorer running on Android (before the pinned trailing ExamSIDE toggle and ExamSIDE sidebar/header shortcut were added):
-
-<table>
-  <tr>
-    <td width="50%">
-      <img src="docs/screenshots/editor.png" alt="Nitepad PDF and handwriting editor in dark mode" width="100%" />
-      <p align="center"><sub><strong>Editor</strong> — PDF annotation, dark-mode page inversion, and stylus toolbar</sub></p>
-    </td>
-    <td width="50%">
-      <img src="docs/screenshots/explorer.png" alt="Nitepad file explorer showing notebook and PDF book covers" width="100%" />
-      <p align="center"><sub><strong>Explorer</strong> — Local-first notebook gallery with cover previews</sub></p>
-    </td>
-  </tr>
-</table>
-
-> <sub>*Note: The two images in `docs/previews/` are deterministic layout previews built from Nitepad's Compose layout, colour tokens, and strings (not emulator captures). Stale upstream store screenshots carrying the old `xnotes` watermark were removed from `fastlane/metadata/android/en-US/images/`.*</sub>
-
-## Features
-
-| Category | Highlights |
-| --- | --- |
-| **Ink & Drawing** | Low-latency OpenGL ES vector ink with pressure sensitivity, pen/highlighter tools, shapes, ruler, hold-to-snap, stroke/object erasers, and box/lasso selection. |
-| **Pages & Canvas** | Multi-page notebooks (A4, Letter, custom sizes, ruled/grid/dot templates), zoomable infinite canvases (`.xcanvas`), open tabs, and undo/redo history. |
-| **PDF Engine** | Vendored native PDFium renderer (`libxnotespdf`) for importing, reading, inverting, annotating, outlining, bookmarking, and exporting PDFs. |
-| **Rich Content** | Text boxes with 19 bundled font families, Markdown & LaTeX math rendering, syntax-highlighted code blocks (vendored Tree-sitter), images, and audio recordings. |
-| **ExamSIDE Study** | Built-in `questions.examside.com` viewer, split-screen solving, night-invert filter, and direct PYQ PDF import. |
-| **Spotify Player** | Built-in `open.spotify.com` Web Player (opening on Made For You), split-screen docking, offscreen keep-alive while studying, and scoped Widevine DRM grant. |
-| **Local-First & Themes** | Choose any device folder or app-private storage, export/import `.zip` settings backups, pick light/dark/OLED themes, and switch between 16 Material colour presets. |
-
-## Build from Source
+## 🛠️ Build from Source
 
 ### Requirements
-
 - **JDK 17**
-- **Android SDK 36** (minimum Android 8.0 / API 26)
-- **Android NDK `27.0.12077973`** and **CMake `3.22.1`** (pinned in `app/build.gradle.kts` for the vendored PDFium and Tree-sitter builds)
+- **Android SDK** (`compileSdk 36`, `build-tools 36.0.0`, `platform-tools`)
+- **Android NDK `27.0.12077973`** & **CMake `3.22.1`** (for vendored PDFium and Tree-sitter)
 
 ### Commands
 
-```sh
-# Clone the repository
+```bash
 git clone https://github.com/HrM322/Nitepad.git
 cd Nitepad
 
-# Run JVM unit tests (including ExamSideUrlTest, SpotifyUrlTest, and SettingsTest)
+# Run JVM unit tests
 ./gradlew :app:testDebugUnitTest
 
-# Build a debug APK (package ID: com.nitepad.debug)
+# Build installable debug APK
 ./gradlew :app:assembleDebug
 
-# Optional: build a minified release APK (reads gitignored keystore.properties if present)
+# Build release APK (unsigned unless keystore.properties is configured)
 ./gradlew :app:assembleRelease
 ```
 
-Release builds produce an unsigned APK when `keystore.properties` is absent (for reproducible F-Droid builds).
+Optional release signing: create a gitignored `keystore.properties` in the repo root (or supply `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` as GitHub Actions secrets) with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`.
 
-## Repository Layout
+---
+
+## 🗂️ Repository Layout
 
 ```text
 Nitepad/
-├── .github/                  Issue & pull request templates
-├── app/                      Android application module (com.nitepad)
+├── app/
 │   └── src/
-│       ├── main/assets/      Bundled fonts, templates, & third-party licenses
-│       ├── main/cpp/         Vendored PDFium & Tree-sitter native libraries
-│       ├── main/java/        Kotlin source (canvas, core, format, gl, platform, settings, ui)
-│       ├── main/res/         Adaptive icons, drawables, colours, & strings (EN / ZH)
-│       └── test/java/        JUnit 4 JVM unit tests
-├── docs/
-│   ├── assets/               Banner, exact vector icon, & brand/theme showcase
-│   ├── previews/             Deterministic UI layout previews
-│   ├── screenshots/          Core Android runtime captures
-│   ├── architecture.md       Architecture & namespace compatibility notes
-│   └── examside.md           ExamSIDE integration guide & verification checklist
-├── fastlane/                 Store metadata, icon (512×512), & feature graphic (1024×500)
-├── fdroid/                   F-Droid metadata (com.nitepad.yml)
-├── gradle/                   Gradle wrapper & version catalog
-└── tools/                    PDFium sync scripts & patches
+│       ├── main/
+│       │   ├── java/com/xnotes/   # Compose UI, ExamSIDE & Spotify panes, services, core
+│       │   ├── cpp/               # Vendored PDFium, Tree-sitter & JNI bindings
+│       │   ├── res/               # Layouts, icons, themes, localized strings
+│       │   └── assets/            # Bundled fonts, templates & third-party licenses
+│       └── test/java/com/xnotes/  # JUnit 4 tests (ExamSideUrl, SpotifyUrl, Settings)
+├── docs/                          # Feature guides, architecture, banners & screenshots
+│   ├── assets/                    # App icon, README banner & theme showcase
+│   ├── previews/                  # Spotify & ExamSIDE layout previews
+│   └── screenshots/               # Editor & explorer captures
+├── fastlane/                      # Store metadata, graphics & release changelogs
+├── fdroid/                        # F-Droid metadata recipe (com.nitepad.yml)
+├── tools/                         # PDFium sync scripts & patches
+├── .github/                       # CI/release workflow & issue/PR templates
+├── CHANGELOG.md                   # Release history
+├── CONTRIBUTING.md                # Development & commit guidelines
+└── PRIVACY.md                     # Local-first privacy policy & permissions
 ```
 
-See [docs/architecture.md](docs/architecture.md) for more detail on the package structure and why the Kotlin namespace stays `com.xnotes`.
+---
 
-## Contributing
+## 📚 Documentation
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for build setup, style conventions, and commit message formatting.
+- [**Spotify Guide**](docs/spotify.md) — login setup, background playback, OEM battery tips & security table
+- [**ExamSIDE Guide**](docs/examside.md) — PYQ browsing, split-screen workflow & PDF import
+- [**Architecture**](docs/architecture.md) — module structure, services & native build details
+- [**Changelog**](CHANGELOG.md) — version-by-version release notes
+- [**Privacy Policy**](PRIVACY.md) — permissions and network usage
+- [**Contributing**](CONTRIBUTING.md) — tests, conventions & pull requests
 
-## Privacy & Credits
+---
 
-- **Privacy:** Nitepad does not collect analytics, crash reports, or telemetry. `INTERNET` and `ACCESS_NETWORK_STATE` are used solely when you open the built-in ExamSIDE or Spotify viewer (or download an ExamSIDE PDF). See [PRIVACY.md](PRIVACY.md).
-- **Upstream:** Based on [shardulvs/xnotes-android](https://github.com/shardulvs/xnotes-android) under the [MIT License](LICENSE).
-- **Third-Party Services:** ExamSIDE content is served live from [questions.examside.com](https://questions.examside.com/) (ExamSIDE / ExamGOAL), and Spotify is served live from [open.spotify.com](https://open.spotify.com/) (Spotify AB). Nitepad is an independent project and is not affiliated with ExamSIDE, ExamGOAL, or Spotify.
+## 📄 Credits & License
+
+- Built on top of the open-source [**xnotes-android**](https://github.com/shardulvs/xnotes-android) project.
+- ExamSIDE integration loads the official [questions.examside.com](https://questions.examside.com/) site; Spotify integration loads the official [open.spotify.com](https://open.spotify.com/) Web Player. Nitepad is unaffiliated with either service.
+- Released under the [**MIT License**](LICENSE).
