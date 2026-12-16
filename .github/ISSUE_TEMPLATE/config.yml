@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: ExamSIDE Questions
+    url: https://questions.examside.com/
+    about: Upstream question bank loaded by Nitepad's built-in viewer (report site/content issues there)

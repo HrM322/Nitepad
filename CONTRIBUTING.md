@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for taking a look at **Nitepad** (based on [xnotes](https://github.com/shardulvs/xnotes-android)). The codebase is small enough to read before changing it, and clean changes matter more than fast ones.
+Thanks for taking a look at **Nitepad** (based on [xnotes](https://github.com/shardulvs/xnotes-android)). The codebase is small enough to read before changing it, and clean changes matter more than fast ones. See [docs/architecture.md](docs/architecture.md) for the repository layout and [docs/examside.md](docs/examside.md) for the ExamSIDE verification checklist.
 
 ## Before you open a PR
 

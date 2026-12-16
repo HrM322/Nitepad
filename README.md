@@ -1,211 +1,155 @@
 <p align="center">
-  <img src="docs/nitepad-banner.png" width="100%" alt="Nitepad — Handwriting-first notes for Android" />
-</p>
-
-<h3 align="center">Think in ink. Annotate in the dark. Own every file.</h3>
-
-<p align="center">
-  A fast, private, stylus-first notebook, infinite canvas, PDF studio, and ExamSIDE study companion for Android.<br />
-  No accounts. No ads. No lock-in. Based on <a href="https://github.com/shardulvs/xnotes-android">xnotes</a>.
+  <img src="docs/assets/nitepad-banner.png" alt="Nitepad — Handwriting-first notes, PDFs & built-in ExamSIDE for Android" width="100%" />
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Android-8.0%2B-4AE8A8?style=for-the-badge&logo=android&logoColor=05070A&labelColor=11161D" alt="Android 8.0+" />
-  <img src="https://img.shields.io/badge/Kotlin-2.2-6C63FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=11161D" alt="Kotlin 2.2" />
-  <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4AE8A8?style=for-the-badge&logo=jetpackcompose&logoColor=05070A&labelColor=11161D" alt="Jetpack Compose" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F4F6F8?style=for-the-badge&labelColor=11161D" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
+  <img src="https://img.shields.io/badge/Kotlin-2.2.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.2.21" />
+  <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/App%20ID-com.nitepad-4AE8A8?style=flat-square" alt="App ID com.nitepad" />
+  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
 <p align="center">
-  <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
-  <a href="#highlights">Highlights</a> &nbsp;·&nbsp;
-  <a href="#stylus-support">Stylus Support</a> &nbsp;·&nbsp;
-  <a href="#tech-stack">Tech Stack</a> &nbsp;·&nbsp;
-  <a href="#build-from-source">Build from Source</a> &nbsp;·&nbsp;
-  <a href="#privacy--credits">Credits &amp; License</a>
+  <strong>Local-first handwriting notes, PDF annotation, infinite canvases, and built-in <a href="https://questions.examside.com/">ExamSIDE</a> PYQ practice for Android phones and tablets.</strong>
+</p>
+
+<p align="center">
+  <a href="#brand--night-study-themes">Themes</a> ·
+  <a href="#examside-integration">ExamSIDE</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#repository-layout">Repo Layout</a> ·
+  <a href="#privacy--credits">Privacy</a>
 </p>
 
 ---
 
-## Screenshots
+Nitepad is based on [xnotes](https://github.com/shardulvs/xnotes-android) and ships under its own package ID (`com.nitepad`) so it installs cleanly alongside upstream `xnotes` while staying fully compatible with `.xnote` and `.xcanvas` notebooks. Your notes stay on your device with no account required, no ads, and no telemetry.
+
+## Brand & Night-Study Themes
+
+Nitepad introduces an adaptive extruded **`N`** launcher icon (with an Android 13+ monochrome themed layer) rendered from `ic_launcher_{foreground,monochrome}.xml`, plus four night-study palettes leading the **Material Colour Picker** alongside 12 classic and Base2Tone presets.
 
 <p align="center">
-  <img src="docs/screenshots/editor.png" width="92%" alt="Nitepad editor annotating a PDF in dark mode with inverted pages, handwritten notes, arrows, highlights, and page thumbnails on the left" />
-  <br />
-  <sub><strong>Dark-mode PDF annotation</strong> — inverted pages, crisp vector ink, margin notes, and quick thumbnail navigation.</sub>
+  <img src="docs/assets/brand-and-themes.png" alt="Nitepad adaptive launcher icon variants (squircle, circle, monochrome) and the four night-study colour presets: Nitepad, Midnight, Amber, and Rosewood" width="100%" />
 </p>
 
-<br />
+## ExamSIDE Integration
 
-<p align="center">
-  <img src="docs/screenshots/explorer.png" width="92%" alt="Nitepad gallery file explorer displaying imported book covers with page counts" />
-  <br />
-  <sub><strong>Built-in file explorer</strong> — browse notebooks and imported PDFs across grid, gallery, list, column, and timeline views.</sub>
-</p>
+Browse **39 free exams across 10 categories** directly from [questions.examside.com](https://questions.examside.com/) without switching apps. A single shared `WebView` session keeps your current question and history intact when moving between full-screen browsing and side-by-side solving.
 
----
+- **Full-screen browser & quick access:** Open **ExamSIDE** from the Backstage sidebar/rail, the Home header, an empty folder, or the first-run welcome screen.
+- **Split-screen solving:** Tap **Solve** in the ExamSIDE bar — or the pinned graduation-cap toggle on the trailing edge of the paged and infinite-canvas toolbars — to open your notes beside (tablets/landscape) or below (phones) the question with a draggable divider, swap-side button, and expand toggle.
+- **Direct PDF import:** Tap any light or dark paper PDF (English or Hindi) on `pdf.questions.examgoal.com`. Nitepad follows HTTPS redirects to `pdf-cdn.examgoal.net` without forwarding WebView cookies to the CDN, verifies the `%PDF` header (64 MB cap), converts generic names like `en-dark.pdf` into readable note titles, and opens the import dialog without closing your active note.
+- **Night invert:** Optional CSS inversion tuned for late-night practice that automatically disables Chromium algorithmic darkening while active (preventing double-inversion) and preserves visibility of black-ink physics and chemistry PNG diagrams.
+- **Scoped navigation:** Only `examside.com` / `*.examside.com` and `examgoal.com` / `*.examgoal.com` render inside the viewer; external links open in your default browser. For ExamGOAL Room Google Sign-In, use **⋮ → Open in browser**.
 
-## Highlights
-
-Whether you're tearing through a 500-page textbook at 2 AM, sketching architecture on an endless board, or mixing LaTeX with lecture audio, **Nitepad** stays fast, crisp, and out of your way.
+Read the full routing table, security details, and on-device smoke-test checklist in [docs/examside.md](docs/examside.md).
 
 <table>
   <tr>
-    <td width="50%" valign="top">
-      <h3>Ink &amp; Infinite Canvas</h3>
-      <ul>
-        <li><strong>Low-latency, pressure-sensitive ink</strong> — pen, dashed, calligraphy, speed, taper, and highlighter styles.</li>
-        <li><strong>Neon glow</strong> — make any pen stroke pop on dark pages.</li>
-        <li><strong>Disappearing ink</strong> — fades automatically while teaching or presenting.</li>
-        <li><strong>Study tape</strong> — mask answers and tap to peel them back for active recall.</li>
-        <li><strong>Shape snapping</strong> — draw rough, hold briefly, snap clean.</li>
-        <li><strong>Pages or endless space</strong> — structured notebooks or an OpenGL ES 3.0 infinite canvas.</li>
-        <li><strong>Always editable</strong> — strokes stay vector-sharp at any zoom and are never flattened.</li>
-      </ul>
+    <td width="50%">
+      <img src="docs/previews/examside-home.png" alt="Layout preview of Nitepad's Backstage sidebar with the full-screen ExamSIDE question bank" width="100%" />
+      <p align="center"><sub><strong>Full-screen ExamSIDE</strong> — layout preview rendered from Nitepad's UI spec</sub></p>
     </td>
-    <td width="50%" valign="top">
-      <h3>PDFs &amp; Night Reading</h3>
-      <ul>
-        <li><strong>Import &amp; annotate any PDF</strong> — open or share directly from other apps.</li>
-        <li><strong>Expandable margins</strong> — widen any edge of a PDF to make room for side notes.</li>
-        <li><strong>Insert space anywhere</strong> — drag open breathing room right in the middle of a page or PDF.</li>
-        <li><strong>Text markups &amp; search</strong> — highlight, underline, squiggly, strike through, and attach notes.</li>
-        <li><strong>Smart colour filters</strong> — invert, sepia, contrast, brightness, multiply, and screen <em>while keeping photos in true colour</em>.</li>
-        <li><strong>Dark &amp; true-black OLED modes</strong> — easy on the eyes in low light.</li>
-        <li><strong>Real vector PDF export</strong> — preserves selectable text, links, and bookmarks.</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>Typed Notes, Math &amp; Code</h3>
-      <ul>
-        <li><strong>Live Markdown</strong> — formats as you type with CommonMark tables, task lists, strikethrough, footnotes, frontmatter, and alerts.</li>
-        <li><strong>LaTeX equations</strong> — typeset math directly on the page.</li>
-        <li><strong>21-language syntax highlighting</strong> — powered by vendored native Tree-sitter grammars.</li>
-        <li><strong>19 bundled font families</strong> — serif, sans, and coding monospaces ready offline.</li>
-        <li><strong>Synced audio recording</strong> — record lectures as you write and watch your ink replay in sync.</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <h3>Your Workspace, Your Files</h3>
-      <ul>
-        <li><strong>Book layouts &amp; split view</strong> — single, double, or cover pages; scroll or flip; two notes side by side.</li>
-        <li><strong>Built-in ExamSIDE viewer</strong> — browse <a href="https://questions.examside.com/">questions.examside.com</a> from Home or dock it beside any open note/canvas (resizable divider, swap sides, shared session without reloading, night-invert toggle, and PDF download-to-import).</li>
-        <li><strong>33 built-in templates</strong> — 23 page templates plus 10 illustrated notebook covers.</li>
-        <li><strong>Night-study theming</strong> — default Nitepad mint/indigo palette plus Midnight, Amber, Rosewood, 12 additional presets, custom dual tone, and Material You.</li>
-        <li><strong>Modular toolbar</strong> — reorder tools, resize them, float the bar, or dock it to any edge.</li>
-        <li><strong>Folder-first storage</strong> — notes live as regular files in a folder you choose, not buried in a private database.</li>
-        <li><strong>Private by design</strong> — open source, no account, no ads, no analytics, and no tracking.</li>
-      </ul>
+    <td width="50%">
+      <img src="docs/previews/examside-split.png" alt="Layout preview of Nitepad's split-screen ExamSIDE question viewer beside a dark dot-grid notebook" width="100%" />
+      <p align="center"><sub><strong>Split-screen solving</strong> — layout preview with draggable divider and toolbar toggle</sub></p>
     </td>
   </tr>
 </table>
 
-<details>
-<summary><strong>Explore bundled templates, fonts &amp; syntax-highlighting languages</strong></summary>
+## Screenshots
 
-<br />
+The two captures below show the underlying note editor and file explorer running on Android (before the pinned trailing ExamSIDE toggle and ExamSIDE sidebar/header shortcut were added):
 
-- **Page templates (23):** `lines`, `grid`, `dots`, `ruled`, `primary-ruled`, `dot-grid`, `cornell`, `seyes`, `calligraphy`, `daily-planner`, `weekly-planner`, `todo`, `engineering`, `hexagons`, `isometric`, `isometric-dots`, `perspective`, `polar`, `semilog`, `musical-staves`, `guitar-tab`, `storyboard`, `pleading`
-- **Notebook covers (10):** Almond Blossom, Book Cloth, Bubble Net, Cosmic Cliffs, Earthrise, Floe, Kanagawa, Pine Forest, Saint-Tropez, Strawberry Thief
-- **Bundled font families (19):** Fira Code, Fira Sans, IBM Plex Mono, Inter, JetBrains Mono, Lato, Lora, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Roboto Mono, Source Code Pro, Source Sans 3, Ubuntu, Ubuntu Mono
-- **Tree-sitter languages (21):** Assembly, Bash, C, C++, CSS, Diff, Dockerfile, Go, HTML, Java, JavaScript, JSON, Kotlin, Lua, PHP, Python, Rust, TOML, TypeScript, XML, YAML
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/editor.png" alt="Nitepad PDF and handwriting editor in dark mode" width="100%" />
+      <p align="center"><sub><strong>Editor</strong> — PDF annotation, dark-mode page inversion, and stylus toolbar</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/explorer.png" alt="Nitepad file explorer showing notebook and PDF book covers" width="100%" />
+      <p align="center"><sub><strong>Explorer</strong> — Local-first notebook gallery with cover previews</sub></p>
+    </td>
+  </tr>
+</table>
 
-</details>
+> <sub>*Note: The two images in `docs/previews/` are deterministic layout previews built from Nitepad's Compose layout, colour tokens, and strings (not emulator captures). Stale upstream store screenshots carrying the old `xnotes` watermark were removed from `fastlane/metadata/android/en-US/images/`.*</sub>
 
----
+## Features
 
-## Stylus Support
-
-Nitepad works with a wide range of Android styluses. Button behaviour follows what each pen reports to Android and can be customised in **Preferences → Input**:
-
-- **Hold:** temporarily switches tools (e.g., eraser or pan) while writing — or while hovering when *Activate during hover* is enabled.
-- **Click:** triggers an action (e.g., toggle eraser or undo).
-
-| Stylus | Input | Configurable behaviour |
-| :--- | :--- | :--- |
-| **Samsung S Pen** | Hold | Tool while held |
-| **OnePlus Stylo** | Hold &amp; click | Tool while held, action on click |
-| **Xiaomi Focus Pen Pro** | Pinch (hold &amp; click) | Tool while pinched, action on quick pinch *(double-tap and slides require Xiaomi's software — upstream [#378](https://github.com/shardulvs/xnotes-android/issues/378))* |
-| **Redmi Smart Pen** | Two buttons (click) | Action for each button |
-| **Positivo Vision Pen** | Two buttons (hold) | Tool for each button |
-| **Honor Magic-Pencil 4s** | Click | Action on click |
-| **Huawei M-Pencil 3** | Barrel double-tap | Action on double-tap |
-| **Lenovo Tab Pen Plus** | Click | Action on click |
-
-> **Button not working on your pen?** Capture a button event with [stylus-diagnostics](https://github.com/shardulvs/stylus-diagnostics/releases) and attach it to a [new issue](https://github.com/HrM322/Nitepad/issues/new). If Android exposes the button event to apps, support can usually be added.
-
----
-
-## Tech Stack
-
-All native dependencies (PDFium and Tree-sitter) are vendored directly under [`app/src/main/cpp/`](app/src/main/cpp/) — no extra native downloads happen at build time.
-
-| Layer | Technology |
-| :--- | :--- |
-| **UI** | Kotlin `2.2.21`, Jetpack Compose (BOM `2026.05.01`), Material 3 |
-| **Infinite Canvas** | OpenGL ES 3.0 *(optional feature; paged notebooks work without it)* |
-| **PDF Rendering & Export** | Vendored [PDFium](app/src/main/cpp/THIRD_PARTY) (via JNI) + `pdfbox-android` |
-| **Code Highlighting** | Vendored Tree-sitter `0.25.6` + 21 grammars (`libxnotests`) |
-| **Markdown, Math &amp; SVG** | CommonMark `0.30.1`, `latex-renderer`, `AndroidSVG` |
-| **Android &amp; Build** | `minSdk 26` · `compileSdk / targetSdk 36` · Gradle `8.13` · AGP `8.12.3` |
-| **Native ABIs** | `arm64-v8a`, `armeabi-v7a`, `x86_64` |
-
-```text
-Nitepad/
-├── app/src/main/java/com/xnotes/   # App source (canvas, core, format, gl, platform, settings, ui)
-├── app/src/main/cpp/               # Vendored PDFium, Tree-sitter + 21 grammars, JNI bridges
-├── app/src/main/assets/            # 19 fonts, 33 templates, Tree-sitter highlight queries
-├── app/src/test/                   # JVM unit tests
-├── docs/                           # Banner and screenshots
-├── fastlane/ & fdroid/             # Store and F-Droid metadata (`com.nitepad`)
-└── tools/                          # PDFium vendoring scripts and patches
-```
-
----
+| Category | Highlights |
+| --- | --- |
+| **Ink & Drawing** | Low-latency OpenGL ES vector ink with pressure sensitivity, pen/highlighter tools, shapes, ruler, hold-to-snap, stroke/object erasers, and box/lasso selection. |
+| **Pages & Canvas** | Multi-page notebooks (A4, Letter, custom sizes, ruled/grid/dot templates), zoomable infinite canvases (`.xcanvas`), open tabs, and undo/redo history. |
+| **PDF Engine** | Vendored native PDFium renderer (`libxnotespdf`) for importing, reading, inverting, annotating, outlining, bookmarking, and exporting PDFs. |
+| **Rich Content** | Text boxes with 19 bundled font families, Markdown & LaTeX math rendering, syntax-highlighted code blocks (vendored Tree-sitter), images, and audio recordings. |
+| **ExamSIDE Study** | Built-in `questions.examside.com` viewer, split-screen solving, night-invert filter, and direct PYQ PDF import. |
+| **Local-First & Themes** | Choose any device folder or app-private storage, export/import `.zip` settings backups, pick light/dark/OLED themes, and switch between 16 Material colour presets. |
 
 ## Build from Source
 
-### Prerequisites
+### Requirements
 
 - **JDK 17**
-- **Android SDK 36**
-- **Android NDK `27.0.12077973`**
-- **CMake `3.22.1`**
+- **Android SDK 36** (minimum Android 8.0 / API 26)
+- **Android NDK `27.0.12077973`** and **CMake `3.22.1`** (pinned in `app/build.gradle.kts` for the vendored PDFium and Tree-sitter builds)
 
-### Clone & build
+### Commands
 
-```bash
+```sh
+# Clone the repository
 git clone https://github.com/HrM322/Nitepad.git
 cd Nitepad
 
-# Build the debug APK (note: the first native build compiles PDFium & Tree-sitter)
-JAVA_HOME=/path/to/jdk-17 ./gradlew assembleDebug
+# Run JVM unit tests (including ExamSideUrlTest and SettingsTest)
+./gradlew :app:testDebugUnitTest
 
-# Run JVM unit tests
-JAVA_HOME=/path/to/jdk-17 ./gradlew testDebugUnitTest
+# Build a debug APK (package ID: com.nitepad.debug)
+./gradlew :app:assembleDebug
+
+# Optional: build a minified release APK (reads gitignored keystore.properties if present)
+./gradlew :app:assembleRelease
 ```
 
-### Signed release builds *(optional)*
+Release builds produce an unsigned APK when `keystore.properties` is absent (for reproducible F-Droid builds).
 
-Create a gitignored `keystore.properties` in the repository root with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, then run:
+## Repository Layout
 
-```bash
-JAVA_HOME=/path/to/jdk-17 ./gradlew assembleRelease
+```text
+Nitepad/
+├── .github/                  Issue & pull request templates
+├── app/                      Android application module (com.nitepad)
+│   └── src/
+│       ├── main/assets/      Bundled fonts, templates, & third-party licenses
+│       ├── main/cpp/         Vendored PDFium & Tree-sitter native libraries
+│       ├── main/java/        Kotlin source (canvas, core, format, gl, platform, settings, ui)
+│       ├── main/res/         Adaptive icons, drawables, colours, & strings (EN / ZH)
+│       └── test/java/        JUnit 4 JVM unit tests
+├── docs/
+│   ├── assets/               Banner, exact vector icon, & brand/theme showcase
+│   ├── previews/             Deterministic UI layout previews
+│   ├── screenshots/          Core Android runtime captures
+│   ├── architecture.md       Architecture & namespace compatibility notes
+│   └── examside.md           ExamSIDE integration guide & verification checklist
+├── fastlane/                 Store metadata, icon (512×512), & feature graphic (1024×500)
+├── fdroid/                   F-Droid metadata (com.nitepad.yml)
+├── gradle/                   Gradle wrapper & version catalog
+└── tools/                    PDFium sync scripts & patches
 ```
 
-> **Note:** The app label, Gradle project name, and user-facing branding are **Nitepad**, with `applicationId = "com.nitepad"` (installable alongside upstream xnotes). The Kotlin `namespace` (`com.xnotes`), JNI symbols (`libxnotests`, `libxnotespdf`), and `.xnote`/`.xcanvas` file formats are preserved for compatibility.
+See [docs/architecture.md](docs/architecture.md) for more detail on the package structure and why the Kotlin namespace stays `com.xnotes`.
 
----
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for build setup, style conventions, and commit message formatting.
 
 ## Privacy & Credits
 
-- **Privacy:** Nitepad has no account, no ads, no analytics, and no tracking. Your notes stay on your device; [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml) declares `INTERNET` and `ACCESS_NETWORK_STATE` solely for the built-in ExamSIDE viewer (`questions.examside.com` / `*.examgoal.com`) and importing PDFs you download from it. See [`PRIVACY.md`](PRIVACY.md) for full details.
-- **Upstream attribution:** Nitepad is built from [**shardulvs/xnotes-android**](https://github.com/shardulvs/xnotes-android) by **Shardul Vikram Singh** (imported from `master@471c558`).
-- **Third-party notices:** See [`app/src/main/cpp/THIRD_PARTY`](app/src/main/cpp/THIRD_PARTY) and [`app/src/main/assets/licenses/`](app/src/main/assets/licenses/) (and each bundled font's `LICENSE.txt`).
-- **Contributing:** Guidelines from upstream are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-## License
-
-Released under the [MIT License](LICENSE). Copyright &copy; 2026 Shardul Vikram Singh.
+- **Privacy:** Nitepad does not collect analytics, crash reports, or telemetry. `INTERNET` and `ACCESS_NETWORK_STATE` are used solely when you open the built-in ExamSIDE viewer or download a PDF from it. See [PRIVACY.md](PRIVACY.md).
+- **Upstream:** Based on [shardulvs/xnotes-android](https://github.com/shardulvs/xnotes-android) under the [MIT License](LICENSE).
+- **Question Bank:** ExamSIDE content is served live from [questions.examside.com](https://questions.examside.com/) (ExamSIDE / ExamGOAL). Nitepad is an independent project and is not affiliated with ExamSIDE or ExamGOAL.

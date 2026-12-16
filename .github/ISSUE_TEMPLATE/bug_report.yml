@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a crash, rendering glitch, or unexpected behaviour in Nitepad
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly, including what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Nitepad
+        2. Tap '...'
+        3. Observe '...'
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Nitepad version
+      placeholder: e.g. 0.9.13 (74)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device & Android version
+      placeholder: e.g. Samsung Galaxy Tab S9, Android 15 (and stylus if relevant)
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, logs, or ExamSIDE URL
+      description: Optional screenshots, logcat excerpts, or the ExamSIDE URL involved.
