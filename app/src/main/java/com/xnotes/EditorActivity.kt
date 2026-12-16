@@ -1816,7 +1816,7 @@ private fun EditorScreen(
                     }
                     if (result != null) {
                         val (createdUri, savedLabel) = result
-                        editor.treeVersion++
+                        editor.refreshTree()
                         pendingTextImport = null
                         openTreeFile(createdUri)
                         editor.say(context.getString(R.string.note_text_saved, savedLabel))

@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.toComposeColor
 
 /** A ready-to-save plain-text payload from `ACTION_SEND` (`text/plain`) or `ACTION_VIEW` (`.txt`). */
 data class PendingTextImport(
