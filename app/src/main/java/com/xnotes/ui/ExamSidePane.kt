@@ -220,24 +220,27 @@ class ExamSideSession(context: Context) {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun buildWebView(context: Context): WebView = WebView(context).apply {
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.loadWithOverviewMode = true
-        settings.useWideViewPort = true
-        settings.builtInZoomControls = true
-        settings.displayZoomControls = false
-        settings.setSupportZoom(true)
-        settings.allowFileAccess = false
-        settings.allowContentAccess = false
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
-        settings.setSupportMultipleWindows(false)
-        applyThemeTo(this)
+    private fun buildWebView(context: Context): WebView {
+        val wv = WebView(context)
+        with(wv.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportZoom(true)
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            cacheMode = WebSettings.LOAD_DEFAULT
+            setSupportMultipleWindows(false)
+        }
+        applyThemeTo(wv)
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, false)
 
-        webViewClient = object : WebViewClient() {
+        wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return false
                 return when (val decision = ExamSideUrl.classifyNavigation(url, request.isForMainFrame)) {
@@ -295,7 +298,7 @@ class ExamSideSession(context: Context) {
             }
         }
 
-        webChromeClient = object : WebChromeClient() {
+        wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progress = newProgress
                 if (newProgress >= 100) loading = false
@@ -306,14 +309,15 @@ class ExamSideSession(context: Context) {
             }
         }
 
-        setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             // A download that passed through onPageStarted may not receive onPageFinished.
             loading = false
             progress = 0
             handleDownload(url, userAgent, contentDisposition, mimeType)
         }
 
-        loadUrl(currentUrl)
+        wv.loadUrl(currentUrl)
+        return wv
     }
 
     private fun applyThemeTo(wv: WebView) {
