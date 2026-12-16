@@ -94,7 +94,7 @@ Grab the latest verified APK from [**GitHub Releases**](https://github.com/HrM32
 
 When privately signed production builds are published, download `nitepad-<version>-arm64-v8a-release.apk` (or `universal-release.apk`) instead.
 
-> **Signing & upgrading note:** `*-dev.apk` builds (`com.nitepad.dev`, launcher name **Nitepad Dev**) are release-optimized and signed with the repository's **consistent public dev key** (`app/signing/dev-public.p12`, v1 + v2 + v3) so future updates install without signature errors — and they install **side by side** with older `v0.9.13`/`v0.9.14` debug builds (`com.nitepad.debug`). Always verify downloads against **`SHA256SUMS.txt`**. See [**docs/building.md**](docs/building.md#troubleshooting-apk-installation) if Android reports an install error.
+> **Signing & upgrading note:** `*-dev.apk` builds (`com.nitepad.dev`, launcher name **Nitepad Dev**) are release-optimized and signed with the repository's **consistent public dev key** (`app/signing/dev-public.p12`, v2 + v3) so future updates install without signature errors — and they install **side by side** with older `v0.9.13`/`v0.9.14` debug builds (`com.nitepad.debug`). Always verify downloads against **`SHA256SUMS.txt`**. See [**docs/building.md**](docs/building.md#troubleshooting-apk-installation) if Android reports an install error.
 
 ---
 

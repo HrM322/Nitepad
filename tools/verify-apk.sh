@@ -253,7 +253,8 @@ PY
       SNIP=$(grep -iE 'signer|sha-256|verified' <<< "$VERIFY_OUT" | tr '\n' ' ' | cut -c1-400 || true)
       fail "signer SHA-256=$CERT_SHA expected=$EXPECTED_SHA256 (out: $SNIP)"
     fi
-    SIG_SUMMARY="signed(${V1}+${V2}+${V3} sha256=${CERT_SHA:0:12}...)"
+    SCHEMES=$(printf '%s\n' "$V1" "$V2" "$V3" | sed '/^$/d' | paste -sd+ -)
+    SIG_SUMMARY="signed(${SCHEMES} sha256=${CERT_SHA:0:12}...)"
   fi
 fi
 
