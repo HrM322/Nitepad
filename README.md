@@ -11,12 +11,13 @@
 </p>
 
 <p align="center">
-  <strong>Local-first handwriting notes, PDF annotation, infinite canvases, and built-in <a href="https://questions.examside.com/">ExamSIDE</a> PYQ practice for Android phones and tablets.</strong>
+  <strong>Local-first handwriting notes, PDF annotation, infinite canvases, built-in <a href="https://questions.examside.com/">ExamSIDE</a> PYQ practice, and <a href="https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S">Spotify</a> Web Player for Android phones and tablets.</strong>
 </p>
 
 <p align="center">
   <a href="#brand--night-study-themes">Themes</a> ·
   <a href="#examside-integration">ExamSIDE</a> ·
+  <a href="#spotify-integration">Spotify</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
   <a href="#build-from-source">Build</a> ·
@@ -47,6 +48,14 @@ Browse **39 free exams across 10 categories** directly from [questions.examside.
 - **Scoped navigation:** Only `examside.com` / `*.examside.com` and `examgoal.com` / `*.examgoal.com` render inside the viewer; external links open in your default browser. For ExamGOAL Room Google Sign-In, use **⋮ → Open in browser**.
 
 Read the full routing table, security details, and on-device smoke-test checklist in [docs/examside.md](docs/examside.md).
+
+## Spotify Integration
+
+Play music directly from the [Spotify Web Player](https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S) (**Made For You**) without leaving Nitepad.
+
+- **Quick access:** Open **Spotify** from the Backstage sidebar/rail, the Home header, the first-run welcome screen, or the pinned headphones toggle on the paged and infinite-canvas toolbars.
+- **Continuous playback while studying:** Once opened, hiding the Spotify pane or switching the split pane to ExamSIDE parks the shared `WebView` offscreen so playback keeps running while you write notes or solve PYQs. Playback pauses automatically when Nitepad leaves the screen, or immediately via **⋮ → Stop & close**.
+- **Web Player compatibility & scoping:** Uses a desktop Chrome User-Agent (matching the device WebView's Chromium version, with a **⋮ → Mobile site / Desktop site** toggle), grants `RESOURCE_PROTECTED_MEDIA_ID` (Widevine EME) strictly to HTTPS `spotify.com` / `*.spotify.com` origins, disables algorithmic darkening to preserve Spotify's native dark UI and album art, blocks `spotify:`/`intent:` auto-redirects, and opens non-Spotify links externally. Sign in with your Spotify email/password or one-time code; third-party OAuth (such as Google Sign-In) should be completed in your browser.
 
 <table>
   <tr>
@@ -89,6 +98,7 @@ The two captures below show the underlying note editor and file explorer running
 | **PDF Engine** | Vendored native PDFium renderer (`libxnotespdf`) for importing, reading, inverting, annotating, outlining, bookmarking, and exporting PDFs. |
 | **Rich Content** | Text boxes with 19 bundled font families, Markdown & LaTeX math rendering, syntax-highlighted code blocks (vendored Tree-sitter), images, and audio recordings. |
 | **ExamSIDE Study** | Built-in `questions.examside.com` viewer, split-screen solving, night-invert filter, and direct PYQ PDF import. |
+| **Spotify Player** | Built-in `open.spotify.com` Web Player (opening on Made For You), split-screen docking, offscreen keep-alive while studying, and scoped Widevine DRM grant. |
 | **Local-First & Themes** | Choose any device folder or app-private storage, export/import `.zip` settings backups, pick light/dark/OLED themes, and switch between 16 Material colour presets. |
 
 ## Build from Source
@@ -106,7 +116,7 @@ The two captures below show the underlying note editor and file explorer running
 git clone https://github.com/HrM322/Nitepad.git
 cd Nitepad
 
-# Run JVM unit tests (including ExamSideUrlTest and SettingsTest)
+# Run JVM unit tests (including ExamSideUrlTest, SpotifyUrlTest, and SettingsTest)
 ./gradlew :app:testDebugUnitTest
 
 # Build a debug APK (package ID: com.nitepad.debug)
@@ -150,6 +160,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for build setup, style conventions, and c
 
 ## Privacy & Credits
 
-- **Privacy:** Nitepad does not collect analytics, crash reports, or telemetry. `INTERNET` and `ACCESS_NETWORK_STATE` are used solely when you open the built-in ExamSIDE viewer or download a PDF from it. See [PRIVACY.md](PRIVACY.md).
+- **Privacy:** Nitepad does not collect analytics, crash reports, or telemetry. `INTERNET` and `ACCESS_NETWORK_STATE` are used solely when you open the built-in ExamSIDE or Spotify viewer (or download an ExamSIDE PDF). See [PRIVACY.md](PRIVACY.md).
 - **Upstream:** Based on [shardulvs/xnotes-android](https://github.com/shardulvs/xnotes-android) under the [MIT License](LICENSE).
-- **Question Bank:** ExamSIDE content is served live from [questions.examside.com](https://questions.examside.com/) (ExamSIDE / ExamGOAL). Nitepad is an independent project and is not affiliated with ExamSIDE or ExamGOAL.
+- **Third-Party Services:** ExamSIDE content is served live from [questions.examside.com](https://questions.examside.com/) (ExamSIDE / ExamGOAL), and Spotify is served live from [open.spotify.com](https://open.spotify.com/) (Spotify AB). Nitepad is an independent project and is not affiliated with ExamSIDE, ExamGOAL, or Spotify.

@@ -237,6 +237,7 @@ jobs:
 
           ### Highlights
           - Built-in **ExamSIDE** viewer (\`questions.examside.com\`) with full-screen browsing, draggable split-screen solving, night-invert mode, and direct PYQ PDF import (including \`pdf-cdn.examgoal.net\` redirect handling without forwarding cookies to the CDN).
+          - Built-in **Spotify** Web Player (\`open.spotify.com\`, opening on Made For You) in the Backstage sidebar/rail, Home header, and editor toolbars, with split-screen docking, offscreen keep-alive while taking notes or using ExamSIDE, desktop/mobile user-agent toggle, and scoped Widevine protected-media permission for HTTPS \`*.spotify.com\`.
           - Standalone \`com.nitepad\` application ID (installs side by side with upstream \`xnotes\` while keeping \`.xnote\` and \`.xcanvas\` compatibility).
           - New adaptive extruded \`N\` launcher icon (with Android 13+ monochrome layer) and four night-study colour presets (**Nitepad**, **Midnight**, **Amber**, **Rosewood**).
           - Verified checksums included in \`SHA256SUMS.txt\`.

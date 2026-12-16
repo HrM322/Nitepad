@@ -427,4 +427,18 @@ object XnotesIcons {
         "M10 14 21 3",
         "M18 13v6a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V8a2 2 0 0 1 2 -2h6",
     )
+
+    // Spotify study player & desktop/mobile mode icons (Lucide).
+    val headphones = icon(
+        "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2v-3a2 2 0 0 1 2 -2h3",
+    )
+    val monitor = icon(
+        roundRect(2.0, 3.0, 20.0, 14.0, 2.0),
+        "M8 21h8",
+        "M12 17v4",
+    )
+    val smartphone = icon(
+        roundRect(5.0, 2.0, 14.0, 20.0, 2.0),
+        "M12 18h0.01",
+    )
 }

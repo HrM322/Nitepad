@@ -915,7 +915,7 @@
     <string name="paste_code">Paste as Code</string>
 
     <!-- About -->
-    <string name="app_tagline">Handwriting notes, PDFs, and ExamSIDE practice for Android</string>
+    <string name="app_tagline">Handwriting notes, PDFs, ExamSIDE, and Spotify for Android</string>
     <string name="copy_version">Copy version</string>
     <string name="help_make_better">Help make Nitepad better</string>
     <string name="report_bug">Report a bug</string>
@@ -1319,4 +1319,19 @@
     <string name="examside_error_title">Couldn\'t load ExamSIDE</string>
     <string name="examside_error_body">ExamSIDE needs an active internet connection. Check your connection and try again.</string>
     <string name="examside_retry">Retry</string>
+    <!-- Built-in Spotify Web Player -->
+    <string name="spotify">Spotify</string>
+    <string name="spotify_badge">Music</string>
+    <string name="spotify_open_hint">Open Spotify Web Player</string>
+    <string name="spotify_home">Made For You</string>
+    <string name="spotify_web_home">Spotify home</string>
+    <string name="spotify_listen">Note</string>
+    <string name="spotify_listen_with_note">Listen beside a note</string>
+    <string name="spotify_hide">Hide Spotify (keeps playing)</string>
+    <string name="spotify_running_hint">Active in background</string>
+    <string name="spotify_desktop_site">Desktop site</string>
+    <string name="spotify_mobile_site">Mobile site</string>
+    <string name="spotify_stop_close">Stop &amp; close</string>
+    <string name="spotify_error_title">Couldn\'t load Spotify</string>
+    <string name="spotify_error_body">Spotify needs an active internet connection. Check your connection and try again.</string>
 </resources>

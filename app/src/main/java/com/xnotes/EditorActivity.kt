@@ -114,6 +114,9 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Which companion web pane is currently docked beside the open note. */
+private enum class CompanionPane { EXAMSIDE, SPOTIFY }
+
 /** Minimum time the Classic icon's launch loader stays up, so its animation is seen even when the session restores at once. */
 private const val MIN_LOADER_MS = 600L
 
@@ -400,9 +403,13 @@ private fun EditorScreen(
     var backstageView by remember { mutableStateOf(com.xnotes.ui.BackstageView.HOME) }
     val examSideSession = remember(context) { com.xnotes.ui.ExamSideSession(context) }
     DisposableEffect(examSideSession) { onDispose { examSideSession.destroy() } }
-    var examSideOpen by remember { mutableStateOf(false) }
-    var examSideRatio by remember { mutableFloatStateOf(0.44f) }
-    var examSideLeading by remember { mutableStateOf(true) }
+    val spotifySession = remember(context) { com.xnotes.ui.SpotifySession() }
+    DisposableEffect(spotifySession) { onDispose { spotifySession.destroy() } }
+    var activeCompanion by remember { mutableStateOf<CompanionPane?>(null) }
+    val examSideOpen = activeCompanion == CompanionPane.EXAMSIDE
+    val spotifyOpen = activeCompanion == CompanionPane.SPOTIFY
+    var sidePaneRatio by remember { mutableFloatStateOf(0.44f) }
+    var sidePaneLeading by remember { mutableStateOf(true) }
     var showShareChooser by remember { mutableStateOf(false) }
     var guardAction by remember { mutableStateOf<GuardRequest?>(null) }
     var pendingAfterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1111,17 +1118,23 @@ private fun EditorScreen(
         fun importExamSidePdf(stem: String, uriStr: String) {
             if (editor.browseRoot == null) editor.useInternalStorage()
             editor.requestImport(stem, uriStr, markdown = false)
-            examSideOpen = false
+            if (activeCompanion == CompanionPane.EXAMSIDE) activeCompanion = null
             backstageView = com.xnotes.ui.BackstageView.HOME
             tabs.showHome() // match importPdfLauncher: land on Home to name the PDF without closing the open note
         }
-        fun solveWithNote() {
-            examSideOpen = true
+        fun openNoteWith(pane: CompanionPane) {
+            activeCompanion = pane
             val tabId = tabs.strip.current ?: tabs.strip.order.firstOrNull()
             if (tabId != null) tabs.select(tabId)
             else guarded { editor.newNote() }
         }
+        val spotifyVisiblyMounted = (!editorVisible && backstageView == com.xnotes.ui.BackstageView.SPOTIFY) ||
+            (editorVisible && spotifyOpen)
         Box(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
+            com.xnotes.ui.SpotifyKeepAliveHost(
+                session = spotifySession,
+                parked = spotifySession.started && !spotifyVisiblyMounted,
+            )
             // BASE LAYER: backstage is the root of the stack — always present underneath.
             com.xnotes.ui.Backstage(
                 editor = editor,
@@ -1172,8 +1185,11 @@ private fun EditorScreen(
                 },
                 examSide = examSideSession,
                 examSideMounted = !editorVisible,
-                onSolveWithNote = ::solveWithNote,
+                onSolveWithNote = { openNoteWith(CompanionPane.EXAMSIDE) },
                 onImportExamSidePdf = ::importExamSidePdf,
+                spotify = spotifySession,
+                spotifyMounted = !editorVisible,
+                onListenWithNote = { openNoteWith(CompanionPane.SPOTIFY) },
             )
 
             // TOP LAYER: the open panes (toolbar + canvas each), pushed over backstage. Back acts on
@@ -1181,13 +1197,17 @@ private fun EditorScreen(
             // a note is open. Compose runs the last enabled handler first.
             val focused = editor.active
             if (editorVisible) {
-                // With no inner editor or ExamSIDE pane up, Back goes Home (or closes the pane when tabs are off).
-                BackHandler(enabled = !examSideOpen && focused.editingField == null && !focused.flowEditingActive) {
+                // With no inner editor or companion pane up, Back goes Home (or closes the pane when tabs are off).
+                BackHandler(enabled = activeCompanion == null && focused.editingField == null && !focused.flowEditingActive) {
                     if (tabs.enabled) tabs.showHome() else guarded(focused) { tabs.tabIn(focused)?.let { tabs.close(listOf(it.id)) } }
                 }
                 // While ExamSIDE is docked beside the note, Back steps through its history first, then closes the pane.
                 BackHandler(enabled = examSideOpen && focused.editingField == null && !focused.flowEditingActive) {
-                    if (examSideSession.canGoBack) examSideSession.goBack() else examSideOpen = false
+                    if (examSideSession.canGoBack) examSideSession.goBack() else activeCompanion = null
+                }
+                // While Spotify is docked beside the note, Back steps through its history first, then hides the pane.
+                BackHandler(enabled = spotifyOpen && focused.editingField == null && !focused.flowEditingActive) {
+                    if (spotifySession.canGoBack) spotifySession.goBack() else activeCompanion = null
                 }
                 // A live flow caret session ends next (flushing its typing burst).
                 BackHandler(enabled = focused.flowEditingActive) { focused.flowText.endSession() }
@@ -1199,7 +1219,10 @@ private fun EditorScreen(
                 fullscreen = fullscreen,
                 onToggleFullscreen = onToggleFullscreen,
                 examSideOpen = examSideOpen,
-                onToggleExamSide = { examSideOpen = !examSideOpen },
+                onToggleExamSide = { activeCompanion = if (activeCompanion == CompanionPane.EXAMSIDE) null else CompanionPane.EXAMSIDE },
+                spotifyOpen = spotifyOpen,
+                spotifyRunning = spotifySession.started,
+                onToggleSpotify = { activeCompanion = if (activeCompanion == CompanionPane.SPOTIFY) null else CompanionPane.SPOTIFY },
                 onOpenBackstage = {
                     backstageView = com.xnotes.ui.BackstageView.HOME
                     goHome()
@@ -1295,12 +1318,13 @@ private fun EditorScreen(
                             val fullH = maxHeight
                             val sideBySide = fullW >= 600.dp && fullW >= fullH
                             val full = if (sideBySide) fullW else fullH
-                            val clamped = examSideRatio.coerceIn(0.24f, 0.76f)
-                            val examExtent = if (examSideOpen) full * clamped else 0.dp
-                            val noteExtent = if (examSideOpen) full - examExtent else full
-                            val noteStart = if (examSideOpen && examSideLeading) examExtent else 0.dp
-                            val examStart = if (examSideLeading) 0.dp else noteExtent
-                            val seam = if (examSideLeading) examExtent else noteExtent
+                            val companionOpen = activeCompanion != null
+                            val clamped = sidePaneRatio.coerceIn(0.24f, 0.76f)
+                            val sideExtent = if (companionOpen) full * clamped else 0.dp
+                            val noteExtent = if (companionOpen) full - sideExtent else full
+                            val noteStart = if (companionOpen && sidePaneLeading) sideExtent else 0.dp
+                            val sideStart = if (sidePaneLeading) 0.dp else noteExtent
+                            val seam = if (sidePaneLeading) sideExtent else noteExtent
                             fun spanModifier(start: Dp, extent: Dp) = Modifier
                                 .offset(x = if (sideBySide) start else 0.dp, y = if (sideBySide) 0.dp else start)
                                 .size(if (sideBySide) extent else fullW, if (sideBySide) fullH else extent)
@@ -1310,29 +1334,51 @@ private fun EditorScreen(
                                     com.xnotes.ui.LocalClosePaneLabel provides if (tabs.enabled) R.string.tab_out_of_split else R.string.close_pane,
                                 ) { SplitHost(editor, actions) }
                             }
-                            if (examSideOpen) {
-                                com.xnotes.ui.ExamSidePane(
+                            when (activeCompanion) {
+                                CompanionPane.EXAMSIDE -> com.xnotes.ui.ExamSidePane(
                                     session = examSideSession,
                                     compactPane = true,
-                                    onSwapSides = { examSideLeading = !examSideLeading },
+                                    onSwapSides = { sidePaneLeading = !sidePaneLeading },
                                     onExpand = {
-                                        examSideOpen = false
+                                        activeCompanion = null
                                         backstageView = com.xnotes.ui.BackstageView.EXAMSIDE
                                         goHome()
                                     },
-                                    onClose = { examSideOpen = false },
+                                    onClose = { activeCompanion = null },
                                     onImportPdf = ::importExamSidePdf,
                                     onMessage = { editor.say(it) },
                                     mounted = true,
                                     handleBack = false,
-                                    modifier = spanModifier(examStart, examExtent),
+                                    modifier = spanModifier(sideStart, sideExtent),
                                 )
-                                ExamSideSplitDivider(
+                                CompanionPane.SPOTIFY -> com.xnotes.ui.SpotifyPane(
+                                    session = spotifySession,
+                                    compactPane = true,
+                                    onSwapSides = { sidePaneLeading = !sidePaneLeading },
+                                    onExpand = {
+                                        activeCompanion = null
+                                        backstageView = com.xnotes.ui.BackstageView.SPOTIFY
+                                        goHome()
+                                    },
+                                    onClose = { activeCompanion = null },
+                                    onStopAndClose = {
+                                        spotifySession.stopAndReset()
+                                        activeCompanion = null
+                                    },
+                                    onMessage = { editor.say(it) },
+                                    mounted = true,
+                                    handleBack = false,
+                                    modifier = spanModifier(sideStart, sideExtent),
+                                )
+                                null -> Unit
+                            }
+                            if (companionOpen) {
+                                CompanionSplitDivider(
                                     sideBySide = sideBySide,
-                                    leading = examSideLeading,
+                                    leading = sidePaneLeading,
                                     extentPx = with(LocalDensity.current) { full.toPx() },
                                     ratio = clamped,
-                                    onRatio = { examSideRatio = it },
+                                    onRatio = { sidePaneRatio = it },
                                     modifier = spanModifier((seam - DIVIDER / 2).coerceAtLeast(0.dp), DIVIDER),
                                 )
                             }
@@ -1574,6 +1620,9 @@ private class PaneActions(
     val onToggleFullscreen: () -> Unit,
     val examSideOpen: Boolean,
     val onToggleExamSide: () -> Unit,
+    val spotifyOpen: Boolean,
+    val spotifyRunning: Boolean,
+    val onToggleSpotify: () -> Unit,
     /** Leave for the backstage, closing every open pane. */
     val onOpenBackstage: () -> Unit,
     /** Close just this pane, leaving the other one to fill the window. */
@@ -1771,6 +1820,9 @@ private fun PaneBar(editor: Editor, actions: PaneActions, closable: Boolean) {
                 tabs = editor.tabs,
                 examSideOpen = actions.examSideOpen,
                 onToggleExamSide = actions.onToggleExamSide,
+                spotifyOpen = actions.spotifyOpen,
+                spotifyRunning = actions.spotifyRunning,
+                onToggleSpotify = actions.onToggleSpotify,
             )
         }
     } else {
@@ -1789,6 +1841,9 @@ private fun PaneBar(editor: Editor, actions: PaneActions, closable: Boolean) {
                 onTakePhoto = { actions.onTakePhoto(editor) },
                 examSideOpen = actions.examSideOpen,
                 onToggleExamSide = actions.onToggleExamSide,
+                spotifyOpen = actions.spotifyOpen,
+                spotifyRunning = actions.spotifyRunning,
+                onToggleSpotify = actions.onToggleSpotify,
             )
         }
     }
@@ -2045,7 +2100,7 @@ private fun SplitDivider(
  * orientations plus a subtle pill grip; double-tapping returns to the balanced 45/55 split.
  */
 @Composable
-private fun ExamSideSplitDivider(
+private fun CompanionSplitDivider(
     sideBySide: Boolean,
     leading: Boolean,
     extentPx: Float,

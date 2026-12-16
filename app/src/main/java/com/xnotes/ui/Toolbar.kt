@@ -89,6 +89,9 @@ fun Toolbar(
     onTakePhoto: () -> Unit = {},
     examSideOpen: Boolean = false,
     onToggleExamSide: (() -> Unit)? = null,
+    spotifyOpen: Boolean = false,
+    spotifyRunning: Boolean = false,
+    onToggleSpotify: (() -> Unit)? = null,
 ) {
     // The five stroke tools use the designed vector drawables (res/drawable/ic_stroke_*),
     // tinted at the call site like every other icon; the rest use the built-in line set.
@@ -113,18 +116,29 @@ fun Toolbar(
     )
     var configForTool by remember { mutableStateOf<Tool?>(null) }
     var switcherIndex by remember { mutableStateOf<Int?>(null) }
-    // Pinned outside the scrolling strip, so ExamSIDE and closing a split pane are always one tap away.
+    // Pinned outside the scrolling strip, so ExamSIDE, Spotify, and closing a split pane are always one tap away.
     ToolbarFrame(
         trailing = {
-            if (onToggleExamSide != null || onClosePane != null) {
-                onToggleExamSide?.let {
+            if (onToggleExamSide != null || onToggleSpotify != null || onClosePane != null) {
+                if (onToggleExamSide != null || onToggleSpotify != null) {
                     Rule()
-                    ToolbarIcon(
-                        XnotesIcons.graduationCap,
-                        stringResource(R.string.examside),
-                        active = examSideOpen,
-                        onClick = it,
-                    )
+                    onToggleExamSide?.let {
+                        ToolbarIcon(
+                            XnotesIcons.graduationCap,
+                            stringResource(R.string.examside),
+                            active = examSideOpen,
+                            onClick = it,
+                        )
+                    }
+                    onToggleSpotify?.let {
+                        ToolbarIcon(
+                            XnotesIcons.headphones,
+                            stringResource(R.string.spotify),
+                            active = spotifyOpen,
+                            hint = if (spotifyRunning && !spotifyOpen) stringResource(R.string.spotify_running_hint) else null,
+                            onClick = it,
+                        )
+                    }
                 }
                 onClosePane?.let { ClosePaneButton(it) }
                 BarEndGap()
