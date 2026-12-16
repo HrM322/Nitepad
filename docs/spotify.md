@@ -8,13 +8,13 @@ Nitepad is not affiliated with or endorsed by Spotify AB. Spotify accounts, play
 
 - **Home sidebar & rail** — **Spotify** opens the full-pane web player.
 - **Home welcome strip & compact header** — quick shortcut pill / headphones icon.
-- **Editor & infinite-canvas toolbar** — pinned trailing **headphones** toggle docks Spotify beside the open note (dragging the divider resizes the split; `⇄` swaps sides; `⤢` expands). The icon stays highlighted while a session is live in the background.
+- **Editor & infinite-canvas toolbar** — pinned trailing **headphones** toggle docks Spotify beside the open note (dragging the divider resizes the split; `⇄` swaps sides; `⤢` expands). A small green indicator dot marks the icon whenever a session is running in the background.
 - **Listen beside a note** — **Note** button in the full-pane header jumps straight into a split view with your most recent or new note.
 - **Lazy startup** — the `WebView` and playback service are only created the first time you open Spotify. Tapping **×** hides the pane without interrupting music; **⋮ → Stop & close** (or **Stop** on the notification) tears both down.
 
 ## Signing in & account management
 
-- Tap the **Log in** pill in the full-pane header (or **⋮ → Log in** in compact view) to open `accounts.spotify.com` with a return redirect back to **Made For You**.
+- Tap the **Log in** pill in the full-pane header (or **⋮ → Log in** in compact view) to open `accounts.spotify.com` with a return redirect back to **Made For You**. A slim helper banner on sign-in pages reminds you about email/password and 6-digit email code options if Google blocks WebView sign-in.
 - **Third-party cookies (scoped)** — `CookieManager.setAcceptThirdPartyCookies(webView, true)` is enabled **only** on the Spotify `WebView` and its sign-in popup (it remains off on ExamSIDE) so Spotify's login flow and anti-bot challenges can complete, and cookies are flushed to disk on navigation, pause, and stop.
 - **Popup support** — `onCreateWindow` opens an in-app modal overlay scoped to Spotify and federated identity hosts (`appleid.apple.com`, `facebook.com`, `accounts.google.com`). Switching away briefly to copy an email code or 2FA OTP keeps the popup open; pressing **Back** dismisses it.
 - **User-Agent** — **Desktop site** (default) uses a Linux Chrome UA preserving the device WebView's real Chromium version so `open.spotify.com` serves the full player instead of prompting to install the native app. **Mobile site** strips only `; wv` and `Version/4.0` from the device UA.
@@ -25,13 +25,14 @@ Nitepad is not affiliated with or endorsed by Spotify AB. Spotify accounts, play
 - **Google sign-in** — Google frequently rejects OAuth inside embedded Android `WebView`s (`disallowed_useragent` / *"This browser or app may not be secure"*). If Google blocks sign-in on your device, use **email/password**, **Continue with email (6-digit code)**, **Apple**, or **Facebook** instead.
 - **reCAPTCHA Enterprise** — Depending on Android System WebView version and account risk signals, `accounts.spotify.com` reCAPTCHA Enterprise can occasionally log `requestStorageAccess` denials in embedded WebViews. Updating **Android System WebView** from the Play Store or retrying with a 6-digit email code avoids most blocks.
 - **Protected media (Widevine DRM)** — Playback requires a device with Android Widevine support.
+- **WebView resilience** — `SpotifySession.kt` handles `onRenderProcessGone` and missing/updating Android System WebView gracefully, displaying a **Retry** / **Open in browser** overlay instead of crashing.
 
 ## Background playback
 
 Background playback is **on by default** and can be toggled at any time via **⋮ → Background playback: On / Off**.
 
 1. **In-app keep-alive (`SpotifyKeepAliveHost`)** — When you hide the Spotify pane or switch the companion pane to ExamSIDE, the live `WebView` is parked offscreen at its last measured size instead of destroyed.
-2. **Across apps & screen off (`SpotifyPlaybackService`)** — A foreground service declared with `android:foregroundServiceType="mediaPlayback"` (`NOTIFICATION_ID = 43`, channel `spotify_playback`) runs while a session is started with background playback enabled. It displays the current track/page title (formatted by `SpotifyUrl.notificationText`) and **Play / Pause**, **Next**, and **Stop** actions. On Android 13+, Nitepad asks once for `POST_NOTIFICATIONS` so the controls appear in the shade.
+2. **Across apps & screen off (`SpotifyPlaybackService`)** — A foreground service declared with `android:foregroundServiceType="mediaPlayback"` (`NOTIFICATION_ID = 43`, channel `spotify_playback`) starts automatically once Spotify reports an active track/episode title (`SpotifyUrl.hasTrackTitle`) or when Nitepad moves to the background outside an auth page (avoiding an idle notification before you press play). It displays the track title and **Play / Pause**, **Next**, and **Stop** actions. On Android 13+, Nitepad asks once for `POST_NOTIFICATIONS` so the controls appear in the shade.
 3. **Window-visibility keep-alive (`SpotifyWebView`)** — Overrides `onWindowVisibilityChanged` to report `View.VISIBLE` while `keepAliveInBackground` is true, preventing Chromium from freezing JS timers and pausing audio when backgrounded or locked. `webView.onPause()` is only called in `ON_STOP` when background playback is turned off.
 4. **Conditional CPU wake lock** — `SpotifyPlaybackService` holds a non-refcounted `PARTIAL_WAKE_LOCK` (`nitepad:spotify-playback`, 4-hour timeout refreshed on track updates and actions) **only** while the service is running **and** the Activity is in the background. It is released immediately on resume or stop.
 

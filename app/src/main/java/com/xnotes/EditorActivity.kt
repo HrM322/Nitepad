@@ -2103,8 +2103,8 @@ private fun SplitDivider(
 }
 
 /**
- * Resizable seam between the open note and the docked ExamSIDE pane. Shows a crisp hairline in both
- * orientations plus a subtle pill grip; double-tapping returns to the balanced 45/55 split.
+ * Resizable seam between the open note and the docked ExamSIDE or Spotify pane. Shows a crisp hairline
+ * in both orientations plus a subtle pill grip; double-tapping returns to the balanced 45/55 split.
  */
 @Composable
 private fun CompanionSplitDivider(

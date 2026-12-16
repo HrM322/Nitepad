@@ -2,6 +2,19 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [0.9.15] - 2026-12-16
+
+### Added
+- **Optimized `dev` build channel & per-ABI APK splits** — Added a release-optimized (R8-minified, non-debuggable) `dev` build type (`com.nitepad.dev`, **Nitepad Dev**) signed with a consistent, intentionally public dev keystore (`app/signing/dev-public.p12`, SHA-256 `42:97:EB:D2:0E:A9:5D:3A:82:CB:4D:D0:23:1A:3D:4D:C8:BA:74:DE:38:0F:50:3C:26:0C:46:5A:55:1E:2D:4C`) so updates no longer fail with ephemeral-key signature mismatches and install side by side with `v0.9.13`/`v0.9.14` debug APKs. Added optional `-PsplitApks=true` to emit `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal` APKs sharing the same `versionCode` (no downgrade errors when switching ABIs), keeping the default `./gradlew :app:assembleRelease` output compatible with F-Droid.
+- **Explicit v1 + v2 + v3 signing & APK verification (`tools/verify-apk.sh`)** — Enabled APK Signature Scheme v1, v2, and v3 (v4 disabled) on both `dev` and `release` signing configs and added automated verification in CI (ZIP integrity, duplicate entries, uncompressed `resources.arsc`, `zipalign -c -p 4`, `aapt2` manifest/provider/`android:exported`/ABI checks, 16 KB ELF `PT_LOAD` alignment, and `apksigner verify --verbose --print-certs`) plus Android Lint summary.
+- **Repository organization & documentation** — Split `SpotifySession.kt` out of `SpotifyPane.kt`; added `docs/building.md`, `docs/README.md`, `tools/README.md`, `app/signing/README.md`, `keystore.properties.example`, `SECURITY.md`, `.github/dependabot.yml`, `app/src/{dev,debug}/res/values/strings.xml`, and `fastlane/metadata/android/en-US/changelogs/76.txt`; updated GitHub issue templates with an APK variant selector and troubleshooting links.
+
+### Changed
+- **Spotify UX polish** — Added a live Spotify-green badge dot on the editor & infinite-canvas toolbar headphones icon while running in the background; showed the **Log in** pill down to `340.dp` in full-pane mode; added a compact sign-in tip banner on auth pages noting email/password and 6-digit email code options; deferred starting `SpotifyPlaybackService` until a track/episode title appears (`SpotifyUrl.hasTrackTitle`) or the user backgrounds Nitepad outside an auth page.
+- **WebView crash hardening** — Handled `onRenderProcessGone` and missing/updating Android System WebView safely in both `SpotifySession` and `ExamSideSession`, resetting cleanly with a **Retry** / **Open in browser** overlay instead of crashing.
+- **CI stability** — Bumped CI Gradle JVM heap to `4096m` and included full multi-line context after `* What went wrong:` in failure annotations.
+- Bumped version to `0.9.15` (`versionCode = 76`).
+
 ## [0.9.14] - 2026-12-16
 
 ### Added

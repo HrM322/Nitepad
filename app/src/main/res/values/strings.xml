@@ -1334,6 +1334,7 @@
     <string name="spotify_login">Log in</string>
     <string name="spotify_account">Account</string>
     <string name="spotify_sign_out">Sign out</string>
+    <string name="spotify_auth_tip">Tip: If Google blocks sign-in here, use email &amp; password or a 6-digit email code.</string>
     <string name="spotify_bg_on">Background playback: On</string>
     <string name="spotify_bg_off">Background playback: Off</string>
     <string name="spotify_notification_channel">Spotify playback</string>
@@ -1343,4 +1344,6 @@
     <string name="spotify_stop_close">Stop &amp; close</string>
     <string name="spotify_error_title">Couldn\'t load Spotify</string>
     <string name="spotify_error_body">Spotify needs an active internet connection. Check your connection and try again.</string>
+    <string name="webview_unavailable">Android System WebView is unavailable on this device. Open in your browser instead.</string>
+    <string name="webview_crashed">The web renderer closed due to low memory. Tap Retry to reload.</string>
 </resources>
