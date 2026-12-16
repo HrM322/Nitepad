@@ -9,20 +9,22 @@ Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`,
 | `app/src/main/java/com/xnotes/` | Kotlin source (UI, document model, rendering, storage, platform services) |
 | `app/src/main/cpp/` | Vendored PDFium and Tree-sitter sources + JNI bindings (`libxnotespdf`, `libxnotests`) |
 | `app/src/main/res/` | Android resources, themes, notification icons, and localized strings |
+| `app/src/{dev,debug}/res/` | Variant launcher labels (`Nitepad Dev`, `Nitepad Debug`) |
 | `app/src/main/assets/` | Bundled fonts (Inter, JetBrains Mono, Fira, etc.), templates, and third-party licenses |
 | `app/src/test/java/com/xnotes/` | JVM JUnit 4 unit tests (`ExamSideUrlTest`, `SpotifyUrlTest`, `SettingsTest`) |
-| `docs/` | Feature docs (`examside.md`, `spotify.md`, `architecture.md`), branding assets, previews, and screenshots |
+| `app/signing/` | Public dev-channel keystore (`dev-public.p12`) and signing key docs |
+| `docs/` | Documentation hub (`building.md`, `examside.md`, `spotify.md`, `architecture.md`), assets, previews, and screenshots |
 | `fastlane/` | Play Store / F-Droid Fastlane metadata, changelogs, and store graphics |
 | `fdroid/` | F-Droid build recipe (`com.nitepad.yml`) |
-| `tools/` | Helper scripts and patches for syncing vendored PDFium |
-| `.github/` | CI/release workflow (`android-release.yml`) and issue/PR templates |
+| `tools/` | `verify-apk.sh` APK verifier and PDFium sync scripts/patches |
+| `.github/` | CI/release workflow (`android-release.yml`), `dependabot.yml`, and issue/PR templates |
 
 ## Key packages (`com.xnotes`)
 
 - **`EditorActivity.kt`** — Single-task host activity managing navigation between `Backstage` (Home, ExamSIDE, Spotify, Preferences, About, Trash) and the note/canvas editor, plus split-screen `CompanionPane` (`EXAMSIDE` / `SPOTIFY`) docking, divider state, `BackHandler` precedence, and shared `ExamSideSession` / `SpotifySession` ownership.
 - **`ui/`** — Jetpack Compose screens, floating `Toolbar` / `InfiniteToolbar`, `Backstage`, popups, `XnotesIcons`, and embedded companion panes:
   - `ExamSidePane.kt` / `ExamSideUrl.kt` — ExamSIDE `WebView`, host allowlist, and PDF import handoff (see [`examside.md`](examside.md)).
-  - `SpotifyPane.kt` / `SpotifyUrl.kt` — Spotify Web Player `WebView` (`SpotifyWebView` visibility keep-alive), `SpotifyKeepAliveHost` offscreen parking, scoped `window.open` auth popup, `sp_dc` session inspection, and URL/DRM routing (see [`spotify.md`](spotify.md)).
+  - `SpotifySession.kt` / `SpotifyPane.kt` / `SpotifyUrl.kt` — Spotify Web Player `WebView` (`SpotifyWebView` visibility keep-alive), `onRenderProcessGone` / missing-WebView hardening, `SpotifyKeepAliveHost` offscreen parking, scoped `window.open` auth popup, `sp_dc` session inspection, and URL/DRM routing (see [`spotify.md`](spotify.md)).
 - **`platform/`** — Android system integrations and foreground services:
   - `RecordingService.kt` — Voice recording (`microphone`, notification ID `41`).
   - `PdfExportService.kt` — Background PDF export (`dataSync`, notification ID `42`).
@@ -34,4 +36,4 @@ Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`,
 - **Gradle / AGP / Kotlin** — Gradle 8.13, AGP 8.12.3, Kotlin 2.2.21, Compose BOM `2026.05.01`, `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`, JVM target 17.
 - **NDK / CMake** — NDK `27.0.12077973`, CMake `3.22.1`, ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 - **Upstream compatibility** — Kotlin `namespace` (`com.xnotes`), JNI symbols (`Java_com_xnotes_*`), and `.xnote` / `.xcanvas` format keys are intentionally kept unchanged from upstream `xnotes-android` so existing notebooks remain readable.
-- **CI & releases** — `.github/workflows/android-release.yml` runs `:app:testDebugUnitTest`, builds parallel `debug` and `release` APKs (optionally signed when `KEYSTORE_*` secrets or gitignored `keystore.properties` are supplied; otherwise `release-unsigned`), writes `SHA256SUMS.txt`, and publishes to GitHub Releases on explicit tags (`v*`), `workflow_dispatch`, or matching draft releases.
+- **CI & releases** — `.github/workflows/android-release.yml` runs `:app:testDebugUnitTest`, `:app:compileDevKotlin`, and `:app:lintDebug`, builds parallel `dev` (R8-optimized, per-ABI + universal, signed with `app/signing/dev-public.p12`) and `release` APKs (privately signed when `KEYSTORE_*` secrets are supplied; otherwise unsigned reproducible universal APK), verifies every APK with `tools/verify-apk.sh`, writes `SHA256SUMS.txt`, and publishes to GitHub Releases. See [`building.md`](building.md).

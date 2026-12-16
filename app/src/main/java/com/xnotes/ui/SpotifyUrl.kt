@@ -190,6 +190,18 @@ internal object SpotifyUrl {
         return if (path.isEmpty()) host else "$host$path"
     }
 
+    /** True when Spotify's page `<title>` reflects an active track/episode rather than a generic shell or login page. */
+    fun hasTrackTitle(rawTitle: String?): Boolean {
+        val trimmed = rawTitle?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower in GENERIC_TITLES) return false
+        if (lower.startsWith("spotify – ") || lower.startsWith("spotify - ")) return false
+        if (lower.endsWith(" – spotify") || lower.endsWith(" - spotify")) return false
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return false
+        return true
+    }
+
     /** Formats Spotify's page `<title>` (typically `"Track • Artist"` while playing) for the media notification. */
     fun notificationText(
         rawTitle: String?,
@@ -197,10 +209,9 @@ internal object SpotifyUrl {
         defaultSubtitle: String,
         playingSubtitle: String,
     ): Pair<String, String> {
-        val trimmed = rawTitle?.trim().orEmpty()
-        if (trimmed.isEmpty() || trimmed.lowercase(Locale.ROOT) in GENERIC_TITLES) {
+        if (!hasTrackTitle(rawTitle)) {
             return defaultTitle to defaultSubtitle
         }
-        return trimmed to playingSubtitle
+        return rawTitle!!.trim() to playingSubtitle
     }
 }

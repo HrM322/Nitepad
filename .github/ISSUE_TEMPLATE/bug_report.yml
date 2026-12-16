@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a crash, rendering glitch, or unexpected behaviour in Nitepad
+description: Report a crash, install issue, rendering glitch, or unexpected behaviour in Nitepad
 labels: ["bug"]
 body:
   - type: textarea
@@ -23,7 +23,20 @@ body:
     id: version
     attributes:
       label: Nitepad version
-      placeholder: e.g. 0.9.13 (74)
+      placeholder: e.g. 0.9.15-dev (76)
+    validations:
+      required: true
+  - type: dropdown
+    id: variant
+    attributes:
+      label: APK variant
+      options:
+        - arm64-v8a-dev.apk
+        - universal-dev.apk
+        - armeabi-v7a-dev.apk
+        - x86_64-dev.apk
+        - release.apk (signed)
+        - Self-built from source
     validations:
       required: true
   - type: input
@@ -36,5 +49,5 @@ body:
   - type: textarea
     id: extra
     attributes:
-      label: Screenshots, logs, or ExamSIDE URL
-      description: Optional screenshots, logcat excerpts, or the ExamSIDE URL involved.
+      label: Screenshots, logs, adb output, or URL
+      description: Optional screenshots, `adb install` / `logcat` output, or the ExamSIDE / Spotify URL involved.

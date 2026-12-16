@@ -8,8 +8,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -51,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,6 +130,11 @@ class ExamSideSession(context: Context) {
 
     private var webView: WebView? = null
     private var hostToken = 0
+    internal var viewGeneration by mutableIntStateOf(0)
+        private set
+    internal var webViewAlive by mutableStateOf(false)
+        private set
+
     private var darkTheme = true
     private var bgArgb = 0xFF000000.toInt()
 
@@ -138,12 +146,20 @@ class ExamSideSession(context: Context) {
     }
 
     /**
-     * Returns the shared [WebView], lazily built on first use with [context] (the hosting Activity),
-     * paired with a monotonic token so an outgoing slot's delayed [release] cannot detach the view
-     * after a newer slot has already claimed it.
+     * Returns the shared [WebView] (or a harmless placeholder [View] if Android System WebView is
+     * missing or disabled), paired with a monotonic token so an outgoing slot's delayed [release]
+     * cannot detach the view after a newer slot has claimed it.
      */
-    internal fun acquire(context: Context): Pair<Int, WebView> {
-        val wv = webView ?: buildWebView(context).also { webView = it }
+    internal fun acquire(context: Context): Pair<Int, View> {
+        val wv = webView ?: runCatching { buildWebView(context) }.onFailure {
+            loading = false
+            progress = 0
+            webViewAlive = false
+            errorText = appContext.getString(R.string.webview_unavailable)
+        }.getOrNull()?.also {
+            webView = it
+            webViewAlive = true
+        } ?: return 0 to View(context)
         (wv.parent as? ViewGroup)?.removeView(wv)
         wv.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         wv.onResume()
@@ -152,7 +168,7 @@ class ExamSideSession(context: Context) {
     }
 
     internal fun release(token: Int) {
-        if (hostToken == token) {
+        if (token != 0 && hostToken == token) {
             (webView?.parent as? ViewGroup)?.removeView(webView)
         }
     }
@@ -182,7 +198,12 @@ class ExamSideSession(context: Context) {
     }
 
     fun reloadOrStop() {
-        val wv = webView ?: return
+        val wv = webView
+        if (wv == null) {
+            errorText = null
+            viewGeneration++
+            return
+        }
         if (loading) {
             wv.stopLoading()
             loading = false
@@ -214,6 +235,7 @@ class ExamSideSession(context: Context) {
             wv.destroy()
         }
         webView = null
+        webViewAlive = false
         onOpenExternal = null
         onImportPdf = null
         onMessage = null
@@ -237,8 +259,11 @@ class ExamSideSession(context: Context) {
             setSupportMultipleWindows(false)
         }
         applyThemeTo(wv)
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, false)
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(wv, false)
+        }
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -295,6 +320,21 @@ class ExamSideSession(context: Context) {
                     progress = 0
                     errorText = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: ""
                 }
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                if (view === webView) {
+                    webView = null
+                    webViewAlive = false
+                    loading = false
+                    progress = 0
+                    errorText = appContext.getString(R.string.webview_crashed)
+                    (view?.parent as? ViewGroup)?.removeView(view)
+                    runCatching { view?.destroy() }
+                    hostToken++
+                    viewGeneration++
+                }
+                return true
             }
         }
 
@@ -780,17 +820,19 @@ internal fun ExamSidePane(
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().background(palette.desk.toComposeColor())) {
-            if (mounted) {
-                val tokenHolder = remember { intArrayOf(0) }
-                AndroidView(
-                    factory = { ctx ->
-                        val (token, wv) = session.acquire(ctx)
-                        tokenHolder[0] = token
-                        wv
-                    },
-                    onRelease = { session.release(tokenHolder[0]) },
-                    modifier = Modifier.fillMaxSize(),
-                )
+            if (mounted && (session.webViewAlive || session.errorText == null)) {
+                key(session.viewGeneration) {
+                    val tokenHolder = remember { intArrayOf(0) }
+                    AndroidView(
+                        factory = { ctx ->
+                            val (token, wv) = session.acquire(ctx)
+                            tokenHolder[0] = token
+                            wv
+                        },
+                        onRelease = { session.release(tokenHolder[0]) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
             val err = session.errorText
             if (err != null) {

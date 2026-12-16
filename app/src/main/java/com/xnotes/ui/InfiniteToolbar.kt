@@ -107,6 +107,7 @@ fun InfiniteToolbar(
                             stringResource(R.string.spotify),
                             active = spotifyOpen,
                             hint = if (spotifyRunning && !spotifyOpen) stringResource(R.string.spotify_running_hint) else null,
+                            badgeColor = if (spotifyRunning && !spotifyOpen) spotifyAccent(com.xnotes.ui.theme.LocalPalette.current.isDark) else null,
                             onClick = it,
                         )
                     }

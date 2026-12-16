@@ -162,13 +162,19 @@ class SpotifyUrlTest {
         assertFalse(SpotifyUrl.shouldFlushCookies("https://spotify.link/abc"))
         assertFalse(SpotifyUrl.shouldFlushCookies("https://example.com/"))
 
+        assertFalse(SpotifyUrl.hasTrackTitle("Spotify – Made For You"))
+        assertFalse(SpotifyUrl.hasTrackTitle("Spotify - Search"))
+        assertFalse(SpotifyUrl.hasTrackTitle("Log in - Spotify"))
+        assertFalse(SpotifyUrl.hasTrackTitle("Account overview - Spotify"))
+        assertFalse(SpotifyUrl.hasTrackTitle("https://open.spotify.com/"))
+        assertTrue(SpotifyUrl.hasTrackTitle("Lofi Beats • Study Mix"))
         assertEquals(
             "Spotify" to "Playing in background",
             SpotifyUrl.notificationText("Spotify – Web Player: Music for everyone", "Spotify", "Playing in background", "Nitepad · Spotify"),
         )
         assertEquals(
             "Spotify" to "Playing in background",
-            SpotifyUrl.notificationText("Log in - Spotify", "Spotify", "Playing in background", "Nitepad · Spotify"),
+            SpotifyUrl.notificationText("Spotify – Made For You", "Spotify", "Playing in background", "Nitepad · Spotify"),
         )
         assertEquals(
             "Lofi Beats • Study Mix" to "Nitepad · Spotify",

@@ -136,6 +136,7 @@ fun Toolbar(
                             stringResource(R.string.spotify),
                             active = spotifyOpen,
                             hint = if (spotifyRunning && !spotifyOpen) stringResource(R.string.spotify_running_hint) else null,
+                            badgeColor = if (spotifyRunning && !spotifyOpen) spotifyAccent(LocalPalette.current.isDark) else null,
                             onClick = it,
                         )
                     }
@@ -387,6 +388,7 @@ internal fun ToolbarIcon(
     enabled: Boolean = true,
     hint: String? = null,
     shortcut: String? = null,
+    badgeColor: Color? = null,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -412,8 +414,15 @@ internal fun ToolbarIcon(
                 Modifier
                     .size(bar.circle)
                     .drawBehind {
-                        if (!active) return@drawBehind
-                        if (bead) drawGlassBead(Offset.Zero, size, circle, palette.isDark) else drawCircle(circle)
+                        if (active) {
+                            if (bead) drawGlassBead(Offset.Zero, size, circle, palette.isDark) else drawCircle(circle)
+                        }
+                        if (badgeColor != null && !active) {
+                            val r = 3.5.dp.toPx()
+                            val center = Offset(size.width - r * 1.15f, r * 1.15f)
+                            drawCircle(palette.panel.toComposeColor(), radius = r + 1.2.dp.toPx(), center = center)
+                            drawCircle(badgeColor, radius = r, center = center)
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {

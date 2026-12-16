@@ -82,14 +82,19 @@ Queue your playlists without leaving your notes — and keep them playing even a
 
 ## 📥 Download & Install
 
-Grab the latest APK directly from [**GitHub Releases**](https://github.com/HrM322/Nitepad/releases):
+Grab the latest verified APK from [**GitHub Releases**](https://github.com/HrM322/Nitepad/releases) (Android 8.0+):
 
-1. Open the newest release (e.g. `v0.9.14`).
-2. Download **`nitepad-<version>-debug.apk`** to install right away (ready-to-install debug-signed build), or **`nitepad-<version>-release.apk`** when a signed release build is published *(if only `release-unsigned.apk` is listed, sign it locally with `apksigner` before installing)*.
-3. Optionally verify integrity against **`SHA256SUMS.txt`**.
-4. Open the APK on Android 8.0+ and allow installs from your browser/files app.
+| File | Device | Notes |
+| --- | --- | --- |
+| **`nitepad-<version>-arm64-v8a-dev.apk`** | **Most Android phones & tablets (64-bit ARM)** | **Recommended** — ready to install, R8-optimized |
+| `nitepad-<version>-universal-dev.apk` | Any supported Android device | Ready to install, all ABIs bundled |
+| `nitepad-<version>-armeabi-v7a-dev.apk` | Older 32-bit ARM phones | Ready to install |
+| `nitepad-<version>-x86_64-dev.apk` | Chromebooks / x86_64 emulators | Ready to install |
+| `nitepad-<version>-universal-release-unsigned.apk` | F-Droid / self-signing only | **Unsigned** `com.nitepad` — must be signed with `apksigner` before installing |
 
-> **Note:** Debug (`com.nitepad.debug`) and release (`com.nitepad`) APKs can be installed side by side without overwriting each other's notes.
+When privately signed production builds are published, download `nitepad-<version>-arm64-v8a-release.apk` (or `universal-release.apk`) instead.
+
+> **Signing & upgrading note:** `*-dev.apk` builds (`com.nitepad.dev`, launcher name **Nitepad Dev**) are release-optimized and signed with the repository's **consistent public dev key** (`app/signing/dev-public.p12`, v1 + v2 + v3) so future updates install without signature errors — and they install **side by side** with older `v0.9.13`/`v0.9.14` debug builds (`com.nitepad.debug`). Always verify downloads against **`SHA256SUMS.txt`**. See [**docs/building.md**](docs/building.md#troubleshooting-apk-installation) if Android reports an install error.
 
 ---
 
@@ -97,7 +102,7 @@ Grab the latest APK directly from [**GitHub Releases**](https://github.com/HrM32
 
 ### Requirements
 - **JDK 17**
-- **Android SDK** (`compileSdk 36`, `build-tools 36.0.0`, `platform-tools`)
+- **Android SDK** (`compileSdk 36`, `build-tools 35.0.0`, `platform-tools`)
 - **Android NDK `27.0.12077973`** & **CMake `3.22.1`** (for vendored PDFium and Tree-sitter)
 
 ### Commands
@@ -106,17 +111,17 @@ Grab the latest APK directly from [**GitHub Releases**](https://github.com/HrM32
 git clone https://github.com/HrM322/Nitepad.git
 cd Nitepad
 
-# Run JVM unit tests
-./gradlew :app:testDebugUnitTest
+# Run JVM unit tests & compile dev Kotlin
+./gradlew :app:testDebugUnitTest :app:compileDevKotlin
 
-# Build installable debug APK
-./gradlew :app:assembleDebug
+# Build optimized, dev-signed APKs (com.nitepad.dev — arm64-v8a, armeabi-v7a, x86_64, universal)
+./gradlew :app:assembleDev -PsplitApks=true
 
-# Build release APK (unsigned unless keystore.properties is configured)
+# Build single reproducible universal release APK (com.nitepad — matches F-Droid)
 ./gradlew :app:assembleRelease
 ```
 
-Optional release signing: create a gitignored `keystore.properties` in the repo root (or supply `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` as GitHub Actions secrets) with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`.
+Optional private release signing: copy `keystore.properties.example` to `keystore.properties` (gitignored) or configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in GitHub Actions secrets. Full details and `tools/verify-apk.sh` usage live in [**docs/building.md**](docs/building.md).
 
 ---
 
@@ -125,36 +130,44 @@ Optional release signing: create a gitignored `keystore.properties` in the repo 
 ```text
 Nitepad/
 ├── app/
+│   ├── signing/                   # Public dev-channel keystore (dev-public.p12) & docs
 │   └── src/
 │       ├── main/
 │       │   ├── java/com/xnotes/   # Compose UI, ExamSIDE & Spotify panes, services, core
 │       │   ├── cpp/               # Vendored PDFium, Tree-sitter & JNI bindings
 │       │   ├── res/               # Layouts, icons, themes, localized strings
 │       │   └── assets/            # Bundled fonts, templates & third-party licenses
+│       ├── dev/res/               # Dev variant label (Nitepad Dev)
+│       ├── debug/res/             # Debug variant label (Nitepad Debug)
 │       └── test/java/com/xnotes/  # JUnit 4 tests (ExamSideUrl, SpotifyUrl, Settings)
-├── docs/                          # Feature guides, architecture, banners & screenshots
+├── docs/                          # Documentation hub, banners, previews & screenshots
+│   ├── README.md                  # Index of all project docs
 │   ├── assets/                    # App icon, README banner & theme showcase
 │   ├── previews/                  # Spotify & ExamSIDE layout previews
 │   └── screenshots/               # Editor & explorer captures
 ├── fastlane/                      # Store metadata, graphics & release changelogs
 ├── fdroid/                        # F-Droid metadata recipe (com.nitepad.yml)
-├── tools/                         # PDFium sync scripts & patches
-├── .github/                       # CI/release workflow & issue/PR templates
+├── tools/                         # verify-apk.sh verifier & PDFium sync scripts/patches
+├── .github/                       # CI/release workflow, dependabot & issue/PR templates
 ├── CHANGELOG.md                   # Release history
 ├── CONTRIBUTING.md                # Development & commit guidelines
-└── PRIVACY.md                     # Local-first privacy policy & permissions
+├── PRIVACY.md                     # Local-first privacy policy & permissions
+├── SECURITY.md                    # Vulnerability reporting & signing-key trust boundary
+└── keystore.properties.example    # Template for local private release signing
 ```
 
 ---
 
 ## 📚 Documentation
 
+Browse the full index in [**docs/README.md**](docs/README.md):
+
+- [**Building, Signing & Verification**](docs/building.md) — build commands, ABI splits, signing secrets, `verify-apk.sh` & install troubleshooting
 - [**Spotify Guide**](docs/spotify.md) — login setup, background playback, OEM battery tips & security table
 - [**ExamSIDE Guide**](docs/examside.md) — PYQ browsing, split-screen workflow & PDF import
 - [**Architecture**](docs/architecture.md) — module structure, services & native build details
-- [**Changelog**](CHANGELOG.md) — version-by-version release notes
-- [**Privacy Policy**](PRIVACY.md) — permissions and network usage
-- [**Contributing**](CONTRIBUTING.md) — tests, conventions & pull requests
+- [**Signing Keys**](app/signing/README.md) — public dev-channel fingerprint vs. private release key
+- [**Changelog**](CHANGELOG.md) · [**Privacy Policy**](PRIVACY.md) · [**Security Policy**](SECURITY.md) · [**Contributing**](CONTRIBUTING.md)
 
 ---
 

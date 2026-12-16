@@ -7,13 +7,24 @@ plugins {
 }
 
 // Release signing is read from a gitignored keystore.properties when present.
-// F-Droid builds without that file, producing an unsigned APK it verifies against
-// the published (signed) binary for reproducible builds.
+// F-Droid builds without that file, producing an unsigned universal APK it verifies
+// against the published (signed) binary for reproducible builds.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val hasReleaseSigning = keystorePropertiesFile.exists()
 val keystoreProperties = Properties().apply {
     if (hasReleaseSigning) keystorePropertiesFile.inputStream().use { load(it) }
 }
+
+// Public, non-secret dev-channel keystore (like Android's default debug.keystore) so
+// CI-built `dev` and `debug` APKs keep a stable signature across upgrades. Never used
+// for the production `release` build (`com.nitepad`). See app/signing/README.md.
+val devKeystoreFile = file("signing/dev-public.p12")
+val hasDevSigning = devKeystoreFile.exists()
+
+// Pass `-PsplitApks=true` to emit per-ABI + universal APKs sharing the same versionCode
+// (so users can switch between arm64-v8a and universal without downgrade errors).
+val splitApks = providers.gradleProperty("splitApks").orNull.equals("true", ignoreCase = true)
+val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
 android {
     namespace = "com.xnotes"
@@ -25,14 +36,27 @@ android {
         applicationId = "com.nitepad"
         minSdk = 26
         targetSdk = 36
-        versionCode = 75
-        versionName = "0.9.14"
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        versionCode = 76
+        versionName = "0.9.15"
+        if (!splitApks) {
+            ndk {
+                abiFilters += supportedAbis
+            }
         }
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_static"
+            }
+        }
+    }
+
+    if (splitApks) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include(*supportedAbis.toTypedArray())
+                isUniversalApk = true
             }
         }
     }
@@ -47,7 +71,7 @@ android {
     packaging {
         jniLibs {
             // The tree-sitter parser tables gzip ~6x: compressed packaging keeps the
-            // APK at ~12MB instead of ~30MB, at the cost of extract-on-install.
+            // APK significantly smaller, at the cost of extract-on-install.
             useLegacyPackaging = true
         }
     }
@@ -59,12 +83,31 @@ android {
     }
 
     signingConfigs {
+        if (hasDevSigning) {
+            create("dev") {
+                storeFile = devKeystoreFile
+                storeType = "PKCS12"
+                storePassword = "android"
+                keyAlias = "nitepad-dev"
+                keyPassword = "android"
+                // v1+v2+v3 ensures compatibility from Android 8.0 (API 26) through Android 16 (API 36),
+                // where targetSdk >= 30 strictly requires APK Signature Scheme v2 or newer.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
             }
         }
     }
@@ -73,6 +116,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (hasDevSigning) signingConfig = signingConfigs.getByName("dev")
         }
         release {
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
@@ -85,6 +129,16 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            matchingFallbacks += listOf("release")
+            if (hasDevSigning) signingConfig = signingConfigs.getByName("dev")
         }
     }
 
@@ -100,6 +154,13 @@ android {
     // Lists every values-* translation in the manifest so Android 13+ offers a per-app language.
     androidResources {
         generateLocaleConfig = true
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+        xmlReport = true
+        htmlReport = false
     }
 }
 

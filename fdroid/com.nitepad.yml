@@ -31,14 +31,14 @@ RepoType: git
 Repo: https://github.com/HrM322/Nitepad.git
 
 Builds:
-  - versionName: 0.9.14
-    versionCode: 75
-    commit: v0.9.14
+  - versionName: 0.9.15
+    versionCode: 76
+    commit: v0.9.15
     subdir: app
     gradle:
       - yes
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 0.9.14
-CurrentVersionCode: 75
+CurrentVersion: 0.9.15
+CurrentVersionCode: 76
