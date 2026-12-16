@@ -31,64 +31,93 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v6
 
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Accept Android SDK licenses & install SDK 36
+      - name: Locate sdkmanager & accept licenses
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "platforms;android-36" "build-tools;35.0.0"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKM=$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          if [ -z "$SDKM" ]; then
+            echo "::error::sdkmanager not found under $SDK"
+            exit 1
+          fi
+          echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
 
       - name: Run JVM unit tests and compile debug Kotlin
-        run: ./gradlew :app:testDebugUnitTest :app:compileDebugKotlin --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if ! ./gradlew :app:testDebugUnitTest :app:compileDebugKotlin --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"; then
+            grep -E '^(e: |> Task .* FAILED|.*AssertionError|.*Exception|FAILURE:|What went wrong)' "$RUNNER_TEMP/gradle-test.log" | tail -n 15 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            tail -n 12 "$RUNNER_TEMP/gradle-test.log" | while IFS= read -r line; do
+              echo "::error::TAIL: ${line}"
+            done
+            exit 1
+          fi
+
+      - name: Read app version
+        id: ver
+        run: |
+          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "::notice::Tests passed for Nitepad ${VERSION_NAME} (${VERSION_CODE})"
 
       - name: Upload unit test report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-report
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
+    outputs:
+      version_name: ${{ steps.ver.outputs.name }}
+      version_code: ${{ steps.ver.outputs.code }}
 
   build-apk:
-    name: Build APK
+    name: Build ${{ matrix.variant }} APK
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: write
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [release, debug]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: Install Android SDK, NDK, and CMake
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install \
-            "platforms;android-36" \
-            "build-tools;35.0.0" \
-            "ndk;27.0.12077973" \
-            "cmake;3.22.1"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKM=$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "platforms;android-36" "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Configure release signing (when repository secrets are set)
         id: signing
+        if: matrix.variant == 'release'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -108,61 +137,130 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Read app version
-        id: ver
+      - name: Assemble ${{ matrix.variant }} APK
         run: |
-          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-          VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
-          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          set -o pipefail
+          TASK=":app:assembleRelease"
+          if [ "${{ matrix.variant }}" = "debug" ]; then TASK=":app:assembleDebug"; fi
+          if ! ./gradlew "$TASK" --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
+            grep -E '^(e: |> Task .* FAILED|error:|FAILED:|FAILURE:|What went wrong)' "$RUNNER_TEMP/gradle-build.log" | tail -n 15 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            tail -n 12 "$RUNNER_TEMP/gradle-build.log" | while IFS= read -r line; do
+              echo "::error::TAIL: ${line}"
+            done
+            exit 1
+          fi
 
-      - name: Build release APK
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
-
-      - name: Build debug APK (installable without release keystore)
-        if: steps.signing.outputs.signed != 'true'
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Collect APKs and checksums
+      - name: Stage APK
         run: |
           mkdir -p dist
-          V="${{ steps.ver.outputs.name }}"
-          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
-            cp app/build/outputs/apk/release/app-release.apk "dist/nitepad-${V}-release.apk"
+          V="${{ needs.test.outputs.version_name }}"
+          if [ "${{ matrix.variant }}" = "release" ]; then
+            if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+              cp app/build/outputs/apk/release/app-release.apk "dist/nitepad-${V}-release.apk"
+              echo "signed" > dist/.signed
+            else
+              cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/nitepad-${V}-release-unsigned.apk"
+            fi
           else
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/nitepad-${V}-release-unsigned.apk"
             cp app/build/outputs/apk/debug/app-debug.apk "dist/nitepad-${V}-debug.apk"
           fi
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
           ls -lh dist/
 
       - name: Clean up temporary keystore
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/release.jks"
 
-      - name: Upload APK artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload ${{ matrix.variant }} APK artifact
+        uses: actions/upload-artifact@v7
         with:
-          name: nitepad-${{ steps.ver.outputs.name }}-apk
+          name: apk-${{ matrix.variant }}
+          path: dist/
+          include-hidden-files: true
+
+  publish:
+    name: Package & publish release
+    needs: [test, build-apk]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: apk-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums & combined artifact
+        run: |
+          if [ -f dist/.signed ]; then
+            echo "signed=true" >> "$GITHUB_ENV"
+            rm -f dist/.signed dist/*-debug.apk
+          else
+            echo "signed=false" >> "$GITHUB_ENV"
+          fi
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nitepad-${{ needs.test.outputs.version_name }}-apk
           path: dist/
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+      - name: Publish or populate GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}"
-          FLAGS=(--title "Nitepad $TAG" --generate-notes --target "$GITHUB_SHA")
-          if [ "${{ inputs.prerelease }}" = "true" ] || [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
-            FLAGS+=(--prerelease)
-          fi
-          if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
-            NOTES_FILE="$RUNNER_TEMP/release-notes.md"
-            cat > "$NOTES_FILE" <<'EOF'
-          > **Signing notice:** Repository signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) were not configured for this build.
-          > - Install `*-debug.apk` directly on Android (`com.nitepad.debug`) to test right away.
-          > - Sign `*-release-unsigned.apk` with your own release keystore via `apksigner` before distributing as `com.nitepad`.
+          V="${{ needs.test.outputs.version_name }}"
+          C="${{ needs.test.outputs.version_code }}"
+          EXPLICIT_TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}"
+          TAG="${EXPLICIT_TAG:-v${V}}"
+
+          write_notes() {
+            local out="$1"
+            cat > "$out" <<EOF
+          ## Nitepad ${TAG} (versionCode ${C})
+
+          ### Highlights
+          - Built-in **ExamSIDE** viewer (\`questions.examside.com\`) with full-screen browsing, draggable split-screen solving, night-invert mode, and direct PYQ PDF import (including \`pdf-cdn.examgoal.net\` redirect handling without forwarding cookies to the CDN).
+          - Standalone \`com.nitepad\` application ID (installs side by side with upstream \`xnotes\` while keeping \`.xnote\` and \`.xcanvas\` compatibility).
+          - New adaptive extruded \`N\` launcher icon (with Android 13+ monochrome layer) and four night-study colour presets (**Nitepad**, **Midnight**, **Amber**, **Rosewood**).
+          - Verified checksums included in \`SHA256SUMS.txt\`.
+
+          ### APK Signing
           EOF
-            FLAGS+=(--notes-file "$NOTES_FILE")
+            if [ "$signed" = "true" ]; then
+              echo "- Signed with the repository release keystore (\`com.nitepad\`)." >> "$out"
+            else
+              cat >> "$out" <<'EOF'
+          - Repository signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) were not configured for this build.
+          - **Quick install / testing:** download `nitepad-*-debug.apk` (debug-signed, `com.nitepad.debug` — installs directly on Android).
+          - **Production distribution:** sign `nitepad-*-release-unsigned.apk` with your own release keystore via `apksigner` before installing as `com.nitepad`.
+          EOF
+            fi
+          }
+
+          if [ -n "$EXPLICIT_TAG" ]; then
+            write_notes "$RUNNER_TEMP/notes.md"
+            FLAGS=(--title "Nitepad ${TAG}" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA")
+            if [ "${{ inputs.prerelease }}" = "true" ] || [ "$signed" != "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" dist/* --clobber
+              gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            else
+              gh release create "$TAG" dist/* "${FLAGS[@]}"
+            fi
+          elif gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null | grep -qx 'true'; then
+            write_notes "$RUNNER_TEMP/notes.md"
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA"
+            echo "::notice::Uploaded APKs to draft release ${TAG}"
           fi
-          gh release create "$TAG" dist/* "${FLAGS[@]}"
