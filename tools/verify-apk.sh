@@ -145,15 +145,13 @@ fi
 if grep -qE 'android:testOnly.*(true|0xffffffff)' <<< "$XMLTREE"; then
   fail "APK has android:testOnly=true"
 fi
-if ! grep -q '^launchable-activity:' <<< "$BADGING"; then
-  fail "APK has no launchable-activity"
-fi
 if [ -n "$EXPECTED_ABIS" ]; then
   EXP_SORTED=$(echo "$EXPECTED_ABIS" | tr ',' '\n' | sort | paste -sd, -)
   [ "$ABIS" = "$EXP_SORTED" ] || fail "native-code=$ABIS expected=$EXP_SORTED"
 fi
 
-# Verify providers and android:exported on components containing intent-filters.
+# Verify providers, an enabled MAIN/LAUNCHER entry (activity or activity-alias),
+# and android:exported on every component containing an intent-filter.
 XMLTREE_DATA="$XMLTREE" python3 - "$PKG" <<'PY' || fail "manifest xmltree check failed"
 import os, re, sys
 
@@ -161,14 +159,25 @@ pkg = sys.argv[1]
 raw = os.environ["XMLTREE_DATA"]
 lines = raw.splitlines()
 errs = []
+enabled_launchers = []
 
 for auth in (f"{pkg}.fileprovider", f"{pkg}.documents"):
     if f'"{auth}"' not in raw:
         errs.append(f"missing expected provider authority: {auth}")
 
-# Track components and whether each declares android:exported when it contains intent-filter.
 stack = []
 comp_tags = {"activity", "activity-alias", "service", "receiver", "provider"}
+
+def close_node(node):
+    if node["tag"] in comp_tags:
+        if node["has_if"] and not node["has_exported"]:
+            errs.append(f"<{node['tag']} {node['name']}> has intent-filter without android:exported")
+        if node["tag"] in {"activity", "activity-alias"} and node["enabled"] and node["is_launcher"]:
+            enabled_launchers.append(node["name"])
+    elif node["tag"] == "intent-filter" and stack and stack[-1]["tag"] in comp_tags:
+        if node.get("has_main") and node.get("has_launcher_cat"):
+            stack[-1]["is_launcher"] = True
+
 for line in lines:
     indent = len(line) - len(line.lstrip(" "))
     s = line.strip()
@@ -176,27 +185,39 @@ for line in lines:
     if m_el:
         tag = m_el.group(1)
         while stack and stack[-1]["indent"] >= indent:
-            closed = stack.pop()
-            if closed["tag"] in comp_tags and closed["has_if"] and not closed["has_exported"]:
-                errs.append(f"<{closed['tag']} {closed['name']}> has intent-filter without android:exported")
-        node = {"tag": tag, "indent": indent, "name": "?", "has_if": False, "has_exported": False}
+            close_node(stack.pop())
+        node = {
+            "tag": tag, "indent": indent, "name": "?",
+            "has_if": False, "has_exported": False,
+            "enabled": True, "is_launcher": False,
+            "has_main": False, "has_launcher_cat": False,
+        }
         if tag == "intent-filter" and stack and stack[-1]["tag"] in comp_tags:
             stack[-1]["has_if"] = True
         stack.append(node)
     elif s.startswith("A:") and stack:
         top = stack[-1]
         if top["tag"] in comp_tags:
-            if "android:name(" in s:
+            if "name(" in s and "android" in s.split("name(")[0]:
                 mn = re.search(r'"([^"]+)"', s)
                 if mn:
                     top["name"] = mn.group(1)
-            elif "android:exported(" in s:
+            elif "exported(" in s and "android" in s.split("exported(")[0]:
                 top["has_exported"] = True
+            elif "enabled(" in s and "android" in s.split("enabled(")[0]:
+                if re.search(r'(?:=|0x12\))(?:false|0x0)\b', s, re.I):
+                    top["enabled"] = False
+        elif top["tag"] in {"action", "category"} and len(stack) >= 2 and stack[-2]["tag"] == "intent-filter":
+            if '"android.intent.action.MAIN"' in s:
+                stack[-2]["has_main"] = True
+            elif '"android.intent.category.LAUNCHER"' in s:
+                stack[-2]["has_launcher_cat"] = True
 
 while stack:
-    closed = stack.pop()
-    if closed["tag"] in comp_tags and closed["has_if"] and not closed["has_exported"]:
-        errs.append(f"<{closed['tag']} {closed['name']}> has intent-filter without android:exported")
+    close_node(stack.pop())
+
+if not enabled_launchers:
+    errs.append("no enabled MAIN/LAUNCHER activity or activity-alias found")
 
 if errs:
     for e in errs:
@@ -215,13 +236,22 @@ if [ "$SIGNED" = true ]; then
     V1=$(grep -q 'v1 scheme (JAR signing): true' <<< "$VERIFY_OUT" && echo "v1" || echo "")
     V2=$(grep -q 'v2 scheme (APK Signature Scheme v2): true' <<< "$VERIFY_OUT" && echo "v2" || echo "")
     V3=$(grep -q 'v3 scheme (APK Signature Scheme v3): true' <<< "$VERIFY_OUT" && echo "v3" || echo "")
-    SIGNERS=$(echo "$VERIFY_OUT" | sed -n 's/^Number of signers: //p' | head -n 1)
-    CERT_SHA=$(echo "$VERIFY_OUT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+    SIGNERS=$(sed -n 's/^Number of signers: //p' <<< "$VERIFY_OUT" | head -n 1 || true)
+    CERT_SHA=$(VERIFY_DATA="$VERIFY_OUT" python3 - <<'PY'
+import os, re
+raw = os.environ.get("VERIFY_DATA", "")
+m = re.search(r'Signer\s*#1[^\n]*SHA-256\s+digest:\s*([0-9a-fA-F:]+)', raw, re.I)
+if not m:
+    m = re.search(r'certificate\s+SHA-256\s+digest:\s*([0-9a-fA-F:]+)', raw, re.I)
+print(m.group(1).replace(":", "").lower() if m else "")
+PY
+)
     [ "$V2" = "v2" ] || fail "missing APK Signature Scheme v2 (required for targetSdk >= 30)"
     [ "$V3" = "v3" ] || fail "missing APK Signature Scheme v3"
     [ "$SIGNERS" = "1" ] || fail "expected 1 signer, got ${SIGNERS:-0}"
     if [ -n "$EXPECTED_SHA256" ] && [ "$CERT_SHA" != "$EXPECTED_SHA256" ]; then
-      fail "signer SHA-256=$CERT_SHA expected=$EXPECTED_SHA256"
+      SNIP=$(grep -iE 'signer|sha-256|verified' <<< "$VERIFY_OUT" | tr '\n' ' ' | cut -c1-400 || true)
+      fail "signer SHA-256=$CERT_SHA expected=$EXPECTED_SHA256 (out: $SNIP)"
     fi
     SIG_SUMMARY="signed(${V1}+${V2}+${V3} sha256=${CERT_SHA:0:12}...)"
   fi

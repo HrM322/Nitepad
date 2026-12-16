@@ -134,24 +134,32 @@ jobs:
           REPORT=$(find app/build/reports -name 'lint-results-debug.xml' 2>/dev/null | head -n 1 || true)
           if [ -n "$REPORT" ] && [ -f "$REPORT" ]; then
             python3 - "$REPORT" "$RC" <<'PY' || echo "::warning::Lint report summary failed"
-          import re, sys, xml.etree.ElementTree as ET
+          import html, re, sys, xml.etree.ElementTree as ET
+          raw = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
+          raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", raw)
+          raw = re.sub(r"&#(?:x0*[0-8bcef]|0*[0-8]|1[124-9]|2[0-9]|3[01]);", " ", raw, flags=re.I)
+          items = []
           try:
-              raw = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
-              raw = re.sub(r"&#(?:x0*[0-8bcef]|0*[0-8]|1[124-9]|2[0-9]|3[01]);", " ", raw, flags=re.I)
               root = ET.fromstring(raw)
-              issues = root.findall("issue")
-              fatals = [i for i in issues if i.attrib.get("severity") == "Fatal"]
-              errs = [i for i in issues if i.attrib.get("severity") == "Error"]
-              warns = [i for i in issues if i.attrib.get("severity") == "Warning"]
-              print(f"::notice::Lint summary (rc={sys.argv[2]}): {len(fatals)} fatal, {len(errs)} error, {len(warns)} warning")
-              for item in (fatals + errs)[:15]:
-                  loc = item.find("location")
+              for i in root.findall("issue"):
+                  loc = i.find("location")
                   where = f"{loc.attrib.get('file','?')}:{loc.attrib.get('line','?')}" if loc is not None else "?"
-                  where = where.split("/Nitepad/")[-1]
-                  msg = item.attrib.get("message", "").replace("\n", " ").replace("%", "%25")[:220]
-                  print(f"::warning::[Lint {item.attrib.get('severity')} {item.attrib.get('id')}] {where} - {msg}")
-          except Exception as exc:
-              print(f"::warning::Could not parse lint XML: {exc}")
+                  items.append((i.attrib.get("severity", ""), i.attrib.get("id", "?"), where, i.attrib.get("message", "")))
+          except Exception:
+              for m in re.finditer(r'<issue\b([^>]*)>(.*?)</issue>', raw, re.S):
+                  attrs, body = m.group(1), m.group(2)
+                  get = lambda k: (re.search(k + r'="([^"]*)"', attrs) or [None, ""])[1]
+                  lm = re.search(r'<location\b[^>]*file="([^"]*)"(?:[^>]*line="([^"]*)")?', body)
+                  where = f"{lm.group(1)}:{lm.group(2) or '?'}" if lm else "?"
+                  items.append((get("severity"), get("id"), where, html.unescape(get("message"))))
+          fatals = [x for x in items if x[0] == "Fatal"]
+          errs = [x for x in items if x[0] == "Error"]
+          warns = [x for x in items if x[0] == "Warning"]
+          print(f"::notice::Lint summary (rc={sys.argv[2]}): {len(fatals)} fatal, {len(errs)} error, {len(warns)} warning")
+          for sev, iid, where, msg in (fatals + errs)[:15]:
+              where = where.split("/Nitepad/")[-1]
+              msg = msg.replace("\n", " ").replace("%", "%25")[:220]
+              print(f"::warning::[Lint {sev} {iid}] {where} - {msg}")
           PY
           else
             TAIL=$(tail -n 12 "$RUNNER_TEMP/lint.log" | tr '\n' ' ' | cut -c1-1200)
