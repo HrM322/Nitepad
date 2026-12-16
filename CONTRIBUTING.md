@@ -13,10 +13,10 @@ Keep each PR focused on one change. Do not mix formatting sweeps or unrelated re
 Open the repository in Android Studio (JDK 17, Android SDK 36, and NDK for the native PDFium and Tree-sitter libraries), or run:
 
 ```sh
-./gradlew :app:testDebugUnitTest :app:compileDevKotlin :app:assembleDev
+./gradlew :app:testDebugUnitTest :app:compileReleaseKotlin :app:assembleRelease -PusePublicSigning=true
 ```
 
-See [docs/building.md](docs/building.md) for ABI split builds, signing setup, and `tools/verify-apk.sh`. `app/src/main/cpp` contains the C++ sources for the bundled Tree-sitter and PDFium bridges. Note that `applicationId` is `com.nitepad` (`.dev` / `.debug` for dev/debug builds) while the Kotlin namespace remains `com.xnotes` to preserve JNI symbols and `.xnote`/`.xcanvas` compatibility.
+See [docs/building.md](docs/building.md) for ABI split builds, ART baseline profiles, signing setup, and `tools/verify-apk.sh`. `app/src/main/cpp` contains the C++ sources for the bundled Tree-sitter and PDFium bridges. Note that `applicationId` is `com.nitepad` (`.debug` for debug builds) while the Kotlin namespace remains `com.xnotes` to preserve JNI symbols and `.xnote`/`.xcanvas` compatibility.
 
 ## Style and commits
 

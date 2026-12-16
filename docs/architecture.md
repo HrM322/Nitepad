@@ -2,17 +2,20 @@
 
 Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`, Kotlin package `com.xnotes`) combining a Jetpack Compose UI with a low-latency OpenGL ES 3.0 ink renderer and native C/C++ libraries for PDF rendering and syntax highlighting.
 
+<p align="center">
+  <img src="assets/architecture-overview.png" alt="Nitepad v1.0 System and Build Architecture" width="100%" />
+</p>
+
 ## Repository layout
 
 | Path | Purpose |
 | --- | --- |
 | `app/src/main/java/com/xnotes/` | Kotlin source (UI, document model, rendering, storage, platform services) |
 | `app/src/main/cpp/` | Vendored PDFium and Tree-sitter sources + JNI bindings (`libxnotespdf`, `libxnotests`) |
-| `app/src/main/res/` | Android resources, themes, notification icons, and localized strings |
-| `app/src/{dev,debug}/res/` | Variant launcher labels (`Nitepad Dev`, `Nitepad Debug`) |
-| `app/src/main/assets/` | Bundled fonts (Inter, JetBrains Mono, Fira, etc.), templates, and third-party licenses |
+| `app/src/main/res/` | Android resources, themes, notification icons, and localized strings (`Nitepad`) |
+| `app/src/main/assets/` | Bundled fonts (Inter, JetBrains Mono, Fira, etc.), templates, 10 bundled covers, and third-party licenses |
 | `app/src/test/java/com/xnotes/` | JVM JUnit 4 unit tests (`ExamSideUrlTest`, `SpotifyUrlTest`, `SettingsTest`) |
-| `app/signing/` | Public dev-channel keystore (`dev-public.p12`) and signing key docs |
+| `app/signing/` | Public fallback keystore (`dev-public.p12`) and signing key docs |
 | `docs/` | Documentation hub (`building.md`, `examside.md`, `spotify.md`, `architecture.md`), assets, previews, and screenshots |
 | `fastlane/` | Play Store / F-Droid Fastlane metadata, changelogs, and store graphics |
 | `fdroid/` | F-Droid build recipe (`com.nitepad.yml`) |
@@ -21,10 +24,10 @@ Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`,
 
 ## Key packages (`com.xnotes`)
 
-- **`EditorActivity.kt`** — Single-task host activity managing navigation between `Backstage` (Home, ExamSIDE, Spotify, Preferences, About, Trash) and the note/canvas editor, plus split-screen `CompanionPane` (`EXAMSIDE` / `SPOTIFY`) docking, divider state, `BackHandler` precedence, and shared `ExamSideSession` / `SpotifySession` ownership.
-- **`ui/`** — Jetpack Compose screens, floating `Toolbar` / `InfiniteToolbar`, `Backstage`, popups, `XnotesIcons`, and embedded companion panes:
-  - `ExamSidePane.kt` / `ExamSideUrl.kt` — ExamSIDE `WebView`, host allowlist, and PDF import handoff (see [`examside.md`](examside.md)).
-  - `SpotifySession.kt` / `SpotifyPane.kt` / `SpotifyUrl.kt` — Spotify Web Player `WebView` (`SpotifyWebView` visibility keep-alive), `onRenderProcessGone` / missing-WebView hardening, `SpotifyKeepAliveHost` offscreen parking, scoped `window.open` auth popup, `sp_dc` session inspection, and URL/DRM routing (see [`spotify.md`](spotify.md)).
+- **`EditorActivity.kt`** — Single-task host activity that requests the display's highest matching refresh rate, initializes `FontCatalog`/`TemplateLibrary`/`AudioPlayback`/`AudioRecording` on `Dispatchers.IO`, skips drawing `Backstage` while occluded, and manages split-screen `CompanionPane` (`EXAMSIDE` / `SPOTIFY`) docking via `CompanionSplitLayout` (custom `Layout` measure pass with zero-recomposition drag), `BackHandler` precedence, and shared `ExamSideSession` / `SpotifySession` ownership.
+- **`ui/`** — Jetpack Compose screens, floating `Toolbar` / `InfiniteToolbar`, `Backstage`, popups, `XnotesIcons`, Liquid Glass (`ui/glass/` with position-delta gating and cached `Path`/`RuntimeShader`), and embedded companion panes:
+  - `ExamSidePane.kt` / `ExamSideUrl.kt` — ExamSIDE `WebView`, host allowlist, auto-pause on `release`, `drawBehind` progress bar, and PDF import handoff (see [`examside.md`](examside.md)).
+  - `SpotifySession.kt` / `SpotifyPane.kt` / `SpotifyUrl.kt` — Spotify Web Player `WebView` (`SpotifyWebView` visibility keep-alive), `onRenderProcessGone` / missing-WebView hardening, `SpotifyKeepAliveHost` offscreen parking (`clipToBounds`), off-thread `CookieManager` reads/flushes, `RENDERER_PRIORITY_IMPORTANT` renderer policy, deduplicated notification updates, scoped `window.open` auth popup, `sp_dc` session inspection, and URL/DRM routing (see [`spotify.md`](spotify.md)).
 - **`platform/`** — Android system integrations and foreground services:
   - `RecordingService.kt` — Voice recording (`microphone`, notification ID `41`).
   - `PdfExportService.kt` — Background PDF export (`dataSync`, notification ID `42`).
@@ -33,7 +36,7 @@ Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`,
 
 ## Build & native layer
 
-- **Gradle / AGP / Kotlin** — Gradle 8.13, AGP 8.12.3, Kotlin 2.2.21, Compose BOM `2026.05.01`, `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`, JVM target 17.
-- **NDK / CMake** — NDK `27.0.12077973`, CMake `3.22.1`, ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`.
+- **Gradle / AGP / Kotlin** — Gradle 8.13, AGP 8.12.3, Kotlin 2.2.21, Compose BOM `2026.05.01`, `androidx.profileinstaller:1.4.1`, `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`, JVM target 17.
+- **NDK / CMake** — NDK `27.0.12077973`, CMake `3.22.1`, ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, 16 KB ELF page-size alignment.
 - **Upstream compatibility** — Kotlin `namespace` (`com.xnotes`), JNI symbols (`Java_com_xnotes_*`), and `.xnote` / `.xcanvas` format keys are intentionally kept unchanged from upstream `xnotes-android` so existing notebooks remain readable.
-- **CI & releases** — `.github/workflows/android-release.yml` runs `:app:testDebugUnitTest`, `:app:compileDevKotlin`, and `:app:lintDebug`, builds parallel `dev` (R8-optimized, per-ABI + universal, signed with `app/signing/dev-public.p12`) and `release` APKs (privately signed when `KEYSTORE_*` secrets are supplied; otherwise unsigned reproducible universal APK), verifies every APK with `tools/verify-apk.sh`, writes `SHA256SUMS.txt`, and publishes to GitHub Releases. See [`building.md`](building.md).
+- **CI & releases** — `.github/workflows/android-release.yml` runs `:app:testDebugUnitTest`, `:app:compileReleaseKotlin`, and parallel advisory `:app:lintDebug`, builds the unified R8-optimized `release` APKs (`-PsplitApks=true -PincludeArtProfile=true`, signed with private `KEYSTORE_*` secrets or `-PusePublicSigning=true` fallback), verifies every APK with `tools/verify-apk.sh` (including `--label Nitepad` and `--expect-profile`), writes `SHA256SUMS.txt`, and publishes to GitHub Releases. See [`building.md`](building.md).

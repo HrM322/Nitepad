@@ -60,8 +60,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -73,11 +75,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,6 +94,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -111,11 +116,20 @@ import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.XnotesTheme
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Which companion web pane is currently docked beside the open note. */
 private enum class CompanionPane { EXAMSIDE, SPOTIFY }
+
+/** Held outside [CompanionSplitLayout] so ratio/side persist across Home switches while being read only in layout/gesture phases. */
+@Stable
+private class CompanionSplitState {
+    var ratio by mutableFloatStateOf(0.44f)
+    var leading by mutableStateOf(true)
+}
 
 /** Minimum time the Classic icon's launch loader stays up, so its animation is seen even when the session restores at once. */
 private const val MIN_LOADER_MS = 600L
@@ -168,19 +182,23 @@ class EditorActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.xnotes.platform.FontCatalog.init(this)
-        com.xnotes.platform.TemplateLibrary.init(this)
-        com.xnotes.ui.AudioPlayback.init(this)
-        com.xnotes.ui.AudioRecording.init(this)
         setTheme(com.xnotes.R.style.Theme_Xnotes) // leave the launch theme behind
+        enableHighRefreshRate()
         applyFullscreen(!deviceHasDisplayCutout(this)) // provisional; reconciled once the editor loads prefs
         // The intent that started the task comes back whenever Android rebuilds it, from a saved state
         // or from Recents after the process died or the app was updated; it was handled the first time.
         val rebuilt = savedInstanceState != null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (!rebuilt) pendingImport = importUri(intent)
-        // An editor that a destroyed activity left behind may still be saving. This activity's is
-        // built once that is done; on a cold start nothing is pending and the content is set at once.
+        // Run synchronous disk/asset catalog initialization off the main thread and wait for any
+        // retiring editor's pending save before composing the UI.
+        val app = applicationContext
         lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                com.xnotes.platform.FontCatalog.init(app)
+                com.xnotes.platform.TemplateLibrary.init(app)
+                com.xnotes.ui.AudioPlayback.init(app)
+                com.xnotes.ui.AudioRecording.init(app)
+            }
             com.xnotes.ui.RetiredEditors.inProcess.await()
             compose()
         }
@@ -363,6 +381,29 @@ class EditorActivity : ComponentActivity() {
         }
     }
 
+    /** Prefers the highest refresh-rate display mode matching the current physical resolution (90/120/144 Hz). */
+    private fun enableHighRefreshRate() {
+        runCatching {
+            val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+            val active = currentDisplay.mode ?: return
+            val best = currentDisplay.supportedModes
+                .filter { it.physicalWidth == active.physicalWidth && it.physicalHeight == active.physicalHeight }
+                .maxByOrNull { it.refreshRate } ?: return
+            if (best.refreshRate > active.refreshRate + 0.5f) {
+                val attrs = window.attributes
+                if (attrs.preferredDisplayModeId != best.modeId) {
+                    attrs.preferredDisplayModeId = best.modeId
+                    window.attributes = attrs
+                }
+            }
+        }
+    }
+
     private fun applyFullscreen(fullscreen: Boolean) {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         if (fullscreen) {
@@ -408,8 +449,7 @@ private fun EditorScreen(
     var activeCompanion by remember { mutableStateOf<CompanionPane?>(null) }
     val examSideOpen = activeCompanion == CompanionPane.EXAMSIDE
     val spotifyOpen = activeCompanion == CompanionPane.SPOTIFY
-    var sidePaneRatio by remember { mutableFloatStateOf(0.44f) }
-    var sidePaneLeading by remember { mutableStateOf(true) }
+    val sidePaneState = remember { CompanionSplitState() }
     var showShareChooser by remember { mutableStateOf(false) }
     var guardAction by remember { mutableStateOf<GuardRequest?>(null) }
     var pendingAfterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1142,7 +1182,9 @@ private fun EditorScreen(
                     }
                 },
             )
-            // BASE LAYER: backstage is the root of the stack — always present underneath.
+            // BASE LAYER: backstage stays composed underneath to preserve scroll state, while
+            // skipping draw commands whenever an opaque open note completely occludes it.
+            Box(Modifier.fillMaxSize().drawWithContent { if (!editorVisible) drawContent() }) {
             com.xnotes.ui.Backstage(
                 editor = editor,
                 view = backstageView,
@@ -1198,6 +1240,7 @@ private fun EditorScreen(
                 spotifyMounted = !editorVisible,
                 onListenWithNote = { openNoteWith(CompanionPane.SPOTIFY) },
             )
+            }
 
             // TOP LAYER: the open panes (toolbar + canvas each), pushed over backstage. Back acts on
             // the focused pane; its handlers live here so — composed after backstage — they win while
@@ -1222,9 +1265,11 @@ private fun EditorScreen(
                 BackHandler(enabled = focused.editingField != null) { focused.commitText() }
             }
 
-            val actions = PaneActions(
+            val latestToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
+            val actions = remember(fullscreen, examSideOpen, spotifyOpen, spotifySession.started, editor, tabs, context) {
+            PaneActions(
                 fullscreen = fullscreen,
-                onToggleFullscreen = onToggleFullscreen,
+                onToggleFullscreen = { latestToggleFullscreen() },
                 examSideOpen = examSideOpen,
                 onToggleExamSide = { activeCompanion = if (activeCompanion == CompanionPane.EXAMSIDE) null else CompanionPane.EXAMSIDE },
                 spotifyOpen = spotifyOpen,
@@ -1310,6 +1355,7 @@ private fun EditorScreen(
                     insertPdfLauncher.launch(arrayOf("application/pdf"))
                 },
             )
+            }
             if (editorVisible) {
                 val keepAwake = remember(editor.prefsVersion) { editor.preferences.keepScreenOn }
                 val window = androidx.compose.ui.platform.LocalView.current
@@ -1320,76 +1366,55 @@ private fun EditorScreen(
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                         if (com.xnotes.ui.stripShown(tabs, editor.tray)) com.xnotes.ui.TabBar(editor, tabBar, onClose = ::closeTabs)
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                            val fullW = maxWidth
-                            val fullH = maxHeight
-                            val sideBySide = fullW >= 600.dp && fullW >= fullH
-                            val full = if (sideBySide) fullW else fullH
-                            val companionOpen = activeCompanion != null
-                            val clamped = sidePaneRatio.coerceIn(0.24f, 0.76f)
-                            val sideExtent = if (companionOpen) full * clamped else 0.dp
-                            val noteExtent = if (companionOpen) full - sideExtent else full
-                            val noteStart = if (companionOpen && sidePaneLeading) sideExtent else 0.dp
-                            val sideStart = if (sidePaneLeading) 0.dp else noteExtent
-                            val seam = if (sidePaneLeading) sideExtent else noteExtent
-                            fun spanModifier(start: Dp, extent: Dp) = Modifier
-                                .offset(x = if (sideBySide) start else 0.dp, y = if (sideBySide) 0.dp else start)
-                                .size(if (sideBySide) extent else fullW, if (sideBySide) fullH else extent)
-
-                            Box(spanModifier(noteStart, noteExtent)) {
+                        CompanionSplitLayout(
+                            state = sidePaneState,
+                            activeCompanion = activeCompanion,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            note = {
                                 CompositionLocalProvider(
                                     com.xnotes.ui.LocalClosePaneLabel provides if (tabs.enabled) R.string.tab_out_of_split else R.string.close_pane,
                                 ) { SplitHost(editor, actions) }
-                            }
-                            when (activeCompanion) {
-                                CompanionPane.EXAMSIDE -> com.xnotes.ui.ExamSidePane(
-                                    session = examSideSession,
-                                    compactPane = true,
-                                    onSwapSides = { sidePaneLeading = !sidePaneLeading },
-                                    onExpand = {
-                                        activeCompanion = null
-                                        backstageView = com.xnotes.ui.BackstageView.EXAMSIDE
-                                        goHome()
-                                    },
-                                    onClose = { activeCompanion = null },
-                                    onImportPdf = ::importExamSidePdf,
-                                    onMessage = { editor.say(it) },
-                                    mounted = true,
-                                    handleBack = false,
-                                    modifier = spanModifier(sideStart, sideExtent),
-                                )
-                                CompanionPane.SPOTIFY -> com.xnotes.ui.SpotifyPane(
-                                    session = spotifySession,
-                                    compactPane = true,
-                                    onSwapSides = { sidePaneLeading = !sidePaneLeading },
-                                    onExpand = {
-                                        activeCompanion = null
-                                        backstageView = com.xnotes.ui.BackstageView.SPOTIFY
-                                        goHome()
-                                    },
-                                    onClose = { activeCompanion = null },
-                                    onStopAndClose = {
-                                        spotifySession.stopAndReset()
-                                        activeCompanion = null
-                                    },
-                                    onMessage = { editor.say(it) },
-                                    mounted = true,
-                                    handleBack = false,
-                                    modifier = spanModifier(sideStart, sideExtent),
-                                )
-                                null -> Unit
-                            }
-                            if (companionOpen) {
-                                CompanionSplitDivider(
-                                    sideBySide = sideBySide,
-                                    leading = sidePaneLeading,
-                                    extentPx = with(LocalDensity.current) { full.toPx() },
-                                    ratio = clamped,
-                                    onRatio = { sidePaneRatio = it },
-                                    modifier = spanModifier((seam - DIVIDER / 2).coerceAtLeast(0.dp), DIVIDER),
-                                )
-                            }
-                        }
+                            },
+                            companion = { companion ->
+                                when (companion) {
+                                    CompanionPane.EXAMSIDE -> com.xnotes.ui.ExamSidePane(
+                                        session = examSideSession,
+                                        compactPane = true,
+                                        onSwapSides = { sidePaneState.leading = !sidePaneState.leading },
+                                        onExpand = {
+                                            activeCompanion = null
+                                            backstageView = com.xnotes.ui.BackstageView.EXAMSIDE
+                                            goHome()
+                                        },
+                                        onClose = { activeCompanion = null },
+                                        onImportPdf = ::importExamSidePdf,
+                                        onMessage = { editor.say(it) },
+                                        mounted = true,
+                                        handleBack = false,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    CompanionPane.SPOTIFY -> com.xnotes.ui.SpotifyPane(
+                                        session = spotifySession,
+                                        compactPane = true,
+                                        onSwapSides = { sidePaneState.leading = !sidePaneState.leading },
+                                        onExpand = {
+                                            activeCompanion = null
+                                            backstageView = com.xnotes.ui.BackstageView.SPOTIFY
+                                            goHome()
+                                        },
+                                        onClose = { activeCompanion = null },
+                                        onStopAndClose = {
+                                            spotifySession.stopAndReset()
+                                            activeCompanion = null
+                                        },
+                                        onMessage = { editor.say(it) },
+                                        mounted = true,
+                                        handleBack = false,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            },
+                        )
                     }
                     if (com.xnotes.ui.stripShown(tabs, editor.tray)) com.xnotes.ui.TabDragLayer(editor, tabBar)
                     if (editor.tray.preferencesOpen) {
@@ -1622,6 +1647,7 @@ private fun Modifier.endsPageSelection(editor: Editor): Modifier = pointerInput(
  * window. Each callback takes the pane it is acting for, because in a split there are two of them
  * and a picker's result has to come back to the one that opened it.
  */
+@Immutable
 private class PaneActions(
     val fullscreen: Boolean,
     val onToggleFullscreen: () -> Unit,
@@ -2102,23 +2128,101 @@ private fun SplitDivider(
     }
 }
 
+@Stable
+private class CompanionSplitMetrics {
+    var sideBySide by mutableStateOf(true)
+    var extentPx: Float = 0f
+}
+
+/**
+ * Lays out the note pane and optional companion pane (ExamSIDE or Spotify) plus drag divider in a
+ * single [Layout] pass. Reading [CompanionSplitState.ratio] and [CompanionSplitState.leading]
+ * strictly inside measurement avoids recomposing [EditorScreen] or the panes while dragging.
+ */
+@Composable
+private fun CompanionSplitLayout(
+    state: CompanionSplitState,
+    activeCompanion: CompanionPane?,
+    modifier: Modifier = Modifier,
+    note: @Composable () -> Unit,
+    companion: @Composable (CompanionPane) -> Unit,
+) {
+    val metrics = remember { CompanionSplitMetrics() }
+    val wideThresholdPx = with(LocalDensity.current) { 600.dp.roundToPx() }
+    val dividerPx = with(LocalDensity.current) { DIVIDER.roundToPx() }
+    Layout(
+        modifier = modifier,
+        content = {
+            Box(Modifier.fillMaxSize()) { note() }
+            if (activeCompanion != null) {
+                Box(Modifier.fillMaxSize()) { companion(activeCompanion) }
+                CompanionSplitDivider(
+                    state = state,
+                    metrics = metrics,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val fullW = constraints.maxWidth
+        val fullH = constraints.maxHeight
+        val sideBySide = fullW >= wideThresholdPx && fullW >= fullH
+        val full = if (sideBySide) fullW else fullH
+        if (metrics.sideBySide != sideBySide) metrics.sideBySide = sideBySide
+        metrics.extentPx = full.toFloat()
+
+        if (measurables.size == 1) {
+            val notePlaceable = measurables[0].measure(Constraints.fixed(fullW, fullH))
+            return@Layout layout(fullW, fullH) { notePlaceable.placeRelative(0, 0) }
+        }
+
+        val clamped = state.ratio.coerceIn(0.24f, 0.76f)
+        val leading = state.leading
+        val sidePx = (full * clamped).roundToInt().coerceIn(0, full)
+        val notePx = (full - sidePx).coerceAtLeast(0)
+        val divPx = dividerPx.coerceAtMost(full)
+        val noteStart = if (leading) sidePx else 0
+        val sideStart = if (leading) 0 else notePx
+        val seam = if (leading) sidePx else notePx
+        val divStart = (seam - divPx / 2).coerceIn(0, (full - divPx).coerceAtLeast(0))
+
+        val notePlaceable = measurables[0].measure(
+            Constraints.fixed(if (sideBySide) notePx else fullW, if (sideBySide) fullH else notePx),
+        )
+        val sidePlaceable = measurables[1].measure(
+            Constraints.fixed(if (sideBySide) sidePx else fullW, if (sideBySide) fullH else sidePx),
+        )
+        val divPlaceable = measurables[2].measure(
+            Constraints.fixed(if (sideBySide) divPx else fullW, if (sideBySide) fullH else divPx),
+        )
+
+        layout(fullW, fullH) {
+            if (sideBySide) {
+                notePlaceable.placeRelative(noteStart, 0)
+                sidePlaceable.placeRelative(sideStart, 0)
+                divPlaceable.placeRelative(divStart, 0)
+            } else {
+                notePlaceable.placeRelative(0, noteStart)
+                sidePlaceable.placeRelative(0, sideStart)
+                divPlaceable.placeRelative(0, divStart)
+            }
+        }
+    }
+}
+
 /**
  * Resizable seam between the open note and the docked ExamSIDE or Spotify pane. Shows a crisp hairline
  * in both orientations plus a subtle pill grip; double-tapping returns to the balanced 45/55 split.
  */
 @Composable
 private fun CompanionSplitDivider(
-    sideBySide: Boolean,
-    leading: Boolean,
-    extentPx: Float,
-    ratio: Float,
-    onRatio: (Float) -> Unit,
+    state: CompanionSplitState,
+    metrics: CompanionSplitMetrics,
     modifier: Modifier,
 ) {
     val palette = com.xnotes.ui.theme.LocalPalette.current
     var dragging by remember { mutableStateOf(false) }
-    val latestRatio by rememberUpdatedState(ratio)
-    val onRatioNow by rememberUpdatedState(onRatio)
+    val sideBySide = metrics.sideBySide
     val minRatio = 0.24f
     val maxRatio = 0.76f
     val lineColor = (if (dragging) palette.accent else palette.border).toComposeColor()
@@ -2135,20 +2239,21 @@ private fun CompanionSplitDivider(
     }
     Box(
         modifier
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onRatioNow(0.45f) }) }
-            .pointerInput(sideBySide, leading, extentPx) {
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { state.ratio = 0.45f }) }
+            .pointerInput(state, metrics) {
                 var dragged = 0f
-                val sign = if (leading) 1f else -1f
                 detectDragGestures(
-                    onDragStart = { dragging = true; dragged = latestRatio },
+                    onDragStart = { dragging = true; dragged = state.ratio },
                     onDragEnd = { dragging = false },
                     onDragCancel = { dragging = false },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        if (extentPx <= 0f) return@detectDragGestures
-                        val along = if (sideBySide) dragAmount.x else dragAmount.y
-                        dragged = (dragged + sign * along / extentPx).coerceIn(minRatio, maxRatio)
-                        onRatioNow(dragged)
+                        val extent = metrics.extentPx
+                        if (extent <= 0f) return@detectDragGestures
+                        val sign = if (state.leading) 1f else -1f
+                        val along = if (metrics.sideBySide) dragAmount.x else dragAmount.y
+                        dragged = (dragged + sign * along / extent).coerceIn(minRatio, maxRatio)
+                        state.ratio = dragged
                     },
                 )
             },

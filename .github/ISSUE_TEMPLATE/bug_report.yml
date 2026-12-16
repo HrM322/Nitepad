@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: Nitepad version
-      placeholder: e.g. 0.9.15-dev (76)
+      placeholder: e.g. 1.0.0 (77)
     validations:
       required: true
   - type: dropdown
@@ -31,11 +31,10 @@ body:
     attributes:
       label: APK variant
       options:
-        - arm64-v8a-dev.apk
-        - universal-dev.apk
-        - armeabi-v7a-dev.apk
-        - x86_64-dev.apk
-        - release.apk (signed)
+        - arm64-v8a.apk
+        - universal.apk
+        - armeabi-v7a.apk
+        - x86_64.apk
         - Self-built from source
     validations:
       required: true
