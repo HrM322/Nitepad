@@ -1331,6 +1331,15 @@
     <string name="spotify_running_hint">Active in background</string>
     <string name="spotify_desktop_site">Desktop site</string>
     <string name="spotify_mobile_site">Mobile site</string>
+    <string name="spotify_login">Log in</string>
+    <string name="spotify_account">Account</string>
+    <string name="spotify_sign_out">Sign out</string>
+    <string name="spotify_bg_on">Background playback: On</string>
+    <string name="spotify_bg_off">Background playback: Off</string>
+    <string name="spotify_notification_channel">Spotify playback</string>
+    <string name="spotify_notification_subtitle">Playing in background · tap to open</string>
+    <string name="spotify_action_play_pause">Play / Pause</string>
+    <string name="spotify_action_next">Next</string>
     <string name="spotify_stop_close">Stop &amp; close</string>
     <string name="spotify_error_title">Couldn\'t load Spotify</string>
     <string name="spotify_error_body">Spotify needs an active internet connection. Check your connection and try again.</string>

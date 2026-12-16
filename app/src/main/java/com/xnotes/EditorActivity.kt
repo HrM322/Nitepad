@@ -403,7 +403,7 @@ private fun EditorScreen(
     var backstageView by remember { mutableStateOf(com.xnotes.ui.BackstageView.HOME) }
     val examSideSession = remember(context) { com.xnotes.ui.ExamSideSession(context) }
     DisposableEffect(examSideSession) { onDispose { examSideSession.destroy() } }
-    val spotifySession = remember(context) { com.xnotes.ui.SpotifySession() }
+    val spotifySession = remember(context) { com.xnotes.ui.SpotifySession(context) }
     DisposableEffect(spotifySession) { onDispose { spotifySession.destroy() } }
     var activeCompanion by remember { mutableStateOf<CompanionPane?>(null) }
     val examSideOpen = activeCompanion == CompanionPane.EXAMSIDE
@@ -1134,6 +1134,13 @@ private fun EditorScreen(
             com.xnotes.ui.SpotifyKeepAliveHost(
                 session = spotifySession,
                 parked = spotifySession.started && !spotifyVisiblyMounted,
+                onExternalStop = {
+                    spotifySession.stopAndReset()
+                    if (activeCompanion == CompanionPane.SPOTIFY) activeCompanion = null
+                    if (backstageView == com.xnotes.ui.BackstageView.SPOTIFY) {
+                        backstageView = com.xnotes.ui.BackstageView.HOME
+                    }
+                },
             )
             // BASE LAYER: backstage is the root of the stack — always present underneath.
             com.xnotes.ui.Backstage(
@@ -1205,9 +1212,9 @@ private fun EditorScreen(
                 BackHandler(enabled = examSideOpen && focused.editingField == null && !focused.flowEditingActive) {
                     if (examSideSession.canGoBack) examSideSession.goBack() else activeCompanion = null
                 }
-                // While Spotify is docked beside the note, Back steps through its history first, then hides the pane.
+                // While Spotify is docked beside the note, Back steps through its popup/history first, then hides the pane.
                 BackHandler(enabled = spotifyOpen && focused.editingField == null && !focused.flowEditingActive) {
-                    if (spotifySession.canGoBack) spotifySession.goBack() else activeCompanion = null
+                    if (spotifySession.canHandleBack) spotifySession.goBack() else activeCompanion = null
                 }
                 // A live flow caret session ends next (flushing its typing burst).
                 BackHandler(enabled = focused.flowEditingActive) { focused.flowText.endSession() }

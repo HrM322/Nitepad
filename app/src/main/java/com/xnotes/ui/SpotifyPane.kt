@@ -1,13 +1,16 @@
 package com.xnotes.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -16,9 +19,12 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -45,9 +51,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,29 +76,52 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xnotes.R
+import com.xnotes.platform.SpotifyPlaybackService
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
-const val SPOTIFY_HOME_URL = SpotifyUrl.HOME_URL
+const val SPOTIFY_HOME_URL = "https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S"
 private const val SPOTIFY_SURFACE_ARGB = 0xFF121212.toInt()
 
 internal fun spotifyAccent(isDark: Boolean): Color =
     if (isDark) Color(0xFF1ED760) else Color(0xFF169C46)
 
 /**
- * Holds a single live [WebView] for the Spotify Web Player (`open.spotify.com`).
+ * [WebView] subclass that keeps reporting [View.VISIBLE] to Chromium's window-visibility hook while
+ * [keepAliveInBackground] is enabled, preventing Chromium from freezing JS timers and pausing audio
+ * when the user switches apps or turns off the screen.
+ */
+private class SpotifyWebView(context: Context) : WebView(context) {
+    var keepAliveInBackground: Boolean = true
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (keepAliveInBackground && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }
+}
+
+/**
+ * Holds a single live [WebView] for the Spotify Web Player (`open.spotify.com`) plus an optional
+ * in-app sign-in popup [WebView] for `window.open` / federated OAuth flows.
  *
  * Lazily created on first open (no network traffic or memory overhead beforehand). Once [started],
  * [SpotifyKeepAliveHost] keeps the [WebView] attached offscreen whenever the visible pane is hidden
- * or replaced by ExamSIDE so playback continues uninterrupted while taking notes.
+ * or replaced by ExamSIDE, and [SpotifyPlaybackService] holds a `mediaPlayback` foreground service
+ * (when [backgroundPlayback] is on) so music keeps playing while switching apps or locking the screen.
  */
 @Stable
-class SpotifySession {
+class SpotifySession(context: Context) {
+    private val appContext = context.applicationContext
+
     var currentUrl by mutableStateOf(SPOTIFY_HOME_URL)
         private set
     var title by mutableStateOf("")
@@ -107,25 +138,44 @@ class SpotifySession {
         private set
     var desktopMode by mutableStateOf(true)
         private set
+    var backgroundPlayback by mutableStateOf(true)
+        private set
+    var signedIn by mutableStateOf(false)
+        private set
     var started by mutableStateOf(false)
         private set
+    var popupWebView by mutableStateOf<WebView?>(null)
+        private set
+    var popupUrl by mutableStateOf("")
+        private set
+    var popupTitle by mutableStateOf("")
+        private set
+
+    val isOnAuthPage: Boolean
+        get() = SpotifyUrl.isAuthPage(currentUrl)
+
+    val canHandleBack: Boolean
+        get() = popupWebView != null || canGoBack
 
     internal var onOpenExternal: ((String) -> Unit)? = null
+    internal var onExternalStop: (() -> Unit)? = null
+    internal var notificationPrompted: Boolean = false
     internal var lastWidthPx: Int = 0
         private set
     internal var lastHeightPx: Int = 0
         private set
 
-    private var webView: WebView? = null
+    private var webView: SpotifyWebView? = null
     private var defaultUserAgent: String? = null
     private var hostToken = 0
     private var wasInteractive = false
-    private var pausedByLifecycle = false
+    private var inBackground = false
+    private var stoppedWithoutBg = false
 
     /**
      * Returns the shared [WebView], lazily creating it with [context] (the hosting Activity), paired
      * with a monotonic token so an outgoing slot's delayed [release] cannot detach it after a newer
-     * slot has claimed it. Pass [interactive] = false when parking offscreen for background playback.
+     * slot has claimed it. Pass [interactive] = false when parking offscreen for playback while hidden.
      */
     internal fun acquire(context: Context, interactive: Boolean): Pair<Int, WebView> {
         val wv = webView ?: buildWebView(context).also { webView = it }
@@ -148,7 +198,7 @@ class SpotifySession {
         }
         if (!interactive) wv.clearFocus()
         started = true
-        if (!pausedByLifecycle) wv.onResume()
+        if (!stoppedWithoutBg) wv.onResume()
         val token = ++hostToken
         return token to wv
     }
@@ -164,20 +214,38 @@ class SpotifySession {
         }
     }
 
-    fun onPause() {
-        pausedByLifecycle = true
-        webView?.let { wv ->
-            wv.onPause()
-            flushCookies()
-        }
-    }
-
-    fun onResume() {
-        pausedByLifecycle = false
+    fun onActivityResume() {
+        inBackground = false
+        stoppedWithoutBg = false
+        SpotifyPlaybackService.setInBackground(false)
         webView?.onResume()
     }
 
+    fun onActivityPause() {
+        inBackground = true
+        if (started) {
+            flushCookies()
+            if (backgroundPlayback) {
+                SpotifyPlaybackService.setInBackground(true)
+            }
+        }
+    }
+
+    fun onActivityStop() {
+        if (!started) return
+        flushCookies()
+        if (!backgroundPlayback) {
+            stoppedWithoutBg = true
+            webView?.onPause()
+        }
+    }
+
     fun goBack() {
+        val popup = popupWebView
+        if (popup != null) {
+            if (popup.canGoBack()) popup.goBack() else closePopup()
+            return
+        }
         val wv = webView ?: return
         if (wv.canGoBack()) {
             errorText = null
@@ -205,11 +273,46 @@ class SpotifySession {
     }
 
     fun goHome() {
+        closePopup()
         load(SPOTIFY_HOME_URL)
     }
 
     fun openWebPlayerRoot() {
+        closePopup()
         load(SpotifyUrl.WEB_PLAYER_ROOT_URL)
+    }
+
+    fun openLogin() {
+        closePopup()
+        load(SpotifyUrl.LOGIN_URL)
+    }
+
+    fun openAccount() {
+        closePopup()
+        load(SpotifyUrl.ACCOUNT_URL)
+    }
+
+    /** Clears only Spotify's cookies and origin storage (leaving ExamSIDE sessions untouched). */
+    fun signOut() {
+        closePopup()
+        runCatching {
+            val cm = CookieManager.getInstance()
+            for (origin in SpotifyUrl.COOKIE_ORIGINS) {
+                for (name in SpotifyUrl.extractCookieNames(cm.getCookie(origin))) {
+                    cm.setCookie(origin, "$name=; Max-Age=0; Path=/; Secure")
+                    cm.setCookie(origin, "$name=; Max-Age=0; Domain=.spotify.com; Path=/; Secure")
+                    cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                }
+            }
+            cm.flush()
+            val storage = WebStorage.getInstance()
+            storage.deleteOrigin("https://open.spotify.com")
+            storage.deleteOrigin("https://accounts.spotify.com")
+        }
+        signedIn = false
+        title = ""
+        syncNotificationTitle()
+        load(SPOTIFY_HOME_URL)
     }
 
     fun toggleDesktopMode() {
@@ -220,9 +323,65 @@ class SpotifySession {
         wv.reload()
     }
 
-    /** Stops playback and tears down the live [WebView], keeping [currentUrl] for the next open. */
+    fun toggleBackgroundPlayback() {
+        backgroundPlayback = !backgroundPlayback
+        webView?.keepAliveInBackground = backgroundPlayback
+        if (started) {
+            if (backgroundPlayback) {
+                registerServiceBridge()
+                SpotifyPlaybackService.start(appContext, title)
+                SpotifyPlaybackService.setInBackground(inBackground)
+            } else {
+                SpotifyPlaybackService.bridge = null
+                SpotifyPlaybackService.stop(appContext)
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        val wv = webView ?: return
+        if (!isOnSpotifyHost()) return
+        if (backgroundPlayback && inBackground) SpotifyPlaybackService.setInBackground(true)
+        val js = """
+            (function(){
+              var btn = document.querySelector('button[data-testid="control-button-playpause"]');
+              if (btn) { btn.click(); return; }
+              var m = document.querySelector('audio, video');
+              if (m) { if (m.paused) m.play(); else m.pause(); }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+
+    fun skipNext() {
+        val wv = webView ?: return
+        if (!isOnSpotifyHost()) return
+        if (backgroundPlayback && inBackground) SpotifyPlaybackService.setInBackground(true)
+        wv.evaluateJavascript(
+            "(function(){var b=document.querySelector('button[data-testid=\"control-button-skip-forward\"]');if(b)b.click();})();",
+            null,
+        )
+    }
+
+    fun closePopup() {
+        val popup = popupWebView ?: return
+        popupWebView = null
+        popupUrl = ""
+        popupTitle = ""
+        popup.stopLoading()
+        (popup.parent as? ViewGroup)?.removeView(popup)
+        popup.destroy()
+        flushCookies()
+        refreshAuthState()
+    }
+
+    /** Stops playback, tears down the live [WebView] and service, keeping [currentUrl] for next open. */
     fun stopAndReset() {
+        closePopup()
+        SpotifyPlaybackService.bridge = null
+        SpotifyPlaybackService.stop(appContext)
         webView?.let { wv ->
+            wv.keepAliveInBackground = false
             flushCookies()
             wv.stopLoading()
             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -236,12 +395,14 @@ class SpotifySession {
         canGoForward = false
         errorText = null
         wasInteractive = false
+        stoppedWithoutBg = false
         hostToken++
     }
 
     fun destroy() {
         stopAndReset()
         onOpenExternal = null
+        onExternalStop = null
     }
 
     private fun load(url: String) {
@@ -250,21 +411,60 @@ class SpotifySession {
         webView?.loadUrl(url)
     }
 
+    private fun isOnSpotifyHost(): Boolean =
+        SpotifyUrl.isSpotifyHost(runCatching { Uri.parse(currentUrl).host }.getOrNull())
+
     private fun resolvedUserAgent(): String? =
-        if (desktopMode) SpotifyUrl.desktopUserAgent(defaultUserAgent) else defaultUserAgent
+        if (desktopMode) {
+            SpotifyUrl.desktopUserAgent(defaultUserAgent)
+        } else {
+            SpotifyUrl.mobileUserAgent(defaultUserAgent) ?: defaultUserAgent
+        }
 
     private fun flushCookies() {
         runCatching { CookieManager.getInstance().flush() }
     }
 
+    private fun refreshAuthState() {
+        val authed = runCatching {
+            val cm = CookieManager.getInstance()
+            SpotifyUrl.hasSessionCookie(
+                cm.getCookie("https://open.spotify.com"),
+                cm.getCookie("https://accounts.spotify.com"),
+                cm.getCookie("https://spotify.com"),
+            )
+        }.getOrDefault(signedIn)
+        if (authed != signedIn) signedIn = authed
+    }
+
+    private fun syncNotificationTitle() {
+        if (started && backgroundPlayback) {
+            SpotifyPlaybackService.update(appContext, title)
+        }
+    }
+
+    private fun registerServiceBridge() {
+        SpotifyPlaybackService.bridge = SpotifyPlaybackService.Bridge(
+            onPlayPause = ::togglePlayPause,
+            onNext = ::skipNext,
+            onStop = {
+                val external = onExternalStop
+                if (external != null) external() else stopAndReset()
+            },
+        )
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun buildWebView(context: Context): WebView {
-        val wv = WebView(context)
+    private fun buildWebView(context: Context): SpotifyWebView {
+        val wv = SpotifyWebView(context)
+        wv.keepAliveInBackground = backgroundPlayback
         defaultUserAgent = wv.settings.userAgentString
         with(wv.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
             loadWithOverviewMode = true
             useWideViewPort = true
             builtInZoomControls = true
@@ -274,7 +474,6 @@ class SpotifySession {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
-            setSupportMultipleWindows(false)
             userAgentString = resolvedUserAgent()
         }
         // Spotify Web Player is natively dark; keep algorithmic darkening off so album art and
@@ -286,8 +485,12 @@ class SpotifySession {
             @Suppress("DEPRECATION")
             wv.settings.forceDark = WebSettings.FORCE_DARK_OFF
         }
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, false)
+        // Enable third-party cookies solely on the Spotify WebView so `accounts.spotify.com`
+        // anti-bot challenges (reCAPTCHA / Turnstile) and Storage Access API calls can complete.
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(wv, true)
+        refreshAuthState()
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -322,12 +525,16 @@ class SpotifySession {
                     if (SpotifyUrl.shouldFlushCookies(url)) flushCookies()
                 }
                 view?.title?.takeIf { it.isNotBlank() && it != url }?.let { title = it }
+                refreshAuthState()
+                syncNotificationTitle()
                 syncNav(view)
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 if (!url.isNullOrBlank()) currentUrl = url
                 view?.title?.takeIf { it.isNotBlank() && it != url }?.let { title = it }
+                refreshAuthState()
+                syncNotificationTitle()
                 syncNav(view)
             }
 
@@ -347,7 +554,10 @@ class SpotifySession {
             }
 
             override fun onReceivedTitle(view: WebView?, newTitle: String?) {
-                if (!newTitle.isNullOrBlank()) title = newTitle
+                if (!newTitle.isNullOrBlank()) {
+                    title = newTitle
+                    syncNotificationTitle()
+                }
             }
 
             override fun onPermissionRequest(request: PermissionRequest?) {
@@ -364,6 +574,28 @@ class SpotifySession {
                     request.deny()
                 }
             }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val hostContext = view?.context ?: return false
+                closePopup()
+                val popup = buildPopupWebView(hostContext)
+                popupWebView = popup
+                popupUrl = ""
+                popupTitle = ""
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                if (window === popupWebView) closePopup()
+            }
         }
 
         wv.setDownloadListener { url, _, _, _, _ ->
@@ -375,8 +607,102 @@ class SpotifySession {
             }
         }
 
+        if (backgroundPlayback) {
+            registerServiceBridge()
+            SpotifyPlaybackService.start(appContext, title)
+        }
         wv.loadUrl(currentUrl)
         return wv
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun buildPopupWebView(context: Context): WebView {
+        val popup = WebView(context)
+        with(popup.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            setSupportMultipleWindows(false)
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportZoom(true)
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = resolvedUserAgent()
+        }
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(popup, true)
+
+        popup.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString() ?: return false
+                if (!request.isForMainFrame || url == "about:blank") return false
+                return when (val decision = SpotifyUrl.classifyPopupNavigation(url)) {
+                    SpotifyNavigation.Allow -> false
+                    SpotifyNavigation.Block -> {
+                        closePopup()
+                        true
+                    }
+                    is SpotifyNavigation.UpgradeHttps -> {
+                        view?.loadUrl(decision.url)
+                        true
+                    }
+                    is SpotifyNavigation.OpenExternal -> {
+                        onOpenExternal?.invoke(decision.url)
+                        closePopup()
+                        true
+                    }
+                }
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (url.isNullOrBlank() || url == "about:blank") return
+                when (val decision = SpotifyUrl.classifyPopupNavigation(url)) {
+                    SpotifyNavigation.Allow -> popupUrl = url
+                    is SpotifyNavigation.UpgradeHttps -> {
+                        view?.stopLoading()
+                        view?.loadUrl(decision.url)
+                    }
+                    is SpotifyNavigation.OpenExternal -> {
+                        view?.stopLoading()
+                        onOpenExternal?.invoke(decision.url)
+                        closePopup()
+                    }
+                    SpotifyNavigation.Block -> {
+                        view?.stopLoading()
+                        closePopup()
+                    }
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (!url.isNullOrBlank()) {
+                    popupUrl = url
+                    if (SpotifyUrl.shouldFlushCookies(url)) flushCookies()
+                }
+                view?.title?.takeIf { it.isNotBlank() && it != url }?.let { popupTitle = it }
+                refreshAuthState()
+            }
+        }
+
+        popup.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView?, newTitle: String?) {
+                if (!newTitle.isNullOrBlank()) popupTitle = newTitle
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                closePopup()
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                request?.deny()
+            }
+        }
+
+        return popup
     }
 
     private fun syncNav(view: WebView?) {
@@ -386,21 +712,28 @@ class SpotifySession {
 }
 
 /**
- * Observes Activity start/stop for [session] (pausing playback only when Nitepad leaves the screen,
- * matching [AudioPlayback]) and keeps the live [WebView] attached offscreen while [parked] so music
- * continues playing when the user hides the Spotify pane or switches to ExamSIDE.
+ * Observes Activity lifecycle for [session] (flushing cookies and updating the background wake lock,
+ * pausing only on `ON_STOP` when background playback is disabled) and keeps the live [WebView]
+ * attached offscreen while [parked] so music continues playing when the pane is hidden or swapped
+ * for ExamSIDE.
  */
 @Composable
 internal fun SpotifyKeepAliveHost(
     session: SpotifySession,
     parked: Boolean,
+    onExternalStop: () -> Unit,
 ) {
+    SideEffect {
+        session.onExternalStop = onExternalStop
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, session) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> session.onPause()
-                Lifecycle.Event.ON_START -> session.onResume()
+                Lifecycle.Event.ON_RESUME -> session.onActivityResume()
+                Lifecycle.Event.ON_PAUSE -> session.onActivityPause()
+                Lifecycle.Event.ON_STOP -> session.onActivityStop()
                 else -> Unit
             }
         }
@@ -459,6 +792,19 @@ internal fun SpotifyPane(
     val context = LocalContext.current
     val accent = spotifyAccent(palette.isDark)
 
+    // Ask once on Android 13+ so the ongoing playback controls notification can be shown.
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(mounted, session.backgroundPlayback) {
+        if (mounted && session.backgroundPlayback && !session.notificationPrompted &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            session.notificationPrompted = true
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     fun openExternal(url: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -481,7 +827,7 @@ internal fun SpotifyPane(
         }
     }
 
-    BackHandler(enabled = mounted && handleBack && session.canGoBack) { session.goBack() }
+    BackHandler(enabled = mounted && handleBack && session.canHandleBack) { session.goBack() }
 
     val frameShape = MaterialTheme.shapes.large
     val surfaceColor = Color(SPOTIFY_SURFACE_ARGB)
@@ -502,6 +848,7 @@ internal fun SpotifyPane(
             val width = maxWidth
             val showForward = if (compactPane) width >= 360.dp else width >= 480.dp
             val showHome = !compactPane && width >= 540.dp
+            val showLoginPill = !compactPane && !session.signedIn && !session.isOnAuthPage && width >= 460.dp
             val showListenLabel = width >= 400.dp
             val showTitle = !compactPane || width >= 260.dp
             val showSwap = compactPane && onSwapSides != null && width >= 330.dp
@@ -528,7 +875,7 @@ internal fun SpotifyPane(
                     }
                 }
                 if (compactPane) {
-                    ExplorerIcon(XnotesIcons.prev, stringResource(R.string.back), enabled = session.canGoBack) { session.goBack() }
+                    ExplorerIcon(XnotesIcons.prev, stringResource(R.string.back), enabled = session.canHandleBack) { session.goBack() }
                     if (showForward) {
                         ExplorerIcon(XnotesIcons.next, stringResource(R.string.examside_forward), enabled = session.canGoForward) { session.goForward() }
                     }
@@ -583,7 +930,7 @@ internal fun SpotifyPane(
                 }
 
                 if (!compactPane) {
-                    ExplorerIcon(XnotesIcons.prev, stringResource(R.string.back), enabled = session.canGoBack) { session.goBack() }
+                    ExplorerIcon(XnotesIcons.prev, stringResource(R.string.back), enabled = session.canHandleBack) { session.goBack() }
                     if (showForward) {
                         ExplorerIcon(XnotesIcons.next, stringResource(R.string.examside_forward), enabled = session.canGoForward) { session.goForward() }
                     }
@@ -593,6 +940,27 @@ internal fun SpotifyPane(
                     ) { session.reloadOrStop() }
                     if (showHome) {
                         ExplorerIcon(XnotesIcons.home, stringResource(R.string.spotify_home)) { session.goHome() }
+                    }
+                    if (showLoginPill) {
+                        Spacer(Modifier.width(4.dp))
+                        Row(
+                            Modifier
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.14f))
+                                .border(1.dp, accent.copy(alpha = 0.34f), CircleShape)
+                                .clickable(role = Role.Button, onClick = session::openLogin)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.spotify_login),
+                                color = accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
                     }
                     onListenWithNote?.let { listen ->
                         Spacer(Modifier.width(4.dp))
@@ -651,6 +1019,22 @@ internal fun SpotifyPane(
                         MenuItem(stringResource(R.string.spotify_web_home), XnotesIcons.headphones) {
                             menuOpen = false; session.openWebPlayerRoot()
                         }
+                        if (session.signedIn) {
+                            MenuItem(stringResource(R.string.spotify_account), XnotesIcons.lock) {
+                                menuOpen = false; session.openAccount()
+                            }
+                        } else if (!showLoginPill) {
+                            MenuItem(stringResource(R.string.spotify_login), XnotesIcons.lock) {
+                                menuOpen = false; session.openLogin()
+                            }
+                        }
+                        MenuDivider()
+                        MenuItem(
+                            stringResource(if (session.backgroundPlayback) R.string.spotify_bg_on else R.string.spotify_bg_off),
+                            if (session.backgroundPlayback) XnotesIcons.check else XnotesIcons.pause,
+                        ) {
+                            menuOpen = false; session.toggleBackgroundPlayback()
+                        }
                         MenuItem(
                             stringResource(if (session.desktopMode) R.string.spotify_mobile_site else R.string.spotify_desktop_site),
                             if (session.desktopMode) XnotesIcons.smartphone else XnotesIcons.monitor,
@@ -673,6 +1057,11 @@ internal fun SpotifyPane(
                         }
                         MenuItem(stringResource(R.string.examside_copy_link), XnotesIcons.copy) {
                             menuOpen = false; copyCurrentLink()
+                        }
+                        if (session.signedIn) {
+                            MenuItem(stringResource(R.string.spotify_sign_out), XnotesIcons.unlock) {
+                                menuOpen = false; session.signOut()
+                            }
                         }
                         MenuDivider()
                         MenuItem(stringResource(R.string.spotify_stop_close), XnotesIcons.stop) {
@@ -716,6 +1105,83 @@ internal fun SpotifyPane(
                     accent = accent,
                     onRetry = session::reloadOrStop,
                     onOpenBrowser = { openExternal(session.currentUrl) },
+                )
+            }
+            val popup = session.popupWebView
+            if (mounted && popup != null) {
+                SpotifyPopupOverlay(
+                    popup = popup,
+                    title = session.popupTitle,
+                    url = session.popupUrl,
+                    onClose = session::closePopup,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotifyPopupOverlay(
+    popup: WebView,
+    title: String,
+    url: String,
+    onClose: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .clickable(remember { MutableInteractionSource() }, indication = null) {}
+            .padding(12.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(palette.desk.toComposeColor())
+                .border(1.dp, palette.border.toComposeColor(), shape),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .background(palette.menuBg.toComposeColor())
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    XnotesIcons.lock,
+                    contentDescription = null,
+                    tint = palette.textDim.toComposeColor(),
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = title.ifBlank { SpotifyUrl.displayLocation(url).ifBlank { stringResource(R.string.spotify_login) } },
+                    color = palette.text.toComposeColor(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                ExplorerIcon(XnotesIcons.close, stringResource(R.string.cancel)) { onClose() }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+            key(popup) {
+                AndroidView(
+                    factory = {
+                        (popup.parent as? ViewGroup)?.removeView(popup)
+                        popup.layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        popup
+                    },
+                    onRelease = { (popup.parent as? ViewGroup)?.removeView(popup) },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
         }
