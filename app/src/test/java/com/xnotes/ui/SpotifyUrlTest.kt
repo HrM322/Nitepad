@@ -181,4 +181,29 @@ class SpotifyUrlTest {
             SpotifyUrl.notificationText("Lofi Beats • Study Mix", "Spotify", "Playing in background", "Nitepad · Spotify"),
         )
     }
+
+    @Test
+    fun splitViewportSpecScalesOnlyDesktopWebPlayerInNarrowPanes() {
+        assertTrue(SpotifyUrl.isWebPlayerUrl("https://open.spotify.com/"))
+        assertTrue(SpotifyUrl.isWebPlayerUrl("https://open.spotify.com/playlist/123"))
+        assertFalse(SpotifyUrl.isWebPlayerUrl("http://open.spotify.com/"))
+        assertFalse(SpotifyUrl.isWebPlayerUrl("https://accounts.spotify.com/en/login"))
+        assertFalse(SpotifyUrl.isWebPlayerUrl("https://accounts.google.com/"))
+        assertFalse(SpotifyUrl.isWebPlayerUrl(null))
+
+        val narrow = SpotifyUrl.splitViewportSpec("https://open.spotify.com/playlist/1", desktopMode = true, paneWidthDp = 430)!!
+        assertEquals(SpotifyUrl.DESKTOP_FIT_WIDTH_DP, narrow.widthPx)
+        assertEquals(0.5f, narrow.initialScale, 0.001f)
+        assertTrue(narrow.metaContent.contains("width=860"))
+        assertTrue(narrow.metaContent.contains("initial-scale=0.5000"))
+
+        val ultraNarrow = SpotifyUrl.splitViewportSpec("https://open.spotify.com/", desktopMode = true, paneWidthDp = 180)!!
+        assertEquals(SpotifyUrl.DESKTOP_FIT_MIN_SCALE, ultraNarrow.initialScale, 0.0001f)
+
+        assertNull(SpotifyUrl.splitViewportSpec("https://open.spotify.com/", desktopMode = true, paneWidthDp = 860))
+        assertNull(SpotifyUrl.splitViewportSpec("https://open.spotify.com/", desktopMode = true, paneWidthDp = 1100))
+        assertNull(SpotifyUrl.splitViewportSpec("https://open.spotify.com/", desktopMode = false, paneWidthDp = 420))
+        assertNull(SpotifyUrl.splitViewportSpec("https://open.spotify.com/", desktopMode = true, paneWidthDp = 0))
+        assertNull(SpotifyUrl.splitViewportSpec("https://accounts.spotify.com/en/login", desktopMode = true, paneWidthDp = 420))
+    }
 }

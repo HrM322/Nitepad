@@ -41,8 +41,8 @@ android {
         applicationId = "com.nitepad"
         minSdk = 26
         targetSdk = 36
-        versionCode = 77
-        versionName = "1.0.0"
+        versionCode = 78
+        versionName = "1.1.0"
         if (!splitApks) {
             ndk {
                 abiFilters += supportedAbis

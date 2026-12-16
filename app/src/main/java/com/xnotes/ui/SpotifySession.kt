@@ -127,6 +127,8 @@ class SpotifySession(context: Context) {
     private var serviceStarted = false
     private var lastNotifiedTitle: String? = null
     private var lastAuthCheckMs: Long = 0L
+    private var lastPaneWidthDp: Int = 0
+    private var lastAppliedViewportKey: String? = null
     private val cookieScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
@@ -156,6 +158,12 @@ class SpotifySession(context: Context) {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
+        wv.visibility = View.VISIBLE
+        wv.alpha = 1f
+        wv.translationX = 0f
+        wv.translationY = 0f
+        wv.scaleX = 1f
+        wv.scaleY = 1f
         wv.isFocusable = interactive
         wv.isFocusableInTouchMode = interactive
         wv.importantForAccessibility = if (interactive) {
@@ -165,7 +173,19 @@ class SpotifySession(context: Context) {
         }
         if (!interactive) wv.clearFocus()
         started = true
-        if (!stoppedWithoutBg) wv.onResume()
+        if (!stoppedWithoutBg) {
+            wv.onResume()
+            wv.resumeTimers()
+        }
+        if (interactive) {
+            wv.post {
+                wv.requestLayout()
+                wv.invalidate()
+            }
+            if (lastPaneWidthDp > 0 && !loading) {
+                applySplitViewport(wv, currentUrl, force = false)
+            }
+        }
         val token = ++hostToken
         return token to wv
     }
@@ -295,10 +315,63 @@ class SpotifySession(context: Context) {
 
     fun toggleDesktopMode() {
         desktopMode = !desktopMode
+        lastAppliedViewportKey = null
         val wv = webView ?: return
         wv.settings.userAgentString = resolvedUserAgent()
         errorText = null
         wv.reload()
+    }
+
+    /**
+     * Records the visible WebView pane width (dp) so `open.spotify.com` in desktop mode scales to
+     * fit narrow split-screen panes instead of clipping playback controls off-screen.
+     */
+    internal fun updateViewportWidth(widthDp: Int) {
+        val clamped = widthDp.coerceAtLeast(0)
+        if (clamped == lastPaneWidthDp) return
+        lastPaneWidthDp = clamped
+        applySplitViewport(webView, currentUrl, force = false)
+    }
+
+    private fun applySplitViewport(view: WebView?, url: String?, force: Boolean) {
+        val wv = view ?: return
+        // Never touch viewport or CSS on login, OAuth, or third-party pages.
+        if (!SpotifyUrl.isWebPlayerUrl(url)) {
+            lastAppliedViewportKey = null
+            return
+        }
+        val spec = SpotifyUrl.splitViewportSpec(url, desktopMode, lastPaneWidthDp)
+        val key = spec?.metaContent ?: "default"
+        if (!force && key == lastAppliedViewportKey) return
+        lastAppliedViewportKey = key
+        val content = spec?.metaContent ?: "width=device-width, initial-scale=1, maximum-scale=2.5, user-scalable=yes"
+        val enableCss = spec != null
+        val js = """
+            (function(){
+              var head = document.head || document.documentElement;
+              if (!head) return;
+              var meta = document.querySelector('meta[name="viewport"]');
+              if (!meta) {
+                meta = document.createElement('meta');
+                meta.name = 'viewport';
+                head.appendChild(meta);
+              }
+              if (meta.content !== '$content') meta.content = '$content';
+              var id = 'nitepad-split-fit';
+              var st = document.getElementById(id);
+              if ($enableCss) {
+                if (!st) {
+                  st = document.createElement('style');
+                  st.id = id;
+                  st.textContent = 'html,body{overflow-x:auto !important;min-height:100% !important;}';
+                  head.appendChild(st);
+                }
+              } else if (st && st.parentNode) {
+                st.parentNode.removeChild(st);
+              }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
     }
 
     fun toggleBackgroundPlayback() {
@@ -372,6 +445,7 @@ class SpotifySession(context: Context) {
             runCatching { wv.destroy() }
         }
         webView = null
+        lastAppliedViewportKey = null
         webViewAlive = false
         started = false
         loading = false
@@ -474,6 +548,8 @@ class SpotifySession(context: Context) {
     private fun buildWebView(context: Context): SpotifyWebView {
         val wv = SpotifyWebView(context)
         wv.keepAliveInBackground = backgroundPlayback
+        wv.setInitialScale(0)
+        wv.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         runCatching { wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !backgroundPlayback) }
         defaultUserAgent = wv.settings.userAgentString
         with(wv.settings) {
@@ -547,6 +623,7 @@ class SpotifySession(context: Context) {
                 refreshAuthState(force = true)
                 syncNotificationTitle()
                 syncNav(view)
+                applySplitViewport(view, url ?: currentUrl, force = true)
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -555,6 +632,7 @@ class SpotifySession(context: Context) {
                 refreshAuthState()
                 syncNotificationTitle()
                 syncNav(view)
+                applySplitViewport(view, url ?: currentUrl, force = false)
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -570,6 +648,7 @@ class SpotifySession(context: Context) {
                     stopService()
                     webView = null
                     webViewAlive = false
+                    lastAppliedViewportKey = null
                     loading = false
                     progress = 0
                     canGoBack = false

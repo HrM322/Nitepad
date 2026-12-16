@@ -12,6 +12,25 @@ internal sealed class SpotifyNavigation {
 }
 
 /**
+ * Computed `<meta name="viewport">` parameters used to fit Spotify's desktop Web Player cleanly
+ * inside a narrow split pane without clipping playback controls off-screen.
+ */
+internal data class SpotifyViewportSpec(
+    val widthPx: Int,
+    val initialScale: Float,
+    val minScale: Float,
+) {
+    val metaContent: String
+        get() = String.format(
+            Locale.US,
+            "width=%d, initial-scale=%.4f, minimum-scale=%.4f, maximum-scale=2.5, user-scalable=yes",
+            widthPx,
+            initialScale,
+            minScale,
+        )
+}
+
+/**
  * Pure-Kotlin URL routing, protected-media origin checks, cookie inspection, notification copy, and
  * user-agent helpers for the embedded Spotify Web Player. Kept free of `android.*` types for direct
  * JVM unit testing.
@@ -200,6 +219,34 @@ internal object SpotifyUrl {
         if (lower.endsWith(" – spotify") || lower.endsWith(" - spotify")) return false
         if (lower.startsWith("http://") || lower.startsWith("https://")) return false
         return true
+    }
+
+    /** Virtual desktop width (CSS px) used when scaling `open.spotify.com` into a narrow split pane. */
+    const val DESKTOP_FIT_WIDTH_DP = 860
+    /** Lower bound on automatic split-pane zoom-out so controls stay legible; users can pan horizontally below this. */
+    const val DESKTOP_FIT_MIN_SCALE = 0.38f
+
+    /** True only for HTTPS `open.spotify.com` (never auth, account, short-link, or third-party hosts). */
+    fun isWebPlayerUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) && normalizeHost(uri.host) == "open.spotify.com"
+    }
+
+    /**
+     * Returns a scaled desktop viewport spec when `open.spotify.com` is shown in desktop mode inside
+     * a pane narrower than [DESKTOP_FIT_WIDTH_DP]. Returns null for auth/OAuth pages, mobile mode,
+     * and wide panes so the page renders at its native 1:1 viewport.
+     */
+    fun splitViewportSpec(url: String?, desktopMode: Boolean, paneWidthDp: Int): SpotifyViewportSpec? {
+        if (!desktopMode || paneWidthDp <= 0 || paneWidthDp >= DESKTOP_FIT_WIDTH_DP) return null
+        if (!isWebPlayerUrl(url)) return null
+        val scale = (paneWidthDp.toFloat() / DESKTOP_FIT_WIDTH_DP.toFloat()).coerceIn(DESKTOP_FIT_MIN_SCALE, 1f)
+        return SpotifyViewportSpec(
+            widthPx = DESKTOP_FIT_WIDTH_DP,
+            initialScale = scale,
+            minScale = minOf(scale, DESKTOP_FIT_MIN_SCALE),
+        )
     }
 
     /** Formats Spotify's page `<title>` (typically `"Track • Artist"` while playing) for the media notification. */

@@ -2,6 +2,27 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.1.0] - 2026-12-16
+
+### Added
+- **Android Notes integration & default-app compatibility** — Added `android.intent.action.CREATE_NOTE` (`CATEGORY_DEFAULT`) with `android:showWhenLocked="true"` and `android:turnScreenOn="true"` on `.EditorActivity` so Nitepad qualifies for Android 14+'s `RoleManager.ROLE_NOTES` (plus `com.google.android.gms.actions.CREATE_NOTE` for compatible launchers/assistants). `EditorActivity` drops `showWhenLocked`/`turnScreenOn` programmatically on every normal launch, isolates lock-screen quick notes behind `KeyguardManager` (hiding `Backstage`, the tab bar, and companion panes until unlocked), and honors `EXTRA_USE_STYLUS_MODE` (`Tool.PEN` vs `Tool.TEXT`).
+- **Default notes app setting** — Added a **Default notes app** row under **Preferences → General** gated on Android 14+ `RoleManager.isRoleAvailable(ROLE_NOTES)` (launching `createRequestRoleIntent(ROLE_NOTES)` and tracking `isRoleHeld`), while honestly noting on older Android versions or devices without the role that Android does not provide a universal default Notes app setting.
+- **Share text & open `.txt` files** — Added `ACTION_SEND` (`text/plain`, inline `EXTRA_TEXT` or `.txt` `EXTRA_STREAM`) and `ACTION_VIEW` (`text/plain` restricted to `content://` and `file://` schemes). Shared text and `.txt` files preserve content verbatim (only normalizing UTF-8 BOM and CRLF/CR line endings) and open a native `IncomingTextImportDialog` to either **Save as new note** or **Add to existing note** (as a single undoable edit with automatic page growth). Existing PDF and Markdown import flows remain unchanged.
+- **Unit tests & manifest verification** — Added `IncomingNoteIntentTest`, expanded `SpotifyUrlTest` for `isWebPlayerUrl` and `splitViewportSpec`, and extended `tools/verify-apk.sh` to verify `CREATE_NOTE`, `showWhenLocked`/`turnScreenOn`, `ACTION_SEND text/plain`, and `ACTION_VIEW text/plain` on `.EditorActivity`.
+
+### Fixed
+- **Spotify Web split-screen layout & input** —
+  - Added dynamic narrow-pane desktop viewport scaling (`SpotifyUrl.splitViewportSpec` + `SpotifySession.updateViewportWidth`, debounced 140 ms during divider drags) strictly on `https://open.spotify.com` when **Desktop site** is active and the pane is narrower than `860 dp` (clamped at `0.38×` with `overflow-x: auto !important` fallback and pinch-zoom kept enabled). Auth/OAuth pages, **Mobile site**, and wide panes are left untouched at `1:1`, with `setInitialScale(0)` explicitly configured.
+  - Added `.clipToBounds()` to `CompanionSplitLayout`'s note and companion slots, `SpotifyPane`'s compact container, and its `WebView` host container so pane edges cannot bleed across the split seam.
+  - Added `.imePadding()` on the companion split container (and full-screen `SpotifyPane`) so the soft keyboard does not cover Spotify or ExamSIDE in fullscreen mode.
+  - Added `SwallowTouches` on the open-editor container so pointer events on companion panes cannot leak through to the composed `Backstage` underneath.
+  - Reset `SpotifyWebView` visibility, alpha, translation, scale, layout, and timers on `SpotifySession.acquire` reparenting, and reset cached viewport state on desktop/mobile toggle, `stopAndReset`, and renderer crash recovery.
+  - Surfaced a compact **Log in** pill directly in the split-screen Spotify header when signed out and at least `380 dp` wide.
+
+### Changed
+- **Upgrading** — Keeps `applicationId = "com.nitepad"`, the `Nitepad` label, storage schema, and signing identity unchanged; updates cleanly **in place** from `v1.0.0` (`77`) without losing saved notes, settings, or themes.
+- Bumped version to `1.1.0` (`versionCode = 78`).
+
 ## [1.0.0] - 2026-12-16
 
 ### Added
