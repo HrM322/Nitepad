@@ -1,30 +1,13 @@
-xnotes is a handwriting notebook for Android, built for the stylus. Take notes, sketch and annotate PDFs with ink that feels like a pen on paper.
+Nitepad is a local-first, handwriting-first note-taking and study workspace for Android.
 
-* Ink that feels like a pen: pressure-sensitive and low latency, with pens and highlighters.
-* Neon glow: make any pen glow.
-* Disappearing ink: ink that fades away on its own, great for teaching and presenting.
-* Tape: cover answers with tape and tap to peel it back, for testing yourself.
-* Shape snapping: draw a rough shape, hold, and it snaps clean.
-* Sharp at any zoom: ink and PDFs stay crisp however far you zoom in.
-* Notebooks and an infinite canvas: pages when you want structure, endless space when you don't.
-* Book layouts: single, double or cover pages, scrolling or page flips.
-* PDF import: bring in any PDF and write all over it.
-* Room for side notes: widen a PDF's margins on any edge and take notes on the side.
-* Insert space: drag anywhere on a page to open up room there, even in the middle of a PDF.
-* PDF text markups: highlight, underline and strike out text, add comments, search it.
-* PDF colour filters: invert, sepia, contrast, brightness, multiply and screen.
-* Images stay untouched: filter a PDF and its photos and images keep their true colours.
-* Dark and OLED modes: easy on the eyes at night, true black on OLED screens.
-* Real PDF export: sharp vector output with selectable text, links and bookmarks.
-* Markdown: write in markdown and it formats as you type.
-* Typed notes: tables, LaTeX equations and code highlighting, right on the page.
-* Audio recording: record a lecture as you write, and your ink replays in sync with it.
-* 20+ page templates: Cornell, planners, music staves, isometric and more.
-* Endless themes: any accent colour, eight styles for each, dual tone and Material You.
-* Make it yours: rearrange the toolbar, float it or dock it on any edge, and pick its size.
-* Split view: two notes side by side.
-* A real file explorer: grid, gallery, list, column and timeline views, with plenty to customise.
-* Your notes, your folders: notes are saved as files in a folder you choose, not locked away in an app's database, so you stay in full control of them.
-* Works with stylus pens: S Pen and many others.
-* Always editable: nothing gets flattened, so every stroke can be moved, restyled or erased later.
-* Private: open source, no account, no ads, no tracking, no internet access.
+Write naturally with OpenGL ES 3.0 vector ink, annotate PDFs natively with PDFium, solve ExamSIDE past-year questions side by side, and listen to Spotify with account login and background playback — without juggling multiple apps.
+
+Key features:
+• Fluid vector ink: fountain, ballpoint, and highlighter tools with pressure/tilt support, shape snapping, and lasso selection.
+• Multi-page notebooks & infinite canvases: organize ruled, grid, dotted, or blank .xnote notebooks alongside boundless .xcanvas scratchpads.
+• PDFs & rich blocks: fast PDFium rendering, PDF export, typed text boxes, syntax-highlighted code blocks, images, and voice recordings.
+• Built-in ExamSIDE browser: browse free competitive-exam PYQs (questions.examside.com) full-screen or docked beside your notes, with one-tap PDF paper import.
+• Built-in Spotify Web Player: open Made For You full-screen or docked beside a note, sign in to your own Spotify account (with scoped in-app OAuth popups and ExamSIDE-safe Sign out), keep music playing when switching to ExamSIDE, and keep playing in the background across apps or with the screen off via a media playback notification (Play/Pause, Next, Stop).
+• Local-first & private: your notes stay on your device with no ads, telemetry, or Nitepad account required. Built-in web panes only load when you open them.
+
+Nitepad is built on the open-source xnotes-android project and is unaffiliated with ExamSIDE or Spotify AB.

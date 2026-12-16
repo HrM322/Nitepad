@@ -1,0 +1,279 @@
+name: Android Build & Release
+
+on:
+  push:
+    branches: [main, "arena/**"]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional tag (e.g. v0.9.13) to publish a GitHub Release from this run"
+        required: false
+        type: string
+      prerelease:
+        description: "Mark the GitHub Release as a pre-release"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit tests & Kotlin check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Locate sdkmanager & accept licenses
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKM=$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          if [ -z "$SDKM" ]; then
+            echo "::error::sdkmanager not found under $SDK"
+            exit 1
+          fi
+          echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+
+      - name: Run JVM unit tests and compile debug Kotlin
+        run: |
+          set -o pipefail
+          if ! ./gradlew :app:testDebugUnitTest :app:compileDebugKotlin --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"; then
+            python3 - "$RUNNER_TEMP/gradle-test.log" <<'PY'
+          import re, sys
+          lines = open(sys.argv[1], errors="replace").read().splitlines()
+          hits = [l for l in lines if re.search(r'^(e: |> Task .* FAILED|.*FAILED$|.*AssertionError|.*Exception|FAILURE:|What went wrong|\* )', l)]
+          for i in range(0, min(len(hits), 40), 5):
+              chunk = " | ".join(h.strip().replace("%", "%25") for h in hits[i:i+5])
+              print(f"::error::{chunk[:1800]}")
+          if not hits:
+              print("::error::" + " | ".join(l.strip() for l in lines[-12:])[:1800])
+          PY
+            exit 1
+          fi
+
+      - name: Read app version
+        id: ver
+        run: |
+          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "::notice::Tests passed for Nitepad ${VERSION_NAME} (${VERSION_CODE})"
+
+      - name: Upload unit test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+    outputs:
+      version_name: ${{ steps.ver.outputs.name }}
+      version_code: ${{ steps.ver.outputs.code }}
+
+  build-apk:
+    name: Build ${{ matrix.variant }} APK
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [release, debug]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK, NDK, and CMake
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKM=$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "platforms;android-36" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Configure release signing (when repository secrets are set)
+        id: signing
+        if: matrix.variant == 'release'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            cat > keystore.properties <<EOF
+          storeFile=$RUNNER_TEMP/release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Assemble ${{ matrix.variant }} APK
+        run: |
+          set -o pipefail
+          TASK=":app:assembleRelease"
+          if [ "${{ matrix.variant }}" = "debug" ]; then TASK=":app:assembleDebug"; fi
+          if ! ./gradlew "$TASK" --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
+            python3 - "$RUNNER_TEMP/gradle-build.log" <<'PY'
+          import re, sys
+          lines = open(sys.argv[1], errors="replace").read().splitlines()
+          hits = [l for l in lines if re.search(r'^(e: |> Task .* FAILED|.*error:|FAILED:|FAILURE:|What went wrong|\* )', l)]
+          for i in range(0, min(len(hits), 40), 5):
+              chunk = " | ".join(h.strip().replace("%", "%25") for h in hits[i:i+5])
+              print(f"::error::{chunk[:1800]}")
+          if not hits:
+              print("::error::" + " | ".join(l.strip() for l in lines[-12:])[:1800])
+          PY
+            exit 1
+          fi
+
+      - name: Stage APK
+        run: |
+          mkdir -p dist
+          V="${{ needs.test.outputs.version_name }}"
+          if [ "${{ matrix.variant }}" = "release" ]; then
+            if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+              cp app/build/outputs/apk/release/app-release.apk "dist/nitepad-${V}-release.apk"
+              echo "signed" > dist/.signed
+            else
+              cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/nitepad-${V}-release-unsigned.apk"
+            fi
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/nitepad-${V}-debug.apk"
+          fi
+          ls -lh dist/
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f keystore.properties "$RUNNER_TEMP/release.jks"
+
+      - name: Upload ${{ matrix.variant }} APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: apk-${{ matrix.variant }}
+          path: dist/
+          include-hidden-files: true
+
+  publish:
+    name: Package & publish release
+    needs: [test, build-apk]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: apk-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums & combined artifact
+        run: |
+          if [ -f dist/.signed ]; then
+            echo "signed=true" >> "$GITHUB_ENV"
+            rm -f dist/.signed dist/*-debug.apk
+          else
+            echo "signed=false" >> "$GITHUB_ENV"
+          fi
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nitepad-${{ needs.test.outputs.version_name }}-apk
+          path: dist/
+
+      - name: Publish or populate GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ needs.test.outputs.version_name }}"
+          C="${{ needs.test.outputs.version_code }}"
+          EXPLICIT_TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}"
+          TAG="${EXPLICIT_TAG:-v${V}}"
+
+          write_notes() {
+            local out="$1"
+            cat > "$out" <<EOF
+          ## Nitepad ${TAG} (versionCode ${C})
+
+          ### Highlights
+          - Built-in **Spotify** Web Player (\`open.spotify.com\`, opening on Made For You) in Home and docked split-screen beside notes, with offscreen keep-alive while taking notes or using ExamSIDE, scoped Widevine protected-media permission for HTTPS \`*.spotify.com\`, and desktop / sanitized mobile user-agent toggle.
+          - **Spotify account login** — direct **Log in** button (\`accounts.spotify.com\`), per-WebView third-party cookies scoped strictly to Spotify (ExamSIDE stays isolated), an in-app \`window.open\` popup overlay for federated OAuth providers (preserved while switching away for OTP/2FA codes), \`sp_dc\` session detection across all Spotify cookie jars, and ExamSIDE-safe **Sign out** (see [\`docs/spotify.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/spotify.md) for Google WebView and reCAPTCHA caveats).
+          - **Background Spotify playback** — \`mediaPlayback\` foreground service with **Play / Pause**, **Next**, and **Stop** notification controls, \`onWindowVisibilityChanged\` keep-alive, a conditional \`PARTIAL_WAKE_LOCK\` held only while backgrounded, and a **Background playback: On / Off** toggle in \`⋮\`.
+          - Built-in **ExamSIDE** viewer (\`questions.examside.com\`) with full-screen browsing, draggable split-screen solving, night-invert mode, and direct PYQ PDF import.
+          - Standalone \`com.nitepad\` application ID (installs side by side with upstream \`xnotes\` while keeping \`.xnote\` and \`.xcanvas\` compatibility), adaptive extruded \`N\` launcher icon, refreshed \`README.md\`, \`CHANGELOG.md\`, and store metadata.
+          - Verified checksums included in \`SHA256SUMS.txt\`.
+
+          ### APK Signing
+          EOF
+            if [ "$signed" = "true" ]; then
+              echo "- Signed with the repository release keystore (\`com.nitepad\`)." >> "$out"
+            else
+              cat >> "$out" <<'EOF'
+          - Repository signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) were not configured for this build.
+          - **Quick install / testing:** download `nitepad-*-debug.apk` (debug-signed, `com.nitepad.debug` — installs directly on Android).
+          - **Production distribution:** sign `nitepad-*-release-unsigned.apk` with your own release keystore via `apksigner` before installing as `com.nitepad`.
+          EOF
+            fi
+          }
+
+          if [ -n "$EXPLICIT_TAG" ]; then
+            write_notes "$RUNNER_TEMP/notes.md"
+            FLAGS=(--title "Nitepad ${TAG}" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA")
+            if [ "${{ inputs.prerelease }}" = "true" ] || [ "$signed" != "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" dist/* --clobber
+              gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            else
+              gh release create "$TAG" dist/* "${FLAGS[@]}"
+            fi
+          else
+            DRAFT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.draft and .tag_name == \"${TAG}\") | .id" | head -n 1 || true)
+            if [ -n "$DRAFT_ID" ]; then
+              write_notes "$RUNNER_TEMP/notes.md"
+              gh release upload "$TAG" dist/* --clobber
+              gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA"
+              echo "::notice::Uploaded APKs to draft release ${TAG}"
+            fi
+          fi

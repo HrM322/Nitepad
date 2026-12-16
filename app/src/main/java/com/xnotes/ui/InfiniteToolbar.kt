@@ -56,6 +56,11 @@ fun InfiniteToolbar(
     onRecordAudio: () -> Unit = {},
     onTakePhoto: () -> Unit = {},
     tabs: OpenTabs? = null,
+    examSideOpen: Boolean = false,
+    onToggleExamSide: (() -> Unit)? = null,
+    spotifyOpen: Boolean = false,
+    spotifyRunning: Boolean = false,
+    onToggleSpotify: (() -> Unit)? = null,
 ) {
     // The stroke tools use the same designed drawables the paged toolbar does, so a pen looks like
     // a pen on either canvas rather than like a generic glyph.
@@ -82,11 +87,31 @@ fun InfiniteToolbar(
     // opens it, so the five colours are both the ink and the way to change it.
     var switcherIndex by remember { mutableStateOf<Int?>(null) }
 
-    // Pinned outside the scrolling strip, so closing a split pane is always one tap away.
+    // Pinned outside the scrolling strip, so ExamSIDE, Spotify, and closing a split pane are always one tap away.
     ToolbarFrame(
         trailing = {
-            onClosePane?.let {
-                ClosePaneButton(it)
+            if (onToggleExamSide != null || onToggleSpotify != null || onClosePane != null) {
+                if (onToggleExamSide != null || onToggleSpotify != null) {
+                    Rule()
+                    onToggleExamSide?.let {
+                        ToolbarIcon(
+                            XnotesIcons.graduationCap,
+                            stringResource(R.string.examside),
+                            active = examSideOpen,
+                            onClick = it,
+                        )
+                    }
+                    onToggleSpotify?.let {
+                        ToolbarIcon(
+                            XnotesIcons.headphones,
+                            stringResource(R.string.spotify),
+                            active = spotifyOpen,
+                            hint = if (spotifyRunning && !spotifyOpen) stringResource(R.string.spotify_running_hint) else null,
+                            onClick = it,
+                        )
+                    }
+                }
+                onClosePane?.let { ClosePaneButton(it) }
                 BarEndGap()
             }
         },
