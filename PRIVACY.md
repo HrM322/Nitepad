@@ -1,15 +1,27 @@
-# xnotes privacy policy
+# Privacy Policy
 
-xnotes has no account, no ads, no analytics and no tracking. Its developer collects no data from it.
+**Nitepad** is built for focused, local-first study. Your notes stay on your device, and Nitepad does not collect analytics, crash reports, or telemetry.
 
-**Your notes** stay in the folder you choose on your device. xnotes reads and writes only there.
+## Notes and Local Data
 
-**Microphone.** xnotes uses the microphone only while you record, and the recording is saved inside your note.
+- **Notes & sketches:** Stored locally inside the folder you choose or Nitepad's app-private storage (`.xnote`, `.xcanvas`, and imported PDFs). Nitepad has no account system and never uploads your notebooks to any server.
+- **Settings & backups:** Saved on your device. If you export a settings backup (`nitepad-settings-*.zip`), it goes only where you choose to save it.
 
-**Google Drive sync (optional).** If you connect Google Drive, xnotes copies the notes in your chosen folder to a folder named xnotes in your own Google Drive, with a small picture of each note's first page, and brings back changes made on your other devices. It asks Google only for access to the files it creates (the drive.file scope), so it cannot see anything else in your Drive. Your sign-in stays on your device and is sent only to Google. Each upload records your device's name, so a note changed on two devices can be told apart. Disconnecting signs xnotes out and leaves your Drive as it is.
+## Built-in ExamSIDE Viewer
 
-xnotes' use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.
+Nitepad declares `INTERNET` and `ACCESS_NETWORK_STATE` permissions solely to load the embedded **ExamSIDE** question bank (`https://questions.examside.com/` and linked `*.examgoal.com` pages) when you open it, and to download PDFs you choose to import from it.
 
-Questions: https://github.com/shardulvs/xnotes-android/issues
+- Until you open ExamSIDE, Nitepad makes no network requests on its own.
+- While browsing ExamSIDE, Android's system WebView communicates directly with ExamSIDE / ExamGOAL over HTTPS and stores normal session cookies/cache on your device; your browsing on those sites is governed by their own privacy policies.
+- Links to other websites open in your default external browser.
 
-Last updated: 5 December 2026
+## Optional Permissions
+
+- **Microphone (`RECORD_AUDIO` / foreground microphone service):** Requested only when you record an audio note inside a page.
+- **Notifications (`POST_NOTIFICATIONS`):** Optional; used on Android 13+ while recording audio or saving a PDF in the background.
+- **Camera:** Launched via Android's system camera intent only when you insert a photo.
+
+## Changes & Contact
+
+Questions or privacy concerns can be opened on the repository issue tracker:
+https://github.com/HrM322/Nitepad/issues

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -57,11 +57,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val REPO_URL = "https://github.com/shardulvs/xnotes-android"
-private const val SPONSOR_URL = "https://github.com/sponsors/shardulvs"
-private const val ISSUES_URL = "https://github.com/shardulvs/xnotes-android/issues/new"
-private const val FDROID_URL = "https://f-droid.org/en/packages/com.xnotes"
-private const val LICENSE_URL = "https://github.com/shardulvs/xnotes-android/blob/master/LICENSE"
+private const val REPO_URL = "https://github.com/HrM322/Nitepad"
+private const val ISSUES_URL = "https://github.com/HrM322/Nitepad/issues/new"
+private const val LICENSE_URL = "https://github.com/HrM322/Nitepad/blob/main/LICENSE"
+private const val UPSTREAM_URL = "https://github.com/shardulvs/xnotes-android"
 private const val MIN_FILL_MS = 120L
 
 /**
@@ -100,32 +99,49 @@ fun AboutPane() {
             Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(top = 16.dp, bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AppIconImage(icon, 72.dp, "xnotes", Modifier.holdForIconPicker(openPicker))
-            Spacer(Modifier.height(16.dp))
-            Text("xnotes", color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 24.sp)
-            Spacer(Modifier.height(5.dp))
-            Text(
-                stringResource(R.string.app_tagline),
-                color = palette.textDim.toComposeColor(), fontSize = 13.sp, textAlign = TextAlign.Center,
-            )
-            if (version.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                // Tap to copy, so a version string is easy to paste into a report.
-                Tooltip(stringResource(R.string.copy_version)) {
-                    Row(
-                        Modifier.clickable { copyVersion(ctx, version) }.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(stringResource(R.string.version_n, version), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-                        Spacer(Modifier.width(6.dp))
-                        Icon(XnotesIcons.copy, stringResource(R.string.copy_version), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(12.dp))
+            val heroShape = MaterialTheme.shapes.large
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(heroShape)
+                    .background(palette.menuBg.toComposeColor())
+                    .border(1.dp, palette.border.toComposeColor(), heroShape)
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val appName = stringResource(R.string.app_name)
+                AppIconImage(icon, 76.dp, appName, Modifier.holdForIconPicker(openPicker))
+                Spacer(Modifier.height(16.dp))
+                Text(appName, color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 26.sp, letterSpacing = (-0.4).sp)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    stringResource(R.string.app_tagline),
+                    color = palette.textDim.toComposeColor(), fontSize = 13.5.sp, textAlign = TextAlign.Center,
+                )
+                if (version.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    // Tap to copy, so a version string is easy to paste into a report.
+                    Tooltip(stringResource(R.string.copy_version)) {
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(palette.surface.toComposeColor())
+                                .border(1.dp, palette.border.toComposeColor(), CircleShape)
+                                .clickable { copyVersion(ctx, version) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(R.string.version_n, version), color = palette.textDim.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.width(6.dp))
+                            Icon(XnotesIcons.copy, stringResource(R.string.copy_version), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(12.dp))
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(24.dp))
             Text(stringResource(R.string.help_make_better), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             // Three buttons, side by side; each fills with the selection container while pressed.
             Row(
@@ -134,10 +150,10 @@ fun AboutPane() {
             ) {
                 AboutButton(XnotesIcons.bug, stringResource(R.string.report_bug)) { open(bugReportUrl(version)) }
                 AboutButton(XnotesIcons.idea, stringResource(R.string.request_feature)) { open(featureRequestUrl()) }
-                AboutButton(XnotesIcons.heart, stringResource(R.string.sponsor)) { open(SPONSOR_URL) }
+                AboutButton(XnotesIcons.github, stringResource(R.string.about_github)) { open(REPO_URL) }
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
             // Quiet, single-line growth nudge (a link, never a popup).
             Row(
                 Modifier.clickable { open(REPO_URL) },
@@ -151,7 +167,7 @@ fun AboutPane() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.mit_license), color = palette.textDim.toComposeColor(), fontSize = 11.sp, modifier = Modifier.clickable { open(LICENSE_URL) })
                 Text("   ·   ", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-                Text("F-Droid", color = palette.textDim.toComposeColor(), fontSize = 11.sp, modifier = Modifier.clickable { open(FDROID_URL) })
+                Text(stringResource(R.string.based_on_xnotes), color = palette.textDim.toComposeColor(), fontSize = 11.sp, modifier = Modifier.clickable { open(UPSTREAM_URL) })
             }
         }
     }
@@ -194,7 +210,7 @@ private fun RowScope.AboutButton(icon: ImageVector, label: String, onClick: () -
             .weight(1f)
             .fillMaxHeight()
             .clip(MaterialTheme.shapes.medium)
-            .background(if (pressed) palette.selectionBackground.toComposeColor() else Color.Transparent)
+            .background((if (pressed) palette.selectionBackground else palette.menuBg).toComposeColor())
             .border(1.dp, if (pressed) accent else palette.border.toComposeColor(), MaterialTheme.shapes.medium)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(vertical = 14.dp, horizontal = 8.dp),
@@ -214,7 +230,7 @@ private fun RowScope.AboutButton(icon: ImageVector, label: String, onClick: () -
 private fun copyVersion(ctx: Context, version: String) {
     runCatching {
         val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clip.setPrimaryClip(ClipData.newPlainText("xnotes version", "xnotes $version"))
+        clip.setPrimaryClip(ClipData.newPlainText("Nitepad version", "Nitepad $version"))
         Toast.makeText(ctx, ctx.getString(R.string.version_copied), Toast.LENGTH_SHORT).show()
     }
 }
@@ -233,7 +249,7 @@ private fun bugReportUrl(version: String): String {
 
 
         ---
-        xnotes ${version.ifEmpty { "(unknown)" }}
+        Nitepad ${version.ifEmpty { "(unknown)" }}
         ${Build.MANUFACTURER} ${Build.MODEL}
         Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
     """.trimIndent()
@@ -243,7 +259,7 @@ private fun bugReportUrl(version: String): String {
 /** GitHub new-issue link with a lightweight feature template. */
 private fun featureRequestUrl(): String {
     val body = """
-        **What would you like xnotes to do?**
+        **What would you like Nitepad to do?**
 
     """.trimIndent()
     return "$ISSUES_URL?title=${Uri.encode("[Feature] ")}&body=${Uri.encode(body)}"

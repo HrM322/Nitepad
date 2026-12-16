@@ -1,4 +1,4 @@
-xnotes is a handwriting notebook for Android, built for the stylus. Take notes, sketch and annotate PDFs with ink that feels like a pen on paper.
+Nitepad is a handwriting notebook for Android, built for the stylus and focused study. Take notes, sketch, annotate PDFs, and browse ExamSIDE past-year questions right beside your work with ink that feels like a pen on paper.
 
 * Ink that feels like a pen: pressure-sensitive and low latency, with pens and highlighters.
 * Neon glow: make any pen glow.
@@ -23,8 +23,9 @@ xnotes is a handwriting notebook for Android, built for the stylus. Take notes, 
 * Endless themes: any accent colour, eight styles for each, dual tone and Material You.
 * Make it yours: rearrange the toolbar, float it or dock it on any edge, and pick its size.
 * Split view: two notes side by side.
+* Built-in ExamSIDE viewer: browse questions.examside.com right inside Nitepad, dock it beside any open note or canvas with a resizable divider, invert page colours for night study, and import ExamSIDE PDFs directly.
 * A real file explorer: grid, gallery, list, column and timeline views, with plenty to customise.
 * Your notes, your folders: notes are saved as files in a folder you choose, not locked away in an app's database, so you stay in full control of them.
 * Works with stylus pens: S Pen and many others.
 * Always editable: nothing gets flattened, so every stroke can be moved, restyled or erased later.
-* Private: open source, no account, no ads, no tracking, no internet access.
+* Private: open source, no account, no ads, no tracking — your notes stay local, and internet access is used only when you open the built-in ExamSIDE viewer.

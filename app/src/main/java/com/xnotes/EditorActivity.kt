@@ -64,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -319,7 +320,7 @@ class EditorActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    // Playback never goes on with xnotes off screen; a split window that only lost focus is still on it.
+    // Playback never goes on with Nitepad off screen; a split window that only lost focus is still on it.
     override fun onStart() {
         super.onStart()
         editor?.returnedToApp()
@@ -397,6 +398,11 @@ private fun EditorScreen(
     // Backstage is the root of the stack; the editor is pushed on top only when a note is open
     // (editor.noteOpen). Every launch starts on backstage.
     var backstageView by remember { mutableStateOf(com.xnotes.ui.BackstageView.HOME) }
+    val examSideSession = remember(context) { com.xnotes.ui.ExamSideSession(context) }
+    DisposableEffect(examSideSession) { onDispose { examSideSession.destroy() } }
+    var examSideOpen by remember { mutableStateOf(false) }
+    var examSideRatio by remember { mutableFloatStateOf(0.44f) }
+    var examSideLeading by remember { mutableStateOf(true) }
     var showShareChooser by remember { mutableStateOf(false) }
     var guardAction by remember { mutableStateOf<GuardRequest?>(null) }
     var pendingAfterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1098,8 +1104,22 @@ private fun EditorScreen(
         val importCodeTheme = { importCodeThemeLauncher.launch(arrayOf("*/*")) }
         val importFont = { importFontLauncher.launch(arrayOf("*/*")) }
         val backup = { export: Boolean ->
-            if (export) exportSettingsLauncher.launch("xnotes-settings-${java.time.LocalDate.now()}.zip")
+            if (export) exportSettingsLauncher.launch("nitepad-settings-${java.time.LocalDate.now()}.zip")
             else importSettingsLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+        }
+        val editorVisible = !tabs.home && (editor.noteOpen || editor.secondary?.noteOpen == true)
+        fun importExamSidePdf(stem: String, uriStr: String) {
+            if (editor.browseRoot == null) editor.useInternalStorage()
+            editor.requestImport(stem, uriStr, markdown = false)
+            examSideOpen = false
+            backstageView = com.xnotes.ui.BackstageView.HOME
+            goHome()
+        }
+        fun solveWithNote() {
+            examSideOpen = true
+            val tabId = tabs.strip.current ?: tabs.strip.order.firstOrNull()
+            if (tabId != null) tabs.select(tabId)
+            else guarded { editor.newNote() }
         }
         Box(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
             // BASE LAYER: backstage is the root of the stack — always present underneath.
@@ -1150,26 +1170,36 @@ private fun EditorScreen(
                     pendingTemplateKind = kind
                     templateFromImageLauncher.launch(arrayOf("image/*"))
                 },
+                examSide = examSideSession,
+                examSideMounted = !editorVisible,
+                onSolveWithNote = ::solveWithNote,
+                onImportExamSidePdf = ::importExamSidePdf,
             )
 
             // TOP LAYER: the open panes (toolbar + canvas each), pushed over backstage. Back acts on
             // the focused pane; its handlers live here so — composed after backstage — they win while
-            // a note is open.
+            // a note is open. Compose runs the last enabled handler first.
             val focused = editor.active
-            if (focused.noteOpen && !tabs.home) {
-                // While a text box is open, Back commits-or-dismisses it (and hides the keyboard).
-                BackHandler(enabled = focused.editingField != null) { focused.commitText() }
-                // A live flow caret session ends first (flushing its typing burst).
-                BackHandler(enabled = focused.flowEditingActive) { focused.flowText.endSession() }
-                // Otherwise Back goes Home, setting every tab aside; with tabs off it closes that pane, asking about unsaved edits.
-                BackHandler(enabled = focused.editingField == null && !focused.flowEditingActive) {
+            if (editorVisible) {
+                // With no inner editor or ExamSIDE pane up, Back goes Home (or closes the pane when tabs are off).
+                BackHandler(enabled = !examSideOpen && focused.editingField == null && !focused.flowEditingActive) {
                     if (tabs.enabled) tabs.showHome() else guarded(focused) { tabs.tabIn(focused)?.let { tabs.close(listOf(it.id)) } }
                 }
+                // While ExamSIDE is docked beside the note, Back steps through its history first, then closes the pane.
+                BackHandler(enabled = examSideOpen && focused.editingField == null && !focused.flowEditingActive) {
+                    if (examSideSession.canGoBack) examSideSession.goBack() else examSideOpen = false
+                }
+                // A live flow caret session ends next (flushing its typing burst).
+                BackHandler(enabled = focused.flowEditingActive) { focused.flowText.endSession() }
+                // While a text box is open, Back commits-or-dismisses it (and hides the keyboard).
+                BackHandler(enabled = focused.editingField != null) { focused.commitText() }
             }
 
             val actions = PaneActions(
                 fullscreen = fullscreen,
                 onToggleFullscreen = onToggleFullscreen,
+                examSideOpen = examSideOpen,
+                onToggleExamSide = { examSideOpen = !examSideOpen },
                 onOpenBackstage = {
                     backstageView = com.xnotes.ui.BackstageView.HOME
                     goHome()
@@ -1250,7 +1280,7 @@ private fun EditorScreen(
                     insertPdfLauncher.launch(arrayOf("application/pdf"))
                 },
             )
-            if (!tabs.home && (editor.noteOpen || editor.secondary?.noteOpen == true)) {
+            if (editorVisible) {
                 val keepAwake = remember(editor.prefsVersion) { editor.preferences.keepScreenOn }
                 val window = androidx.compose.ui.platform.LocalView.current
                 DisposableEffect(keepAwake) {
@@ -1260,10 +1290,52 @@ private fun EditorScreen(
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                         if (com.xnotes.ui.stripShown(tabs, editor.tray)) com.xnotes.ui.TabBar(editor, tabBar, onClose = ::closeTabs)
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            CompositionLocalProvider(
-                                com.xnotes.ui.LocalClosePaneLabel provides if (tabs.enabled) R.string.tab_out_of_split else R.string.close_pane,
-                            ) { SplitHost(editor, actions) }
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                            val fullW = maxWidth
+                            val fullH = maxHeight
+                            val sideBySide = fullW >= 600.dp && fullW >= fullH
+                            val full = if (sideBySide) fullW else fullH
+                            val clamped = examSideRatio.coerceIn(0.24f, 0.76f)
+                            val examExtent = if (examSideOpen) full * clamped else 0.dp
+                            val noteExtent = if (examSideOpen) full - examExtent else full
+                            val noteStart = if (examSideOpen && examSideLeading) examExtent else 0.dp
+                            val examStart = if (examSideLeading) 0.dp else noteExtent
+                            val seam = if (examSideLeading) examExtent else noteExtent
+                            fun spanModifier(start: Dp, extent: Dp) = Modifier
+                                .offset(x = if (sideBySide) start else 0.dp, y = if (sideBySide) 0.dp else start)
+                                .size(if (sideBySide) extent else fullW, if (sideBySide) fullH else extent)
+
+                            Box(spanModifier(noteStart, noteExtent)) {
+                                CompositionLocalProvider(
+                                    com.xnotes.ui.LocalClosePaneLabel provides if (tabs.enabled) R.string.tab_out_of_split else R.string.close_pane,
+                                ) { SplitHost(editor, actions) }
+                            }
+                            if (examSideOpen) {
+                                com.xnotes.ui.ExamSidePane(
+                                    session = examSideSession,
+                                    compactPane = true,
+                                    onSwapSides = { examSideLeading = !examSideLeading },
+                                    onExpand = {
+                                        examSideOpen = false
+                                        backstageView = com.xnotes.ui.BackstageView.EXAMSIDE
+                                        goHome()
+                                    },
+                                    onClose = { examSideOpen = false },
+                                    onImportPdf = ::importExamSidePdf,
+                                    onMessage = { editor.say(it) },
+                                    mounted = true,
+                                    handleBack = false,
+                                    modifier = spanModifier(examStart, examExtent),
+                                )
+                                ExamSideSplitDivider(
+                                    sideBySide = sideBySide,
+                                    leading = examSideLeading,
+                                    extentPx = with(LocalDensity.current) { full.toPx() },
+                                    ratio = clamped,
+                                    onRatio = { examSideRatio = it },
+                                    modifier = spanModifier((seam - DIVIDER / 2).coerceAtLeast(0.dp), DIVIDER),
+                                )
+                            }
                         }
                     }
                     if (com.xnotes.ui.stripShown(tabs, editor.tray)) com.xnotes.ui.TabDragLayer(editor, tabBar)
@@ -1280,7 +1352,7 @@ private fun EditorScreen(
             }
         }
     }
-    // A PDF another app has written to since xnotes last did: which version it opens as is asked first.
+    // A PDF another app has written to since Nitepad last did: which version it opens as is asked first.
     listOfNotNull(editor, editor.secondary).forEach { pane ->
         if (pane.pdfConflict != null) {
             com.xnotes.ui.SheetDialog(
@@ -1500,6 +1572,8 @@ private fun Modifier.endsPageSelection(editor: Editor): Modifier = pointerInput(
 private class PaneActions(
     val fullscreen: Boolean,
     val onToggleFullscreen: () -> Unit,
+    val examSideOpen: Boolean,
+    val onToggleExamSide: () -> Unit,
     /** Leave for the backstage, closing every open pane. */
     val onOpenBackstage: () -> Unit,
     /** Close just this pane, leaving the other one to fill the window. */
@@ -1695,6 +1769,8 @@ private fun PaneBar(editor: Editor, actions: PaneActions, closable: Boolean) {
                 onRecordAudio = { actions.onRecordAudio(editor) },
                 onTakePhoto = { actions.onTakePhoto(editor) },
                 tabs = editor.tabs,
+                examSideOpen = actions.examSideOpen,
+                onToggleExamSide = actions.onToggleExamSide,
             )
         }
     } else {
@@ -1711,6 +1787,8 @@ private fun PaneBar(editor: Editor, actions: PaneActions, closable: Boolean) {
                 onInsertAudio = { actions.onInsertAudio(editor) },
                 onRecordAudio = { actions.onRecordAudio(editor) },
                 onTakePhoto = { actions.onTakePhoto(editor) },
+                examSideOpen = actions.examSideOpen,
+                onToggleExamSide = actions.onToggleExamSide,
             )
         }
     }
@@ -1951,7 +2029,71 @@ private fun SplitDivider(
                     .clip(RoundedCornerShape(DIVIDER_LINE / 2))
                     .background(palette.border.toComposeColor()),
             )
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(palette.textDim.toComposeColor().copy(alpha = 0.35f)),
+            )
         }
+    }
+}
+
+/**
+ * Resizable seam between the open note and the docked ExamSIDE pane. Shows a crisp hairline in both
+ * orientations plus a subtle pill grip; double-tapping returns to the balanced 45/55 split.
+ */
+@Composable
+private fun ExamSideSplitDivider(
+    sideBySide: Boolean,
+    leading: Boolean,
+    extentPx: Float,
+    ratio: Float,
+    onRatio: (Float) -> Unit,
+    modifier: Modifier,
+) {
+    val palette = com.xnotes.ui.theme.LocalPalette.current
+    var dragging by remember { mutableStateOf(false) }
+    val latestRatio by rememberUpdatedState(ratio)
+    val onRatioNow by rememberUpdatedState(onRatio)
+    val minRatio = 0.24f
+    val maxRatio = 0.76f
+    val lineColor = (if (dragging) palette.accent else palette.border).toComposeColor()
+    val pillColor = (if (dragging) palette.accent else palette.textDim).toComposeColor().copy(alpha = if (dragging) 0.95f else 0.45f)
+    val lineModifier = if (sideBySide) {
+        Modifier.width(if (dragging) 2.dp else DIVIDER_LINE).fillMaxHeight()
+    } else {
+        Modifier.height(if (dragging) 2.dp else DIVIDER_LINE).fillMaxWidth()
+    }
+    val pillModifier = if (sideBySide) {
+        Modifier.width(4.dp).height(34.dp)
+    } else {
+        Modifier.width(34.dp).height(4.dp)
+    }
+    Box(
+        modifier
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onRatioNow(0.45f) }) }
+            .pointerInput(sideBySide, leading, extentPx) {
+                var dragged = 0f
+                val sign = if (leading) 1f else -1f
+                detectDragGestures(
+                    onDragStart = { dragging = true; dragged = latestRatio },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        if (extentPx <= 0f) return@detectDragGestures
+                        val along = if (sideBySide) dragAmount.x else dragAmount.y
+                        dragged = (dragged + sign * along / extentPx).coerceIn(minRatio, maxRatio)
+                        onRatioNow(dragged)
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(lineModifier.background(lineColor))
+        Box(pillModifier.clip(RoundedCornerShape(2.dp)).background(pillColor))
     }
 }
 

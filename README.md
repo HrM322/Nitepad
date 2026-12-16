@@ -5,7 +5,7 @@
 <h3 align="center">Think in ink. Annotate in the dark. Own every file.</h3>
 
 <p align="center">
-  A fast, private, stylus-first notebook, infinite canvas, and PDF studio for Android.<br />
+  A fast, private, stylus-first notebook, infinite canvas, PDF studio, and ExamSIDE study companion for Android.<br />
   No accounts. No ads. No lock-in. Based on <a href="https://github.com/shardulvs/xnotes-android">xnotes</a>.
 </p>
 
@@ -91,8 +91,9 @@ Whether you're tearing through a 500-page textbook at 2 AM, sketching architectu
       <h3>Your Workspace, Your Files</h3>
       <ul>
         <li><strong>Book layouts &amp; split view</strong> — single, double, or cover pages; scroll or flip; two notes side by side.</li>
+        <li><strong>Built-in ExamSIDE viewer</strong> — browse <a href="https://questions.examside.com/">questions.examside.com</a> from Home or dock it beside any open note/canvas (resizable divider, swap sides, shared session without reloading, night-invert toggle, and PDF download-to-import).</li>
         <li><strong>33 built-in templates</strong> — 23 page templates plus 10 illustrated notebook covers.</li>
-        <li><strong>Endless theming</strong> — any accent colour, eight styles per accent, dual tone, and Material You.</li>
+        <li><strong>Night-study theming</strong> — default Nitepad mint/indigo palette plus Midnight, Amber, Rosewood, 12 additional presets, custom dual tone, and Material You.</li>
         <li><strong>Modular toolbar</strong> — reorder tools, resize them, float the bar, or dock it to any edge.</li>
         <li><strong>Folder-first storage</strong> — notes live as regular files in a folder you choose, not buried in a private database.</li>
         <li><strong>Private by design</strong> — open source, no account, no ads, no analytics, and no tracking.</li>
@@ -158,7 +159,7 @@ Nitepad/
 ├── app/src/main/assets/            # 19 fonts, 33 templates, Tree-sitter highlight queries
 ├── app/src/test/                   # JVM unit tests
 ├── docs/                           # Banner and screenshots
-├── fastlane/ & fdroid/             # Store and F-Droid metadata (from upstream xnotes)
+├── fastlane/ & fdroid/             # Store and F-Droid metadata (`com.nitepad`)
 └── tools/                          # PDFium vendoring scripts and patches
 ```
 
@@ -194,13 +195,13 @@ Create a gitignored `keystore.properties` in the repository root with `storeFile
 JAVA_HOME=/path/to/jdk-17 ./gradlew assembleRelease
 ```
 
-> **Note:** The app label and Gradle project name are set to `Nitepad`, while the Android `applicationId` / `namespace` currently remain `com.xnotes` (upstream version `0.9.13`). For prebuilt APKs of the original upstream **xnotes** app, see [xnotes GitHub Releases](https://github.com/shardulvs/xnotes-android/releases/latest), [F-Droid](https://f-droid.org/en/packages/com.xnotes), or [Google Play](https://play.google.com/store/apps/details?id=com.xnotes).
+> **Note:** The app label, Gradle project name, and user-facing branding are **Nitepad**, with `applicationId = "com.nitepad"` (installable alongside upstream xnotes). The Kotlin `namespace` (`com.xnotes`), JNI symbols (`libxnotests`, `libxnotespdf`), and `.xnote`/`.xcanvas` file formats are preserved for compatibility.
 
 ---
 
 ## Privacy & Credits
 
-- **Privacy:** Nitepad has no account, no ads, no analytics, and no tracking. The current [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml) does not request the `INTERNET` permission. See [`PRIVACY.md`](PRIVACY.md) for the upstream privacy policy (including details on microphone recording).
+- **Privacy:** Nitepad has no account, no ads, no analytics, and no tracking. Your notes stay on your device; [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml) declares `INTERNET` and `ACCESS_NETWORK_STATE` solely for the built-in ExamSIDE viewer (`questions.examside.com` / `*.examgoal.com`) and importing PDFs you download from it. See [`PRIVACY.md`](PRIVACY.md) for full details.
 - **Upstream attribution:** Nitepad is built from [**shardulvs/xnotes-android**](https://github.com/shardulvs/xnotes-android) by **Shardul Vikram Singh** (imported from `master@471c558`).
 - **Third-party notices:** See [`app/src/main/cpp/THIRD_PARTY`](app/src/main/cpp/THIRD_PARTY) and [`app/src/main/assets/licenses/`](app/src/main/assets/licenses/) (and each bundled font's `LICENSE.txt`).
 - **Contributing:** Guidelines from upstream are in [`CONTRIBUTING.md`](CONTRIBUTING.md).

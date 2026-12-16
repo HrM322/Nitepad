@@ -1,4 +1,4 @@
-# xnotes R8 / ProGuard rules.
+# Nitepad R8 / ProGuard rules.
 #
 # Release builds run R8 (isMinifyEnabled = true). Almost everything is safe to shrink and rename:
 # the app uses no reflection, and the .xnote bundle and JSON stores key off string literals, never
