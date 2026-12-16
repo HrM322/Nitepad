@@ -1113,7 +1113,7 @@ private fun EditorScreen(
             editor.requestImport(stem, uriStr, markdown = false)
             examSideOpen = false
             backstageView = com.xnotes.ui.BackstageView.HOME
-            goHome()
+            tabs.showHome() // match importPdfLauncher: land on Home to name the PDF without closing the open note
         }
         fun solveWithNote() {
             examSideOpen = true

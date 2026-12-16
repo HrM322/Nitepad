@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -47,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -71,8 +71,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xnotes.R
-import com.xnotes.core.util.Paths
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
@@ -144,6 +146,7 @@ class ExamSideSession(context: Context) {
         val wv = webView ?: buildWebView(context).also { webView = it }
         (wv.parent as? ViewGroup)?.removeView(wv)
         wv.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        wv.onResume()
         val token = ++hostToken
         return token to wv
     }
@@ -152,6 +155,14 @@ class ExamSideSession(context: Context) {
         if (hostToken == token) {
             (webView?.parent as? ViewGroup)?.removeView(webView)
         }
+    }
+
+    fun onPause() {
+        webView?.onPause()
+    }
+
+    fun onResume() {
+        webView?.onResume()
     }
 
     fun goBack() {
@@ -189,7 +200,10 @@ class ExamSideSession(context: Context) {
 
     fun toggleNightInvert() {
         nightInvert = !nightInvert
-        webView?.let { injectNightInvert(it, nightInvert) }
+        webView?.let { wv ->
+            applyThemeTo(wv)
+            injectNightInvert(wv, nightInvert)
+        }
     }
 
     fun destroy() {
@@ -225,31 +239,23 @@ class ExamSideSession(context: Context) {
 
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase()
-                if (scheme != "https" && scheme != "http") return true
-                val url = uri.toString()
-                val host = uri.host?.lowercase().orEmpty()
-                if (scheme == "http") {
-                    if (isExamSideHost(host)) {
-                        view?.loadUrl("https://" + url.removePrefix("http://"))
-                    } else {
-                        onOpenExternal?.invoke(url)
+                val url = request?.url?.toString() ?: return false
+                return when (val decision = ExamSideUrl.classifyNavigation(url, request.isForMainFrame)) {
+                    ExamSideNavigation.Allow -> false
+                    ExamSideNavigation.Block -> true
+                    is ExamSideNavigation.UpgradeHttps -> {
+                        view?.loadUrl(decision.url)
+                        true
                     }
-                    return true
-                }
-                if (isExamSideHost(host)) {
-                    if (looksLikePdf(url, null)) {
-                        handleDownload(url, view?.settings?.userAgentString, null, "application/pdf")
-                        return true
+                    is ExamSideNavigation.DownloadPdf -> {
+                        handleDownload(decision.url, view?.settings?.userAgentString, null, "application/pdf")
+                        true
                     }
-                    return false
+                    is ExamSideNavigation.OpenExternal -> {
+                        onOpenExternal?.invoke(decision.url)
+                        true
+                    }
                 }
-                if (request.isForMainFrame) {
-                    onOpenExternal?.invoke(url)
-                    return true
-                }
-                return false
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -273,7 +279,11 @@ class ExamSideSession(context: Context) {
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 if (!url.isNullOrBlank()) currentUrl = url
+                view?.title?.takeIf { it.isNotBlank() && it != url }?.let { title = it }
                 syncNav(view)
+                if (view != null && nightInvert && errorText == null) {
+                    injectNightInvert(view, true)
+                }
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -297,6 +307,9 @@ class ExamSideSession(context: Context) {
         }
 
         setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            // A download that passed through onPageStarted may not receive onPageFinished.
+            loading = false
+            progress = 0
             handleDownload(url, userAgent, contentDisposition, mimeType)
         }
 
@@ -305,11 +318,14 @@ class ExamSideSession(context: Context) {
 
     private fun applyThemeTo(wv: WebView) {
         wv.setBackgroundColor(bgArgb)
+        // Disable Chromium's algorithmic darkening while the manual CSS invert filter is active
+        // so the two cannot double-invert the page back to light.
+        val autoDark = darkTheme && !nightInvert
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            wv.settings.isAlgorithmicDarkeningAllowed = darkTheme
+            wv.settings.isAlgorithmicDarkeningAllowed = autoDark
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             @Suppress("DEPRECATION")
-            wv.settings.forceDark = if (darkTheme) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+            wv.settings.forceDark = if (autoDark) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
         }
     }
 
@@ -320,59 +336,59 @@ class ExamSideSession(context: Context) {
 
     private fun handleDownload(url: String?, userAgent: String?, contentDisposition: String?, mimeType: String?) {
         if (url.isNullOrBlank()) return
-        val scheme = runCatching { Uri.parse(url).scheme?.lowercase() }.getOrNull()
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        val scheme = parsed.scheme?.lowercase()
         if (scheme != "https" && scheme != "http") return
-        val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
-        if (scheme != "https" || !isExamSideHost(host) || !looksLikePdf(url, mimeType)) {
+        val host = parsed.host.orEmpty()
+        val isPdf = ExamSideUrl.looksLikePdf(url, mimeType)
+        if (!ExamSideUrl.isDownloadHost(host) || !isPdf) {
             onOpenExternal?.invoke(url)
             return
         }
+        val targetUrl = if (scheme == "http") "https://" + url.substring(7) else url
         if (downloading) return
         downloading = true
-        val guessed = URLUtil.guessFileName(url, contentDisposition, "application/pdf")
-        val stem = Paths.stem(guessed).ifBlank { "ExamSIDE" }
-        val cookies = CookieManager.getInstance().getCookie(url)
+        onMessage?.invoke(appContext.getString(R.string.examside_downloading_pdf))
+        val referer = currentUrl.takeIf { ExamSideUrl.isBrowseHost(runCatching { Uri.parse(it).host }.getOrNull()) }
         scope.launch {
-            val contentUri = try {
-                withContext(Dispatchers.IO) { downloadPdfToCache(appContext, url, userAgent, cookies) }
+            val result = try {
+                withContext(Dispatchers.IO) { downloadPdfToCache(appContext, targetUrl, userAgent, referer) }
             } finally {
                 downloading = false
             }
-            if (contentUri != null) {
-                onImportPdf?.invoke(stem, contentUri)
+            if (result != null) {
+                val stem = ExamSideUrl.derivePdfStem(
+                    originalUrl = targetUrl,
+                    finalUrl = result.finalUrl,
+                    contentDisposition = result.contentDisposition ?: contentDisposition,
+                )
+                onImportPdf?.invoke(stem, result.contentUri)
             } else {
                 onMessage?.invoke(appContext.getString(R.string.examside_pdf_browser_fallback))
-                onOpenExternal?.invoke(url)
+                onOpenExternal?.invoke(targetUrl)
             }
         }
     }
 }
 
-private fun isExamSideHost(host: String): Boolean =
-    host == "examside.com" || host.endsWith(".examside.com") ||
-        host == "examgoal.com" || host.endsWith(".examgoal.com")
-
-private fun looksLikePdf(url: String, mimeType: String?): Boolean {
-    if (mimeType?.equals("application/pdf", ignoreCase = true) == true) return true
-    return url.substringBefore('?').substringBefore('#').endsWith(".pdf", ignoreCase = true)
-}
-
-private fun displayLocation(url: String): String {
-    val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return url
-    val host = parsed.host?.removePrefix("www.").orEmpty()
-    val path = parsed.path?.trimEnd('/').orEmpty()
-    return if (path.isEmpty()) host else "$host$path"
-}
+private data class DownloadedPdf(
+    val contentUri: String,
+    val finalUrl: String,
+    val contentDisposition: String?,
+)
 
 private fun injectNightInvert(view: WebView, enabled: Boolean) {
     val js = if (enabled) {
+        // html's own background is inverted by the filter, so #fff becomes dark (~#141414).
+        // Images stay inverted once so black-ink physics/chemistry PNG diagrams (including
+        // transparent ones from cdn.examgoal.net) remain crisp white-on-dark instead of disappearing.
         """
         (function(){
           var id = '$INVERT_STYLE_ID';
           if (document.getElementById(id)) return;
           var s = document.createElement('style');
           s.id = id;
-          s.textContent = 'html{filter:invert(0.92) hue-rotate(180deg)!important;background:#111!important;}img,video,picture,canvas,[style*="background-image"]{filter:invert(1) hue-rotate(180deg)!important;}';
+          s.textContent = 'html{filter:invert(0.92) hue-rotate(180deg)!important;background:#fff!important;}video,picture{filter:invert(1) hue-rotate(180deg)!important;}';
           (document.head || document.documentElement).appendChild(s);
         })();
         """.trimIndent()
@@ -382,7 +398,7 @@ private fun injectNightInvert(view: WebView, enabled: Boolean) {
     view.evaluateJavascript(js, null)
 }
 
-private fun downloadPdfToCache(context: Context, url: String, userAgent: String?, cookies: String?): String? {
+private fun downloadPdfToCache(context: Context, url: String, userAgent: String?, referer: String?): DownloadedPdf? {
     val dir = File(context.cacheDir, "share").apply { mkdirs() }
     val cutoff = System.currentTimeMillis() - CACHE_MAX_AGE_MS
     dir.listFiles()?.forEach { f ->
@@ -390,16 +406,40 @@ private fun downloadPdfToCache(context: Context, url: String, userAgent: String?
     }
     val dest = File(dir, "examside-${System.currentTimeMillis()}.pdf")
     return runCatching {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            if (!userAgent.isNullOrBlank()) setRequestProperty("User-Agent", userAgent)
-            if (!cookies.isNullOrBlank()) setRequestProperty("Cookie", cookies)
-        }
+        var current = URL(url)
+        var active: HttpURLConnection? = null
+        var redirects = 0
         try {
+            while (true) {
+                val conn = (current.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    setRequestProperty("Accept", "application/pdf,*/*;q=0.8")
+                    if (!userAgent.isNullOrBlank()) setRequestProperty("User-Agent", userAgent)
+                    if (!referer.isNullOrBlank()) setRequestProperty("Referer", referer)
+                    if (ExamSideUrl.shouldSendCookiesTo(current.host)) {
+                        CookieManager.getInstance().getCookie(current.toString())
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { setRequestProperty("Cookie", it) }
+                    }
+                }
+                val code = conn.responseCode
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    val location = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (location.isNullOrBlank() || redirects >= ExamSideUrl.MAX_REDIRECTS) return@runCatching null
+                    val next = URL(current, location)
+                    if (!ExamSideUrl.isSafeRedirectTarget(next.protocol, next.host)) return@runCatching null
+                    current = next
+                    redirects++
+                    continue
+                }
+                active = conn
+                break
+            }
+            val conn = active ?: return@runCatching null
             if (conn.responseCode !in 200..299) return@runCatching null
-            if (!conn.url.protocol.equals("https", ignoreCase = true)) return@runCatching null
             val declared = conn.contentLengthLong
             if (declared > MAX_PDF_BYTES) return@runCatching null
             var total = 0L
@@ -426,12 +466,17 @@ private fun downloadPdfToCache(context: Context, url: String, userAgent: String?
                 header[0] == 0x25.toByte() && header[1] == 0x50.toByte() &&
                 header[2] == 0x44.toByte() && header[3] == 0x46.toByte()
             if (!isPdf) return@runCatching null
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dest).toString()
+            val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dest).toString()
+            DownloadedPdf(
+                contentUri = contentUri,
+                finalUrl = current.toString(),
+                contentDisposition = conn.getHeaderField("Content-Disposition"),
+            )
         } finally {
-            conn.disconnect()
+            active?.disconnect()
         }
-    }.getOrNull().also { uri ->
-        if (uri == null) dest.delete()
+    }.getOrNull().also { downloaded ->
+        if (downloaded == null) dest.delete()
     }
 }
 
@@ -458,10 +503,24 @@ internal fun ExamSidePane(
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val deskArgb = palette.desk.toComposeColor().toArgb()
 
     LaunchedEffect(palette.isDark, deskArgb) {
         session.syncTheme(palette.isDark, deskArgb)
+    }
+
+    DisposableEffect(lifecycleOwner, session, mounted) {
+        if (!mounted) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> session.onPause()
+                Lifecycle.Event.ON_RESUME -> session.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun openExternal(url: String) {
@@ -577,7 +636,7 @@ internal fun ExamSidePane(
                         )
                         if (!compactPane) {
                             Text(
-                                text = displayLocation(session.currentUrl),
+                                text = ExamSideUrl.displayLocation(session.currentUrl),
                                 color = palette.textDim.toComposeColor(),
                                 fontSize = 11.5.sp,
                                 maxLines = 1,

@@ -1314,6 +1314,7 @@
     <string name="examside_copy_link">Copy link</string>
     <string name="examside_link_copied">Link copied</string>
     <string name="examside_open_failed">No browser available to open this link.</string>
+    <string name="examside_downloading_pdf">Downloading PDF…</string>
     <string name="examside_pdf_browser_fallback">Opening PDF in your browser instead.</string>
     <string name="examside_error_title">Couldn\'t load ExamSIDE</string>
     <string name="examside_error_body">ExamSIDE needs an active internet connection. Check your connection and try again.</string>

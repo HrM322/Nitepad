@@ -9,10 +9,11 @@
 
 ## Built-in ExamSIDE Viewer
 
-Nitepad declares `INTERNET` and `ACCESS_NETWORK_STATE` permissions solely to load the embedded **ExamSIDE** question bank (`https://questions.examside.com/` and linked `*.examgoal.com` pages) when you open it, and to download PDFs you choose to import from it.
+Nitepad declares `INTERNET` and `ACCESS_NETWORK_STATE` permissions solely to load the embedded **ExamSIDE** question bank (`https://questions.examside.com/` and linked `*.examgoal.com` pages) when you open it, and to fetch its images and PDFs you choose to import (including redirects to ExamGOAL's CDN on `*.examgoal.net`).
 
 - Until you open ExamSIDE, Nitepad makes no network requests on its own.
 - While browsing ExamSIDE, Android's system WebView communicates directly with ExamSIDE / ExamGOAL over HTTPS and stores normal session cookies/cache on your device; your browsing on those sites is governed by their own privacy policies.
+- PDF downloads follow HTTPS redirects only within the allowed `examside.com`, `examgoal.com`, and `examgoal.net` hosts and do not send WebView cookies to `*.examgoal.net`.
 - Links to other websites open in your default external browser.
 
 ## Optional Permissions

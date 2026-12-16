@@ -635,6 +635,8 @@ private fun BackstageMain(
                         onImportPdf = onImportExamSidePdf,
                         onMessage = { editor.say(it) },
                         mounted = examSideMounted,
+                        // On phones, yield Back to Backstage while the overlay drawer is open.
+                        handleBack = !(compact && sidebarOpen),
                     )
                 }
                 BackstageView.PREFERENCES -> PreferencesPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup)
