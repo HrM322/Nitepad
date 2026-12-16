@@ -42,10 +42,39 @@
             android:name=".EditorActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
             android:theme="@style/Theme.Xnotes.Splash"
             android:hardwareAccelerated="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|uiMode"
             android:windowSoftInputMode="adjustResize">
+            <!-- Android 14+ Notes role (RoleManager.ROLE_NOTES), lock-screen quick note, and stylus shortcut.
+                 EditorActivity drops showWhenLocked programmatically for normal launches and guards existing
+                 notes behind the keyguard whenever opened from a locked screen. -->
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_NOTE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Cross-app / assistant "Take a note" intent used on older Android versions and launchers. -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.actions.CREATE_NOTE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- "Share" plain text or a .txt file to Nitepad: save as a new note or append to an existing note. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- "Open with" a plain text file (.txt): create a new note or append into an existing note. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="text/plain" />
+                <data android:scheme="file" android:mimeType="text/plain" />
+            </intent-filter>
             <!-- "Open with" a PDF from a file manager: import it into a new note. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

@@ -165,6 +165,7 @@ raw = os.environ["XMLTREE_DATA"]
 lines = raw.splitlines()
 errs = []
 enabled_launchers = []
+editor_info = {}
 
 for auth in (f"{pkg}.fileprovider", f"{pkg}.documents"):
     if f'"{auth}"' not in raw:
@@ -179,9 +180,16 @@ def close_node(node):
             errs.append(f"<{node['tag']} {node['name']}> has intent-filter without android:exported")
         if node["tag"] in {"activity", "activity-alias"} and node["enabled"] and node["is_launcher"]:
             enabled_launchers.append(node["name"])
+        if node["tag"] == "activity" and node["name"].endswith(".EditorActivity"):
+            editor_info.update(node)
     elif node["tag"] == "intent-filter" and stack and stack[-1]["tag"] in comp_tags:
         if node.get("has_main") and node.get("has_launcher_cat"):
             stack[-1]["is_launcher"] = True
+        stack[-1].setdefault("filters", []).append({
+            "actions": set(node.get("actions", ())),
+            "categories": set(node.get("categories", ())),
+            "mimes": set(node.get("mimes", ())),
+        })
 
 for line in lines:
     indent = len(line) - len(line.lstrip(" "))
@@ -196,6 +204,9 @@ for line in lines:
             "has_if": False, "has_exported": False,
             "enabled": True, "is_launcher": False,
             "has_main": False, "has_launcher_cat": False,
+            "show_when_locked": False, "turn_screen_on": False,
+            "actions": [], "categories": [], "mimes": [],
+            "filters": [],
         }
         if tag == "intent-filter" and stack and stack[-1]["tag"] in comp_tags:
             stack[-1]["has_if"] = True
@@ -212,17 +223,46 @@ for line in lines:
             elif "enabled(" in s and "android" in s.split("enabled(")[0]:
                 if re.search(r'(?:=|0x12\))(?:false|0x0)\b', s, re.I):
                     top["enabled"] = False
+            elif "showWhenLocked(" in s and "android" in s.split("showWhenLocked(")[0]:
+                if re.search(r'(?:=|0x12\))(?:true|0x1|0xffffffff|-1)\b', s, re.I):
+                    top["show_when_locked"] = True
+            elif "turnScreenOn(" in s and "android" in s.split("turnScreenOn(")[0]:
+                if re.search(r'(?:=|0x12\))(?:true|0x1|0xffffffff|-1)\b', s, re.I):
+                    top["turn_screen_on"] = True
         elif top["tag"] in {"action", "category"} and len(stack) >= 2 and stack[-2]["tag"] == "intent-filter":
+            mv = re.search(r'"([^"]+)"', s)
+            if mv and top["tag"] == "action" and "name(" in s:
+                stack[-2]["actions"].append(mv.group(1))
+            elif mv and top["tag"] == "category" and "name(" in s:
+                stack[-2]["categories"].append(mv.group(1))
             if '"android.intent.action.MAIN"' in s:
                 stack[-2]["has_main"] = True
             elif '"android.intent.category.LAUNCHER"' in s:
                 stack[-2]["has_launcher_cat"] = True
+        elif top["tag"] == "data" and len(stack) >= 2 and stack[-2]["tag"] == "intent-filter":
+            if "mimeType(" in s:
+                mm = re.search(r'"([^"]+)"', s)
+                if mm:
+                    stack[-2]["mimes"].append(mm.group(1))
 
 while stack:
     close_node(stack.pop())
 
 if not enabled_launchers:
     errs.append("no enabled MAIN/LAUNCHER activity or activity-alias found")
+
+if not editor_info:
+    errs.append("missing .EditorActivity in manifest")
+else:
+    filters = editor_info.get("filters", [])
+    if not any("android.intent.action.CREATE_NOTE" in f["actions"] and "android.intent.category.DEFAULT" in f["categories"] for f in filters):
+        errs.append(".EditorActivity missing ACTION_CREATE_NOTE + CATEGORY_DEFAULT intent-filter")
+    if not editor_info.get("show_when_locked") or not editor_info.get("turn_screen_on"):
+        errs.append(".EditorActivity missing showWhenLocked/turnScreenOn required for ROLE_NOTES")
+    if not any("android.intent.action.SEND" in f["actions"] and "text/plain" in f["mimes"] for f in filters):
+        errs.append(".EditorActivity missing ACTION_SEND text/plain intent-filter")
+    if not any("android.intent.action.VIEW" in f["actions"] and "text/plain" in f["mimes"] for f in filters):
+        errs.append(".EditorActivity missing ACTION_VIEW text/plain intent-filter")
 
 if errs:
     for e in errs:

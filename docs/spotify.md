@@ -15,6 +15,7 @@ Nitepad is not affiliated with or endorsed by Spotify AB. Spotify accounts, play
 - **Editor & infinite-canvas toolbar** — pinned trailing **headphones** toggle docks Spotify beside the open note (dragging the divider resizes the split; `⇄` swaps sides; `⤢` expands). A small green indicator dot marks the icon whenever a session is running in the background.
 - **Listen beside a note** — **Note** button in the full-pane header jumps straight into a split view with your most recent or new note.
 - **Lazy startup** — the `WebView` and playback service are only created the first time you open Spotify. Tapping **×** hides the pane without interrupting music; **⋮ → Stop & close** (or **Stop** on the notification) tears both down.
+- **Split-screen viewport & keyboard fit** — When **Desktop site** is active and the docked pane is narrower than `860 dp`, Nitepad dynamically scales `open.spotify.com`'s `<meta name="viewport">` (clamped at `0.38×` with horizontal-scroll fallback and pinch-zoom preserved, debounced while dragging the divider) so playback controls and track lists stay reachable instead of clipping off-screen. Login/OAuth pages and **Mobile site** mode are left untouched at `1:1`. Split slots are clipped to bounds, padded above the soft keyboard (`imePadding`), and show a compact **Log in** pill when the pane is at least `380 dp` wide.
 
 ## Signing in & account management
 

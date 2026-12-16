@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -195,10 +196,11 @@ internal fun SpotifyPane(
     val frameShape = MaterialTheme.shapes.large
     val surfaceColor = Color(SPOTIFY_SURFACE_ARGB)
     val containerModifier = if (compactPane) {
-        modifier.fillMaxSize().background(surfaceColor)
+        modifier.fillMaxSize().clipToBounds().background(surfaceColor)
     } else {
         modifier
             .fillMaxSize()
+            .imePadding()
             .clip(frameShape)
             .background(surfaceColor)
             .border(1.dp, palette.border.toComposeColor(), frameShape)
@@ -209,9 +211,9 @@ internal fun SpotifyPane(
     Column(containerModifier) {
         BoxWithConstraints(Modifier.fillMaxWidth().background(headerBg)) {
             val width = maxWidth
-            val showForward = if (compactPane) width >= 360.dp else width >= 480.dp
             val showHome = !compactPane && width >= 540.dp
-            val showLoginPill = !compactPane && !session.signedIn && !session.isOnAuthPage && width >= 340.dp
+            val showLoginPill = !session.signedIn && !session.isOnAuthPage && width >= (if (compactPane) 380.dp else 340.dp)
+            val showForward = if (compactPane) (if (showLoginPill) width >= 460.dp else width >= 360.dp) else width >= 480.dp
             val showListenLabel = width >= 430.dp
             val showTitle = !compactPane || width >= 260.dp
             val showSwap = compactPane && onSwapSides != null && width >= 330.dp
@@ -358,6 +360,27 @@ internal fun SpotifyPane(
                         }
                     }
                 } else {
+                    if (showLoginPill) {
+                        Spacer(Modifier.width(4.dp))
+                        Row(
+                            Modifier
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.14f))
+                                .border(1.dp, accent.copy(alpha = 0.34f), CircleShape)
+                                .clickable(role = Role.Button, onClick = session::openLogin)
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.spotify_login),
+                                color = accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     if (showSwap) {
                         ExplorerIcon(XnotesIcons.swapSides, stringResource(R.string.examside_swap_sides)) { onSwapSides?.invoke() }
                     }
@@ -469,7 +492,13 @@ internal fun SpotifyPane(
             }
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth().background(surfaceColor)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(surfaceColor)) {
+            val paneWidthDp = maxWidth.value.toInt()
+            LaunchedEffect(mounted, paneWidthDp) {
+                if (!mounted || paneWidthDp <= 0) return@LaunchedEffect
+                kotlinx.coroutines.delay(140)
+                session.updateViewportWidth(paneWidthDp)
+            }
             if (mounted && (session.webViewAlive || session.errorText == null)) {
                 key(session.viewGeneration) {
                     val tokenHolder = remember { intArrayOf(0) }

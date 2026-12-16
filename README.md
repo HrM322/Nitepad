@@ -34,6 +34,7 @@ Stop juggling four different apps while revising. Nitepad keeps your **ink, PDFs
 | 🎓 | **Built-in ExamSIDE** | Browse 39+ free competitive-exam PYQ banks (`questions.examside.com`) full-screen or docked beside your rough work, with night invert and one-tap PDF paper import. |
 | 🎧 | **Spotify with Login & Background Play** | Built-in **Made For You** Web Player with **account login**, scoped OAuth popups, split-screen docking, seamless playback when swapping to ExamSIDE, and **background playback** (screen off & across apps) with shade controls. |
 | ⚡ | **Smooth & High Refresh Rate** | Ships with a merged ART baseline profile, native 90/120/144 Hz display mode request, off-thread startup & cookie I/O, zero-recomposition split-screen resizing, and automatic WebView/overdraw pausing. |
+| 📥 | **Android Notes & `.txt` Integration** | Supports `ACTION_CREATE_NOTE` (Android 14+ `ROLE_NOTES` with lock-screen privacy guard and stylus/text mode), **Share** (`ACTION_SEND` `text/plain`), and **Open with** (`ACTION_VIEW` `.txt`) to save a new note or append verbatim to an existing `.xnote`. |
 | 🌙 | **Themes & Local-First Privacy** | Midnight mint & indigo defaults, adaptive dark/light themes, optional Liquid Glass, zero ads, zero telemetry, and everything saved straight to your device. |
 
 ---
@@ -130,7 +131,7 @@ Grab the latest verified APK from [**GitHub Releases**](https://github.com/HrM32
 | `nitepad-<version>-x86_64.apk` | Chromebooks / x86_64 emulators | 64-bit x86 |
 | `SHA256SUMS.txt` | Verification | SHA-256 checksums for every APK |
 
-> **Upgrading from earlier previews (`v0.9.13` / `v0.9.15`):** `v1.0.0` unifies the app back into the single official **Nitepad** (`com.nitepad`) — no more `Nitepad Dev` duplicate app. Because `v0.9.13` used a one-time ephemeral CI debug key and `v0.9.15` used `com.nitepad.dev`, export/back up your notes first, install `v1.0.0`, move your files over, and uninstall the old preview. Every future release from `v1.0.0` onward updates cleanly **in place**.
+> **Upgrading:** From `v1.0.0` onward, **Nitepad** (`com.nitepad`) updates cleanly **in place** using the same package ID and signing key, preserving saved notes and settings. If you are still on an earlier preview (`v0.9.13` debug key or `v0.9.15` `com.nitepad.dev`), export/back up your notes first, install the latest release, move your files over, and uninstall the old preview.
 >
 > **Signing note:** Until private `KEYSTORE_*` repository secrets are configured, GitHub Release APKs are signed (APK Signature Scheme v2 + v3) with the repository's consistent public release keystore (`app/signing/dev-public.p12`, SHA-256 `42:97:EB:D2:0E:A9:5D:3A:82:CB:4D:D0:23:1A:3D:4D:C8:BA:74:DE:38:0F:50:3C:26:0C:46:5A:55:1E:2D:4C`). **Only download APKs directly from this repository's GitHub Releases** and verify against `SHA256SUMS.txt`. See [**docs/building.md**](docs/building.md) for switching to a private keystore or troubleshooting installs.
 

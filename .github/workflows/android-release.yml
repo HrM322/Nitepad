@@ -350,13 +350,9 @@ jobs:
 
           App name: **Nitepad** · Package ID: \`com.nitepad\` · Android 8.0+ (API 26–36) · R8-optimized with bundled ART baseline profile.
 
-          ### Upgrading from earlier previews (\`v0.9.13\` / \`v0.9.15\`)
-          - \`v1.0.0\` unifies the app back to the single official **Nitepad** (\`com.nitepad\`) — no more \`Nitepad Dev\` name or separate duplicate app going forward.
-          - Because \`v0.9.13\` used a one-time temporary CI debug key (which Android cannot overwrite directly) and \`v0.9.15\` used \`com.nitepad.dev\`, this is a **one-time switch**:
-            1. Export/back up any notes or settings you want to keep from the older install.
-            2. Install **Nitepad ${TAG}** (you can install it first while copying notes over via Files / backup ZIP).
-            3. Uninstall the old \`v0.9.13\` / \`Nitepad Dev\` app once you confirm everything is moved.
-          - Starting from \`v1.0.0\`, every future release updates cleanly **in place** as the same **Nitepad** app.
+          ### Upgrading
+          - **From \`v1.0.0\` (\`com.nitepad\`)** — Installs cleanly **in place** using the exact same package ID and signing key; your saved notes, settings, themes, and open tabs are preserved.
+          - **From earlier previews (\`v0.9.13\` / \`v0.9.15\`)** — Because \`v0.9.13\` used a one-time ephemeral CI debug key and \`v0.9.15\` used \`com.nitepad.dev\`, back up/export your notes first, install **Nitepad ${TAG}**, copy them over, and uninstall the old preview.
           EOF
 
             if [ "$SIGNING_MODE" = "private" ]; then
@@ -374,11 +370,10 @@ jobs:
             cat >> "$out" <<EOF
 
           ### Highlights
-          - **Unified final app identity** — Single **Nitepad** (\`com.nitepad\`) APK channel with R8 minification, resource shrinking, per-ABI + universal splits sharing \`versionCode ${C}\`, and explicit v2 + v3 signing.
-          - **Major smoothness & lag fixes** — Enabled the merged ART baseline profile (\`assets/dexopt/baseline.prof\`) + \`androidx.profileinstaller\` for ahead-of-time Compose compilation; requested native high refresh rate (90/120/144 Hz at the same physical resolution); moved startup font/template/audio disk init off the main thread; isolated companion split-screen resizing into a custom \`Layout\` pass and stabilized \`PaneActions\` to eliminate drag recompositions; skipped drawing \`Backstage\` while occluded by an open note; moved Spotify \`CookieManager\` IPC off the main thread and deduplicated notification/progress updates; removed full-screen \`alpha(0f)\` offscreen layer from parked Spotify playback; isolated WebView progress bars into \`drawBehind\`; paused ExamSIDE's \`WebView\` immediately when closed or backgrounded; and optimized Liquid Glass layout-change checks and \`Path\`/\`RuntimeShader\` reuse.
-          - **Built-in Spotify with login & background playback** — \`open.spotify.com\` (Made For You) in Home and split-screen, in-app OAuth popup, sign-in tip banner, ExamSIDE-safe **Sign out**, smart \`mediaPlayback\` notification, live green toolbar dot, and WebView crash hardening. See [\`docs/spotify.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/spotify.md).
-          - **Built-in ExamSIDE** — Embedded \`questions.examside.com\` browser with split-screen docking, night invert, one-tap PDF import, and WebView crash hardening.
-          - **Complete repository gallery & docs** — Added new visual previews for Infinite Canvas, Templates & Covers, Rich Blocks & Code, Spotify Lockscreen/Login, and the Architecture overview.
+          - **Android Notes integration & default-app compatibility** — Declares \`android.intent.action.CREATE_NOTE\` (with \`showWhenLocked\` / \`turnScreenOn\` required for Android 14+ \`RoleManager.ROLE_NOTES\`, plus \`com.google.android.gms.actions.CREATE_NOTE\`), honors \`EXTRA_USE_STYLUS_MODE\` (Pen vs Text), keeps existing notes/tabs/companion panes locked behind \`KeyguardManager\` during lock-screen quick notes (dropping \`showWhenLocked\` for normal launches), and adds a **Default notes app** row under **Preferences → General** on supported Android 14+ devices (with an accurate status note on devices/versions that do not expose a system default Notes app role).
+          - **Share text & open \`.txt\` files** — Supports \`ACTION_SEND\` (\`text/plain\`, inline text or \`.txt\` stream) and \`ACTION_VIEW\` (\`text/plain\` over \`content://\` / \`file://\`), preserving original text verbatim and letting you **Save as new note** or **Add to existing note** (as a single undoable edit that automatically adds pages if needed) without altering existing PDF/Markdown import.
+          - **Spotify Web split-screen fixes** — Dynamically scales \`open.spotify.com\`'s desktop viewport to fit narrow split panes (\`< 860 dp\`, debounced during divider drags, untouched on auth/OAuth pages and mobile mode) with horizontal-overflow fallback; adds \`.clipToBounds()\` across the split slots and WebView host; adds \`.imePadding()\` so the keyboard does not cover the companion pane in fullscreen; prevents pointer events from leaking through to hidden \`Backstage\`; resets visibility/transforms/layout when reparenting the shared \`WebView\`; and surfaces a compact **Log in** pill directly in split screen (\`>= 380 dp\`).
+          - **Unified \`com.nitepad\` identity & smoothness** — Single R8-optimized **Nitepad** release with bundled ART baseline profile, high refresh-rate display mode, off-thread startup & cookie I/O, zero-recomposition split dragging, ExamSIDE, and Spotify background playback.
 
           ### Full Changelog
           See [\`CHANGELOG.md\`](https://github.com/HrM322/Nitepad/blob/main/CHANGELOG.md).

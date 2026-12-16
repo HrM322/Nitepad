@@ -1346,4 +1346,36 @@
     <string name="spotify_error_body">Spotify needs an active internet connection. Check your connection and try again.</string>
     <string name="webview_unavailable">Android System WebView is unavailable on this device. Open in your browser instead.</string>
     <string name="webview_crashed">The web renderer closed due to low memory. Tap Retry to reload.</string>
+    <string name="shared_note_default">Shared note</string>
+    <string name="import_text_shared_title">Save shared text</string>
+    <string name="import_text_file_title">Import text file</string>
+    <string name="import_text_pick_note">Add to existing note</string>
+    <string name="import_text_add_existing">Add to existing note…</string>
+    <string name="import_text_save_new">Save as new note</string>
+    <string name="import_text_saving">Saving…</string>
+    <string name="import_text_reading">Reading text…</string>
+    <string name="import_text_name_label">Note name</string>
+    <string name="import_text_loading_notes">Loading notes…</string>
+    <string name="import_text_no_notes">No existing notes yet — go back to save as a new note.</string>
+    <string name="import_text_open_badge">Open</string>
+    <string name="import_text_whitespace_only">(Blank lines only)</string>
+    <string name="import_text_stats">%1$s · %2$s</string>
+    <plurals name="import_text_lines">
+        <item quantity="one">%d line</item>
+        <item quantity="other">%d lines</item>
+    </plurals>
+    <plurals name="import_text_chars">
+        <item quantity="one">%d character</item>
+        <item quantity="other">%d characters</item>
+    </plurals>
+    <string name="note_text_saved">Saved to %1$s</string>
+    <string name="note_text_appended">Added to %1$s</string>
+    <string name="err_import_text">Couldn\'t read that text file (or it is larger than 8 MB).</string>
+    <string name="err_save_text_note">Couldn\'t save that note.</string>
+    <string name="err_append_text_note">Couldn\'t append to that note (it may be read-only or an infinite canvas).</string>
+    <string name="pref_default_notes_app">Default notes app</string>
+    <string name="pref_default_notes_app_held">Nitepad is set as this device\'s default notes app.</string>
+    <string name="pref_default_notes_app_hint">Use Nitepad for stylus quick notes, lock-screen notes, and compatible Android shortcuts.</string>
+    <string name="pref_default_notes_app_unavailable">This Android version or device doesn\'t expose a system default notes app setting. You can still use Nitepad via Share, Open with (.txt, .md, .pdf), and note-taking shortcuts.</string>
+    <string name="pref_default_notes_app_set">Set default</string>
 </resources>

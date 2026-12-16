@@ -5334,6 +5334,109 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         return createNoteFile(treeUri, parentDocId, name) { codec.write(doc, it) { importCancelled.get() } }
     }
 
+    /**
+     * Reads UTF-8 plain text from [uri] (up to [MAX_MARKDOWN_BYTES]) and normalizes CRLF/CR line
+     * endings while preserving all other text verbatim. Returns null if unreadable or too large. IO.
+     */
+    fun readPlainText(uri: String): String? =
+        readMarkdown(uri)?.let(IncomingNoteIntent::normalizePlainText)
+
+    private fun plainTextParagraphs(normalized: String): List<Paragraph> =
+        normalized.split('\n').map { line ->
+            if (line.isEmpty()) Paragraph() else Paragraph(mutableListOf(com.xnotes.core.text.Run(line)))
+        }
+
+    /**
+     * Creates a new `.xnote` notebook containing [text] verbatim as plain-text flow paragraphs,
+     * adding pages as needed so none of the text overflows. IO.
+     */
+    fun createPlainTextNoteFile(treeUri: String, parentDocId: String, rawName: String, text: String): String? {
+        val normalized = IncomingNoteIntent.normalizePlainText(text)
+        val doc = blankDocument().also { stampNewNoteDefaults(it) }
+        doc.flow.paragraphs.addAll(plainTextParagraphs(normalized))
+        val layout = themedFlowLayout(doc.flow)
+        fun frame() = layout.layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
+        var extra = frame().extraPagesNeeded
+        var passes = 0
+        while (extra > 0 && passes++ < MARKDOWN_PAGE_PASSES) {
+            repeat(extra) {
+                val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
+                doc.pages.add(Page(w, h))
+            }
+            extra = frame().extraPagesNeeded
+        }
+        val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.NOTE)
+        return createNoteFile(treeUri, parentDocId, name) { codec.write(doc, it) { false } }
+    }
+
+    /**
+     * Appends [rawText] verbatim to the end of the currently open `.xnote` notebook as a single
+     * undoable history command, adding a blank separator line when the note already has flow text
+     * and growing pages as needed. Returns false when read-only, empty, or showing an infinite canvas.
+     */
+    fun appendPlainText(rawText: String, separatorBlankLine: Boolean = true): Boolean {
+        if (canvasOpen || readOnly) return false
+        val normalized = IncomingNoteIntent.normalizePlainText(rawText)
+        if (normalized.isEmpty()) return false
+        if (flowEditingActive) flowText.endSession()
+        val doc = state.document
+        val flow = doc.flow
+        val paras = plainTextParagraphs(normalized)
+        val hasExisting = flow.paragraphs.any { it.length > 0 }
+        val toInsert = if (separatorBlankLine && hasExisting) listOf(Paragraph()) + paras else paras
+        val cmds = mutableListOf<Command>()
+        val fe = FlowEditor(flow)
+        val count = flow.paragraphs.size
+        if (count == 1 && flow.paragraphs[0].length == 0 && flow.paragraphs[0].isDefaultStyle()) {
+            cmds.add(fe.replaceParagraphs(0, 1, toInsert))
+        } else {
+            cmds.add(fe.insertParagraphs(count, toInsert))
+        }
+        val layout = themedFlowLayout(flow)
+        fun frame() = layout.layout(flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
+        var extra = frame().extraPagesNeeded
+        var passes = 0
+        while (extra > 0 && passes++ < MARKDOWN_PAGE_PASSES) {
+            repeat(extra) {
+                val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
+                cmds.add(AddPage(doc, Page(w, h), doc.pages.size).also { it.redo() })
+            }
+            extra = frame().extraPagesNeeded
+        }
+        val addedPages = cmds.size > 1
+        history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
+        if (addedPages) {
+            state.relayout()
+            state.invalidateAllCaches()
+        }
+        onFlowChanged(live = false)
+        view.requestRender()
+        scheduleAutosave()
+        return true
+    }
+
+    /**
+     * Lists distinct `.xnote` notebooks in [treeUri] (recent notes first, then root-folder notes
+     * newest first) that can receive appended plain text. Capped to avoid scanning huge trees. IO.
+     */
+    fun listAppendableNotes(treeUri: String, limit: Int = 50): List<Pair<BrowseEntry, String?>> {
+        val out = ArrayList<Pair<BrowseEntry, String?>>()
+        fun addIfNew(entry: BrowseEntry, where: String?) {
+            if (out.size >= limit || entry.isDir) return
+            if (com.xnotes.core.util.DocumentKind.ofName(entry.name) != com.xnotes.core.util.DocumentKind.NOTE) return
+            if (out.any { isSameDocument(it.first.documentUri, entry.documentUri) }) return
+            out.add(entry to where)
+        }
+        runCatching { recentEntries(treeUri) }.getOrDefault(emptyList())
+            .forEach { addIfNew(it.entry, it.where) }
+        if (out.size < limit) {
+            runCatching { browseChildren(treeUri, browseRootDocId(treeUri)) }.getOrDefault(emptyList())
+                .sortedByDescending { it.modified }
+                .forEach { addIfNew(it, null) }
+        }
+        return out
+    }
+
     /** The text of the markdown file at [uri], or null when it cannot be read or is too big to be one. IO. */
     private fun readMarkdown(uri: String): String? = runCatching {
         appContext.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { input ->
