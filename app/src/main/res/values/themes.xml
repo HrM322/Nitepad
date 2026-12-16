@@ -6,6 +6,8 @@
         <item name="android:navigationBarColor">@color/window_bg</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <!-- Launch theme: Android's own splash on the launch stage. Swapped for Theme.Xnotes in EditorActivity.onCreate. -->
     <style name="Theme.Xnotes.Splash" parent="Theme.Xnotes">
         <item name="android:windowBackground">@color/launch_stage</item>
         <item name="android:statusBarColor">@color/launch_stage</item>
