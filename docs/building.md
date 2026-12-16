@@ -37,7 +37,7 @@ Nitepad defines three Gradle build types:
 | `dev` | `com.nitepad.dev` | Nitepad Dev | Yes | Public `app/signing/dev-public.p12` (consistent across CI runs) |
 | `debug` | `com.nitepad.debug` | Nitepad Debug | No | Public `app/signing/dev-public.p12` (when present) |
 
-All signing configs explicitly enable **APK Signature Scheme v1 + v2 + v3** (with v4 disabled) so every signed APK installs cleanly from **Android 8.0 (API 26)** through **Android 16 (API 36)** (where `targetSdk >= 30` requires v2 or newer).
+All signing configs explicitly enable **APK Signature Scheme v2 + v3** (v1/v4 disabled; `minSdk 26` / Android 8.0+ always supports v2+, and `targetSdk >= 30` strictly requires it).
 
 ### Setting up private production release signing (`com.nitepad`)
 

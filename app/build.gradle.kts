@@ -46,6 +46,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_static"
+                abiFilters += supportedAbis
             }
         }
     }
@@ -73,6 +74,8 @@ android {
             // The tree-sitter parser tables gzip ~6x: compressed packaging keeps the
             // APK significantly smaller, at the cost of extract-on-install.
             useLegacyPackaging = true
+            // Keep universal split APK aligned with supportedAbis (no stray x86 .so from AARs).
+            if (splitApks) excludes += "lib/x86/**"
         }
     }
 
@@ -90,9 +93,9 @@ android {
                 storePassword = "android"
                 keyAlias = "nitepad-dev"
                 keyPassword = "android"
-                // v1+v2+v3 ensures compatibility from Android 8.0 (API 26) through Android 16 (API 36),
-                // where targetSdk >= 30 strictly requires APK Signature Scheme v2 or newer.
-                enableV1Signing = true
+                // minSdk is 26 (Android 8.0), where v2+v3 is always supported (and required for
+                // targetSdk >= 30); AGP omits legacy v1 JAR signing for minSdk >= 24.
+                enableV1Signing = false
                 enableV2Signing = true
                 enableV3Signing = true
                 enableV4Signing = false
@@ -104,7 +107,7 @@ android {
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
-                enableV1Signing = true
+                enableV1Signing = false
                 enableV2Signing = true
                 enableV3Signing = true
                 enableV4Signing = false

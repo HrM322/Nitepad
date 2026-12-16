@@ -381,7 +381,7 @@ jobs:
           | \`nitepad-${V}-x86_64-release.apk\` | Chromebooks / x86_64 emulators | 64-bit x86 |
           | \`SHA256SUMS.txt\` | Verification | SHA-256 checksums for every APK |
 
-          Signed with the repository release keystore (\`com.nitepad\`, APK Signature Scheme v1 + v2 + v3).
+          Signed with the repository release keystore (\`com.nitepad\`, APK Signature Scheme v2 + v3).
           EOF
             else
               cat >> "$out" <<EOF
@@ -394,14 +394,14 @@ jobs:
           | \`nitepad-${V}-universal-release-unsigned.apk\` | F-Droid / self-signing only | **Unsigned** \`com.nitepad\` — sign with \`apksigner\` before installing |
           | \`SHA256SUMS.txt\` | Verification | SHA-256 checksums for every APK |
 
-          > **Signing note:** The \`*-dev.apk\` builds (\`com.nitepad.dev\`, launcher name **Nitepad Dev**) are release-optimized (R8-minified, non-debuggable, v1 + v2 + v3 signed) with the repository's **consistent public dev key** (SHA-256 \`42:97:EB:D2:0E:A9:5D:3A:82:CB:4D:D0:23:1A:3D:4D:C8:BA:74:DE:38:0F:50:3C:26:0C:46:5A:55:1E:2D:4C\`) so future \`dev\` updates install cleanly without signature conflicts — and they install **side by side** with older \`v0.9.13\`/\`v0.9.14\` \`debug\` builds (\`com.nitepad.debug\`). To publish privately signed \`com.nitepad\` release APKs instead, configure \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, and \`KEY_PASSWORD\` (see [\`docs/building.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/building.md)).
+          > **Signing note:** The \`*-dev.apk\` builds (\`com.nitepad.dev\`, launcher name **Nitepad Dev**) are release-optimized (R8-minified, non-debuggable, v2 + v3 signed) with the repository's **consistent public dev key** (SHA-256 \`42:97:EB:D2:0E:A9:5D:3A:82:CB:4D:D0:23:1A:3D:4D:C8:BA:74:DE:38:0F:50:3C:26:0C:46:5A:55:1E:2D:4C\`) so future \`dev\` updates install cleanly without signature conflicts — and they install **side by side** with older \`v0.9.13\`/\`v0.9.14\` \`debug\` builds (\`com.nitepad.debug\`). To publish privately signed \`com.nitepad\` release APKs instead, configure \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, and \`KEY_PASSWORD\` (see [\`docs/building.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/building.md)).
           EOF
             fi
 
             cat >> "$out" <<EOF
 
           ### Highlights
-          - **Fixed APK packaging & verification** — Release-optimized, per-ABI (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`, \`universal\`) APKs sharing the same \`versionCode\` (no downgrade error when switching ABIs), explicit v1 + v2 + v3 signing, stable public dev keystore (no more ephemeral-key conflicts between CI runs), and automated \`tools/verify-apk.sh\` checks (ZIP integrity, uncompressed \`resources.arsc\`, \`zipalign\`, \`aapt2\` manifest/provider/exported rules, 16 KB ELF alignment, and \`apksigner verify\`).
+          - **Fixed APK packaging & verification** — Release-optimized, per-ABI (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`, \`universal\`) APKs sharing the same \`versionCode\` (no downgrade error when switching ABIs), explicit v2 + v3 signing, stable public dev keystore (no more ephemeral-key conflicts between CI runs), and automated \`tools/verify-apk.sh\` checks (ZIP integrity, uncompressed \`resources.arsc\`, \`zipalign\`, \`aapt2\` manifest/provider/exported rules, 16 KB ELF alignment, and \`apksigner verify\`).
           - **Built-in Spotify with login & background playback** — \`open.spotify.com\` (Made For You) in Home and split-screen beside notes, direct **Log in** button (now visible down to \`340.dp\`), in-app \`window.open\` OAuth popup, sign-in tip banner, ExamSIDE-safe **Sign out**, smart \`mediaPlayback\` foreground notification (starts when a track plays or on pause, with **Play / Pause**, **Next**, and **Stop**), and a live green indicator dot on the editor toolbar headphones button while running in the background. See [\`docs/spotify.md\`](https://github.com/HrM322/Nitepad/blob/main/docs/spotify.md).
           - **WebView crash hardening** — Both Spotify and ExamSIDE now handle \`onRenderProcessGone\` and missing/updating Android System WebView gracefully with a **Retry** / **Open in browser** overlay instead of crashing.
           - **Built-in ExamSIDE** — Embedded \`questions.examside.com\` browser with split-screen docking, night invert, and direct PDF import.
