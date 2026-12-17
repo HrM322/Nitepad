@@ -1,10 +1,16 @@
-# <img src="assets/spotify-logo.svg" alt="Spotify" width="24" height="24" align="absmiddle" /> Spotify Web Player
+# Spotify Web Player
+
+<p>
+  <a href="https://open.spotify.com/">
+    <img src="assets/spotify-banner.png" alt="Spotify" width="100%" />
+  </a>
+</p>
 
 *Included in the **With Spotify** (`spotify`) edition only. In the **Without Spotify** (`nospotify`) edition, all Spotify UI entries, `SpotifyPlaybackService`, and the `FOREGROUND_SERVICE_MEDIA_PLAYBACK` / `WAKE_LOCK` permissions are stripped.*
 
 Nitepad embeds the official Spotify Web Player (`https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S`, **Made For You**) inside a dedicated pane so you can queue study playlists, sign in to your own account, and keep audio playing while switching to ExamSIDE, switching apps, or locking the screen.
 
-Nitepad is not affiliated with or endorsed by Spotify AB. Spotify accounts, playlists, and streams are governed by Spotify's own terms and privacy policy.
+> **Credit & Disclaimer:** Full credit to [Spotify](https://open.spotify.com/) (Spotify AB) for the Spotify Web Player, streaming platform, and official Spotify logo. Nitepad is not affiliated with, endorsed by, or sponsored by Spotify AB. Spotify accounts, playlists, and streams are governed by Spotify's own terms and privacy policy, and all Spotify trademarks remain the property of Spotify AB.
 
 ## Where it lives
 

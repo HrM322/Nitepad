@@ -2,7 +2,7 @@
 
 Nitepad includes a built-in computer-based test (CBT) mock-exam section for **JEE Main** and **JEE Advanced**, modeled on the official NTA and IIT-JEE exam screens and powered by live previous-year questions (PYQs) from [ExamSIDE Questions](https://questions.examside.com/).
 
-> **Attribution & Disclaimer:** Nitepad does **not** bundle or redistribute ExamSIDE's question bank, answer keys, solutions, or diagrams. Only the public chapter directory (chapter names, unit groupings, syllabus tags, 2026 weightages, and URL paths) is included in the app. Every question and explanation loads live on your device from `https://questions.examside.com` (using the same host allowlist and cookie rules as [`ExamSideUrl.kt`](../app/src/main/java/com/xnotes/ui/ExamSideUrl.kt)). Nitepad is not affiliated with NTA, the IITs, ExamSIDE, or ExamGOAL.
+> **Credit & Disclaimer:** Full credit to [ExamSIDE Questions](https://questions.examside.com/) (powered by ExamGOAL) for maintaining the previous-year questions, answer keys, worked solutions, and paper PDFs. Nitepad does **not** bundle or redistribute ExamSIDE's question bank, answer keys, solutions, or diagrams. Only the public chapter directory (chapter names, unit groupings, syllabus tags, 2026 weightages, and URL paths) is included in the app. Every question and explanation loads live on your device from `https://questions.examside.com` (using the same host allowlist and cookie rules as [`ExamSideUrl.kt`](../app/src/main/java/com/xnotes/ui/ExamSideUrl.kt)). Nitepad is not affiliated with, endorsed by, or sponsored by NTA, the IITs, ExamSIDE, or ExamGOAL.
 
 ## Entry Points
 

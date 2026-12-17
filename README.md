@@ -21,26 +21,41 @@ Your notebooks, PDFs, voice notes, and mock test history stay on your device. Th
 - **Android Notes integration:** Supports `ACTION_CREATE_NOTE` (Android 14+ default Notes role, with lock-screen quick notes kept separate from existing notebooks), plus sharing text or opening `.txt` files to create a new note or append to an existing one.
 - **Themes & display:** Light, dark, and OLED themes, custom accent colours, optional Liquid Glass, high-refresh-rate display support (90/120/144 Hz), and a merged ART baseline profile on release builds.
 
-### <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/examside-logo-dark.svg" /><img src="docs/assets/examside-logo-light.svg" alt="ExamSIDE Questions" height="32" /></picture>
+### ExamSIDE & JEE Mock Tests
 
-Built-in access to [questions.examside.com](https://questions.examside.com/) for past-year questions and timed JEE practice:
+<p>
+  <a href="https://questions.examside.com/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/examside-banner-dark.png" />
+      <img src="docs/assets/examside-banner-light.png" alt="ExamSIDE Questions — Powered by ExamGOAL" width="100%" />
+    </picture>
+  </a>
+</p>
+
+Built-in access to [ExamSIDE Questions](https://questions.examside.com/) (powered by ExamGOAL) for past-year questions and timed JEE practice:
 
 - **ExamSIDE browser:** Browse chapter-wise and paper-wise PYQs full-screen or docked beside a note, invert page colours, adjust text size (70%–150%, saved across restarts), and download paper PDFs straight into your library.
 - **JEE Main & Advanced Mock Tests:** Timed CBT-style mocks covering the JEE Main (95 chapters) and JEE Advanced (79 chapters) syllabus, with 5 official patterns, full-syllabus/chapter-wise/past-paper modes, **Normal / Easy / Medium / Hard** difficulty levels, spoiler-free exam mode, NTA question palette, docked rough sheet, and automatic keep-screen-awake while the timer runs.
 - **Post-mock review:** Score breakdown, accuracy and pacing stats, difficulty-wise accuracy, comparison against earlier mocks, subject priorities, a **Retry wrong** button to re-attempt missed questions, and **Share report** to export a plain-text summary (including straight back into a Nitepad note).
 
-Questions and solutions load live from ExamSIDE on your device; only the public chapter list and paper links are bundled. See [docs/examside.md](docs/examside.md) and [docs/mock-tests.md](docs/mock-tests.md).
+All questions, solutions, and paper PDFs are served live by and credited to [ExamSIDE](https://questions.examside.com/) (powered by ExamGOAL); only the public chapter list and paper links are bundled. See [docs/examside.md](docs/examside.md) and [docs/mock-tests.md](docs/mock-tests.md).
 
-### <img src="docs/assets/spotify-logo.svg" alt="Spotify" width="22" height="22" align="absmiddle" /> Spotify *(optional edition)*
+### Spotify *(optional edition)*
+
+<p>
+  <a href="https://open.spotify.com/">
+    <img src="docs/assets/spotify-banner.png" alt="Spotify" width="100%" />
+  </a>
+</p>
 
 Included in the **With Spotify** APK; completely removed from the **Without Spotify** APK.
 
-- Opens the Spotify Web Player (**Made For You**) full-screen or docked beside your notes, and stays alive when you hide it or switch the side pane to ExamSIDE.
+- Opens the official [Spotify Web Player](https://open.spotify.com/) (**Made For You**) full-screen or docked beside your notes, and stays alive when you hide it or switch the side pane to ExamSIDE.
 - Supports signing in to your own Spotify account (with scoped cookies kept separate from ExamSIDE) and scoped **Sign out**.
 - Optional background playback across apps and with the screen off, with notification controls and a system `MediaSession` for Bluetooth earbuds, headphones, and wearables.
 - Only created when you tap Spotify; **Stop & close** tears down the player and service.
 
-See [docs/spotify.md](docs/spotify.md) for sign-in caveats, OEM battery tips, and host/DRM rules.
+Streaming, accounts, the Web Player, and the official Spotify logo are provided by and credited to [Spotify](https://open.spotify.com/) (Spotify AB). See [docs/spotify.md](docs/spotify.md) for sign-in caveats, OEM battery tips, and host/DRM rules.
 
 ---
 
@@ -118,9 +133,12 @@ More documentation: [docs/README.md](docs/README.md) · [CHANGELOG.md](CHANGELOG
 
 ---
 
-## Author & license
+## Credits & license
 
-- Created and maintained by **Hridwik Mohan** ([@HrM322](https://github.com/HrM322)).
-- Built on [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh.
-- Unaffiliated with ExamSIDE / ExamGOAL or Spotify AB.
-- Licensed under the [MIT License](LICENSE).
+- **Author & maintainer:** **Hridwik Mohan** ([@HrM322](https://github.com/HrM322)).
+- **Upstream project:** Built on [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh.
+- **ExamSIDE & ExamGOAL:** Full credit to [ExamSIDE Questions](https://questions.examside.com/) (powered by ExamGOAL) for the free previous-year question archive, worked solutions, and paper PDFs accessed inside the ExamSIDE browser and JEE Mock Tests.
+- **Spotify:** Full credit to [Spotify](https://open.spotify.com/) (Spotify AB) for the Spotify Web Player and music streaming service embedded in the **With Spotify** edition, as well as the official Spotify logo.
+- **License:** Nitepad is released under the [MIT License](LICENSE).
+
+*Nitepad is an independent project and is not affiliated with, endorsed by, or sponsored by ExamSIDE, ExamGOAL, or Spotify AB. All trademarks, logos, and third-party content belong to their respective owners.*

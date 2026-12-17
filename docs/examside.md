@@ -1,8 +1,17 @@
-# <picture><source media="(prefers-color-scheme: dark)" srcset="assets/examside-logo-dark.svg" /><img src="assets/examside-logo-light.svg" alt="ExamSIDE Questions" height="32" /></picture>
+# ExamSIDE Integration
 
-Nitepad embeds [ExamSIDE Questions](https://questions.examside.com/) inside Android's system `WebView` so you can browse previous-year questions (PYQs), switch into side-by-side rough-work solving, and import past-paper PDFs directly as editable notes without leaving the app.
+<p>
+  <a href="https://questions.examside.com/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/examside-banner-dark.png" />
+      <img src="assets/examside-banner-light.png" alt="ExamSIDE Questions — Powered by ExamGOAL" width="100%" />
+    </picture>
+  </a>
+</p>
 
-> **Disclaimer:** Nitepad is not affiliated with ExamSIDE or ExamGOAL. Exam content, mock tests, and PDFs are served directly by their websites over HTTPS and are governed by their own terms and privacy policies.
+Nitepad embeds [ExamSIDE Questions](https://questions.examside.com/) (powered by ExamGOAL) inside Android's system `WebView` so you can browse previous-year questions (PYQs), switch into side-by-side rough-work solving, and import past-paper PDFs directly as editable notes without leaving the app.
+
+> **Credit & Disclaimer:** Full credit to [ExamSIDE Questions](https://questions.examside.com/) (powered by ExamGOAL) for the previous-year question bank, worked solutions, and downloadable paper PDFs. Nitepad is not affiliated with, endorsed by, or sponsored by ExamSIDE or ExamGOAL. Exam content, mock tests, and PDFs are served directly by their websites over HTTPS, remain the property of their respective owners, and are governed by their own terms and privacy policies.
 
 ## Entry Points
 

@@ -15,6 +15,6 @@
 ## Media
 
 - `assets/nitepad-icon.png` — app launcher icon
-- `assets/spotify-logo.svg` — Spotify mark used in docs
-- `assets/examside-logo-light.svg`, `assets/examside-logo-dark.svg` — ExamSIDE Questions wordmark for light/dark themes
+- `assets/spotify-banner.png` — Spotify logo showcase card (official Spotify mark)
+- `assets/examside-banner-light.png`, `assets/examside-banner-dark.png` — ExamSIDE Questions showcase cards for light and dark themes
 - `screenshots/editor.png`, `screenshots/explorer.png` — real app screenshots
