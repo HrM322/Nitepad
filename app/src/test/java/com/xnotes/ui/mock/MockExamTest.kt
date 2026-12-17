@@ -659,5 +659,93 @@ class MockExamTest {
         val analytics = MockExamAnalytics.analyze(decAtt, emptyList())
         assertEquals(listOf("Easy", "Medium", "Hard"), analytics.byDifficulty.map { it.label })
     }
+
+    @Test
+    fun mistakeDrillAndSummaryExportWork() {
+        val ch = MockSyllabus.chaptersFor(JeeExam.MAIN).first { it.subject == JeeSubject.PHYSICS }
+        fun mkQ(idx: Int, ans: String, picked: String?): MockQuestion = MockQuestion(
+            number = idx,
+            subject = JeeSubject.PHYSICS,
+            sectionIndex = 0,
+            sectionCode = "A",
+            sectionTitle = "MCQ",
+            kind = QuestionKind.SINGLE_MCQ,
+            maxAttemptInSection = 5,
+            marking = MarkingScheme(full = 4, wrong = -1),
+            id = "mq$idx",
+            url = "https://questions.examside.com/past-years/jee/question/q$idx",
+            chapterSlug = ch.slug,
+            chapterTitle = ch.title,
+            examLabel = "JEE Main 2025",
+            year = 2025,
+            answerKey = AnswerKey.Options(setOf(ans)),
+            visited = true,
+            markedForReview = idx == 2,
+            response = if (picked != null) UserResponse(setOf(picked)) else UserResponse(),
+            spentSeconds = 60,
+            difficultyTier = ((idx - 1) % 3) + 1,
+        )
+        val qs = listOf(
+            mkQ(1, "A", "A"), // correct
+            mkQ(2, "B", "C"), // wrong
+            mkQ(3, "D", null), // skipped
+            mkQ(4, "A", "D"), // wrong
+        )
+        val source = MockAttempt(
+            attemptId = "src-1",
+            title = "Main Mock 1",
+            exam = JeeExam.MAIN,
+            patternId = ExamPatterns.JEE_MAIN_2026.id,
+            patternTitle = "Main",
+            createdAtMs = 100L,
+            submittedAtMs = 200L,
+            durationSeconds = 1800,
+            remainingSeconds = 100,
+            hideMetaDuringTest = true,
+            phase = AttemptPhase.SUBMITTED,
+            currentIndex = 3,
+            questions = qs,
+            difficulty = DifficultyLevel.MEDIUM,
+        )
+
+        val drill = MockExamEngine.buildMistakeAttempt(source, "drill-1", 500L)
+        assertNotNull(drill)
+        assertEquals("Mistakes · Main Mock 1", drill!!.title)
+        assertEquals(listOf("mq2", "mq4"), drill.questions.map { it.id })
+        assertEquals(listOf(1, 2), drill.questions.map { it.number })
+        assertEquals(listOf(2, 2), drill.questions.map { it.maxAttemptInSection })
+        assertTrue(drill.questions.all { !it.visited && !it.markedForReview && !it.isAnswered && it.spentSeconds == 0 })
+        assertEquals(AttemptPhase.INSTRUCTIONS, drill.phase)
+        assertTrue(drill.durationSeconds >= 300)
+
+        // Include skipped picks wrong + skipped.
+        val withSkipped = MockExamEngine.buildMistakeAttempt(source, "drill-2", 600L, includeSkipped = true)!!
+        assertEquals(listOf("mq2", "mq3", "mq4"), withSkipped.questions.map { it.id })
+
+        // No duplicate prefix when drilling a mistake drill, and null when zero wrong.
+        val nested = MockExamEngine.buildMistakeAttempt(
+            drill.copy(
+                phase = AttemptPhase.SUBMITTED,
+                questions = drill.questions.map { it.copy(response = UserResponse(setOf("A"))) },
+            ),
+            "drill-3",
+            700L,
+        )!!
+        assertEquals("Mistakes · Main Mock 1", nested.title)
+        val perfect = source.copy(questions = listOf(mkQ(1, "A", "A")))
+        assertNull(MockExamEngine.buildMistakeAttempt(perfect, "drill-none", 800L))
+
+        // Summary text contains key metrics, subjects, difficulty, and wrong URLs only.
+        val analytics = MockExamAnalytics.analyze(source, emptyList())
+        val text = MockExamAnalytics.formatSummaryText(analytics)
+        assertTrue("Main Mock 1" in text)
+        assertTrue("Medium" in text)
+        assertTrue("Physics" in text)
+        assertTrue("Difficulty:" in text)
+        assertTrue("https://questions.examside.com/past-years/jee/question/q2" in text)
+        assertTrue("https://questions.examside.com/past-years/jee/question/q4" in text)
+        assertFalse("https://questions.examside.com/past-years/jee/question/q1" in text)
+        assertFalse("https://questions.examside.com/past-years/jee/question/q3" in text)
+    }
 }
 

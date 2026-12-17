@@ -2,7 +2,7 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
-## [1.2.1] - 2026-12-15
+## [1.2.1] - 2026-12-17
 
 ### Fixed
 - **Mock test generation crash, OOM & hang (replaces removed `v1.2.0`):**
@@ -12,10 +12,19 @@ All notable changes to **Nitepad** are documented in this file.
   - Replaced `WebSettings.getDefaultUserAgent` on background I/O threads with a static mobile Chrome user-agent, bounded all cache file reads, and added a `CoroutineExceptionHandler` plus `catch (Throwable)` guards across mock generation, paper refresh, and answer-key refresh so transient network, parser, or low-memory errors never terminate the app.
 
 ### Added
+- **Two release editions (With Spotify / Without Spotify):** Added Gradle `edition` product flavors (`spotify` and `nospotify`) sharing `applicationId = "com.nitepad"` so users can switch editions in place without losing notes. The `nospotify` edition disables Spotify via `BuildConfig.ENABLE_SPOTIFY`, removes all Spotify UI entry points, strips `SpotifyPlaybackService`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and `WAKE_LOCK` from its manifest, and is verified separately by `tools/verify-apk.sh --forbid-spotify`.
+- **Retry wrong drill:** Added a **Retry wrong** button on the post-mock Analysis tab to launch a fresh drill using only the missed questions from that attempt (preserving answer keys and marking schemes while resetting responses, flags, and section caps).
+- **Share mock test report:** Added a **Share report** button in the mock review bar to export a plain-text scorecard (score, accuracy, time, subject & difficulty breakdowns, weak chapters, and wrong-question links) via Android's share sheet (including saving straight back into a Nitepad note), with clipboard fallback.
+- **Keep screen awake during active mock tests:** Automatically keeps the display on while a mock test timer is running (and restores cleanly when paused, hidden, or finished).
+- **ExamSIDE text zoom & remembered display preferences:** Added text-size controls (70%–150%, with reset to 100%) to ExamSIDE's `⋮` menu and persisted both text zoom and invert-page-colours across restarts.
 - **Difficulty levels for mock tests:** Choose **Normal (JEE)** (balanced real-exam mix: ~30% Easy / 50% Medium / 20% Hard for Main; ~20% / 45% / 35% for Advanced), **Easy**, **Medium**, or **Hard** when configuring a full-syllabus or chapter-wise mock test, with deterministic estimation from question type, format cues, length, images/tables, and KaTeX density (honoring explicit ExamSIDE badges if present), graceful fallback warnings, and a new **Difficulty-wise Accuracy** breakdown card in the post-mock **Analysis** tab.
 - **ExamSIDE-inspired Mock Tests UI redesign:** Rebuilt the Mock Tests hub, chapter picker, difficulty selector, CBT runner, instructions, history, and review screens using ExamSIDE's crisp neutral-canvas / hairline-bordered card aesthetic (`Mock Tests [JEE]` navbar pill, **JEE Main** & **JEE Advanced** exam cards with inline mode buttons, high-contrast dot pills, 2-column unit-grouped chapter cards with 2026 count & weightage, and live `completed/total · PYQs` generation progress) in both Light and Dark themes.
 
-## [1.2.0] - 2026-12-15 (yanked — replaced by 1.2.1)
+### Changed
+- **Spotify menu & icon cleanup:** Removed the `"Music"` badge from the Spotify sidebar item and replaced the headphones icon with the Spotify logo across the sidebar, rail, welcome chip, explorer header, editor toolbars, Spotify pane, and background-playback notification.
+- **About & repository credits:** Updated the About pane to show the installed edition (`With Spotify` / `No Spotify`) and credit **Hridwik Mohan** alongside upstream `xnotes-android`. Removed fabricated preview/banner images from the repository, kept the real app icon and screenshots, added clean Spotify and ExamSIDE logos, and tightened the documentation.
+
+## [1.2.0] - 2026-12-17 (yanked — replaced by 1.2.1)
 
 ### Added
 - **JEE Main & Advanced Mock Tests (powered by ExamSIDE)** — Full CBT-style mock test section under **Backstage → Study → Mock Tests** covering all 95 JEE Main and 79 JEE Advanced syllabus chapters. Only the public chapter directory and seeded paper links are bundled; questions, diagrams, and explanations load live from `questions.examside.com` on your device with a 24-hour index cache.

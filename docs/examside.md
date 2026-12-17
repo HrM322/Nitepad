@@ -1,4 +1,4 @@
-# ExamSIDE Integration
+# <picture><source media="(prefers-color-scheme: dark)" srcset="assets/examside-logo-dark.svg" /><img src="assets/examside-logo-light.svg" alt="ExamSIDE Questions" height="32" /></picture>
 
 Nitepad embeds [ExamSIDE Questions](https://questions.examside.com/) inside Android's system `WebView` so you can browse previous-year questions (PYQs), switch into side-by-side rough-work solving, and import past-paper PDFs directly as editable notes without leaving the app.
 
@@ -43,7 +43,7 @@ ExamSIDE paper PDFs on `pdf.questions.examgoal.com/download/paper/.../{en,en-dar
 
 - **Layout:** Side-by-side on wide screens (`>= 680 dp`), stacked top/bottom on phones, with a draggable divider (`25%–70%` fraction) and **Swap side** / **Expand** / **Close** actions.
 - **Back button:** While the compact phone navigation drawer is open, Back closes the drawer first. Otherwise Back pops the `WebView` history when possible, then closes the split pane or returns from ExamSIDE to Home.
-- **Night invert:** Toggling the contrast icon injects a CSS inversion filter (`invert(0.92) hue-rotate(180deg)` with `background: #fff` so the canvas inverts to dark) and disables Chromium's algorithmic darkening (`isAlgorithmicDarkeningAllowed` / `FORCE_DARK_ON`) while active so the two never double-invert. Images remain inverted once so black-ink physics and chemistry PNG diagrams stay visible on dark backgrounds. The filter is also re-applied on client-side SPA route transitions.
+- **Night invert & text size:** Toggling the contrast icon injects a CSS inversion filter (`invert(0.92) hue-rotate(180deg)` with `background: #fff` so the canvas inverts to dark) and disables Chromium's algorithmic darkening (`isAlgorithmicDarkeningAllowed` / `FORCE_DARK_ON`) while active so the two never double-invert. Images remain inverted once so black-ink physics and chemistry PNG diagrams stay visible on dark backgrounds. The filter is also re-applied on client-side SPA route transitions. You can adjust text zoom (`70%–150%`) from the `⋮` overflow menu, and both night invert and text zoom are remembered across restarts.
 - **Lifecycle:** `WebView.onPause()` and `onResume()` follow the host `LifecycleOwner`.
 
 ## On-Device Verification Checklist

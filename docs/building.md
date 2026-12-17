@@ -8,21 +8,27 @@
 
 ## Build commands
 
+Nitepad defines one Gradle flavor dimension (`edition`) with two flavors: **`spotify`** (default, includes the built-in Spotify Web Player) and **`nospotify`** (strips Spotify UI, `SpotifyPlaybackService`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and `WAKE_LOCK`). Both share `applicationId = "com.nitepad"`.
+
 ```bash
-# 1. Run JVM unit tests & compile Release Kotlin
-./gradlew :app:testDebugUnitTest :app:compileReleaseKotlin
+# 1. Run JVM unit tests & compile Release Kotlin for both editions
+./gradlew :app:testSpotifyDebugUnitTest :app:compileSpotifyReleaseKotlin :app:compileNospotifyReleaseKotlin
 
-# 2. Build ready-to-install per-ABI + universal release APKs (matches CI without private secrets)
-./gradlew :app:assembleRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
+# 2. Build ready-to-install per-ABI + universal release APKs (with Spotify)
+./gradlew :app:assembleSpotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
-# 3. Build single reproducible unsigned universal release APK (com.nitepad — matches F-Droid)
-./gradlew :app:assembleRelease
+# 3. Build ready-to-install per-ABI + universal release APKs (without Spotify)
+./gradlew :app:assembleNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
-# 4. Build per-ABI + universal release APKs with your private keystore.properties
-./gradlew :app:assembleRelease -PsplitApks=true -PincludeArtProfile=true
+# 4. Build single reproducible unsigned universal release APK (matches F-Droid)
+./gradlew :app:assembleNospotifyRelease
 
-# 5. Build debug APK (com.nitepad.debug)
-./gradlew :app:assembleDebug
+# 5. Build per-ABI + universal release APKs with your private keystore.properties
+./gradlew :app:assembleSpotifyRelease :app:assembleNospotifyRelease -PsplitApks=true -PincludeArtProfile=true
+
+# 6. Build debug APKs (com.nitepad.debug)
+./gradlew :app:assembleSpotifyDebug
+./gradlew :app:assembleNospotifyDebug
 ```
 
 ### Optional Gradle properties
@@ -68,15 +74,18 @@ All signing configs explicitly enable **APK Signature Scheme v2 + v3** (v1/v4 di
 CI runs `tools/verify-apk.sh` on every generated APK before uploading. You can run it locally too:
 
 ```bash
-tools/verify-apk.sh app/build/outputs/apk/release/app-arm64-v8a-release.apk \
+tools/verify-apk.sh app/build/outputs/apk/spotify/release/app-spotify-arm64-v8a-release.apk \
   --package com.nitepad \
   --label Nitepad \
-  --version-code 77 \
+  --version-code 80 \
   --abis arm64-v8a \
   --signed \
   --expect-profile \
+  --expect-spotify \
   --expected-sha256 4297ebd20ea95d3a82cb4dd0231a3d4dc8ba74de380f503c260c465a551e2d4c
 ```
+
+Pass `--forbid-spotify` instead of `--expect-spotify` when verifying `nospotify` APKs to confirm `SpotifyPlaybackService`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and `WAKE_LOCK` are absent.
 
 It checks:
 - ZIP integrity (`testzip`), absence of duplicate entries, and presence of `AndroidManifest.xml`, `resources.arsc`, `classes.dex`, and (with `--expect-profile`) `assets/dexopt/baseline.prof`

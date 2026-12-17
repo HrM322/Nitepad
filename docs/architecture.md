@@ -1,22 +1,19 @@
-# Architecture Overview
+# Architecture
 
-Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`, Kotlin package `com.xnotes`) combining a Jetpack Compose UI with a low-latency OpenGL ES 3.0 ink renderer and native C/C++ libraries for PDF rendering and syntax highlighting.
-
-<p align="center">
-  <img src="assets/architecture-overview.png" alt="Nitepad v1.0 System and Build Architecture" width="100%" />
-</p>
+Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`, Kotlin package `com.xnotes`) combining a Jetpack Compose UI with an OpenGL ES 3.0 ink renderer and native C/C++ libraries for PDF rendering and syntax highlighting.
 
 ## Repository layout
 
 | Path | Purpose |
 | --- | --- |
 | `app/src/main/java/com/xnotes/` | Kotlin source (UI, document model, rendering, storage, platform services) |
+| `app/src/nospotify/` | Manifest overlay that removes Spotify service and permissions in the `nospotify` flavor |
 | `app/src/main/cpp/` | Vendored PDFium and Tree-sitter sources + JNI bindings (`libxnotespdf`, `libxnotests`) |
 | `app/src/main/res/` | Android resources, themes, notification icons, and localized strings (`Nitepad`) |
 | `app/src/main/assets/` | Bundled fonts (Inter, JetBrains Mono, Fira, etc.), templates, 10 bundled covers, and third-party licenses |
-| `app/src/test/java/com/xnotes/` | JVM JUnit 4 unit tests (`ExamSideUrlTest`, `SpotifyUrlTest`, `SettingsTest`) |
+| `app/src/test/java/com/xnotes/` | JVM JUnit 4 unit tests (`ExamSideUrlTest`, `SpotifyUrlTest`, `MockExamTest`, `IncomingNoteIntentTest`, `SettingsTest`) |
 | `app/signing/` | Public fallback keystore (`dev-public.p12`) and signing key docs |
-| `docs/` | Documentation hub (`building.md`, `examside.md`, `spotify.md`, `architecture.md`), assets, previews, and screenshots |
+| `docs/` | Guides (`building.md`, `examside.md`, `mock-tests.md`, `spotify.md`, `architecture.md`), logos, and real screenshots |
 | `fastlane/` | Play Store / F-Droid Fastlane metadata, changelogs, and store graphics |
 | `fdroid/` | F-Droid build recipe (`com.nitepad.yml`) |
 | `tools/` | `verify-apk.sh` APK verifier and PDFium sync scripts/patches |
@@ -39,4 +36,4 @@ Nitepad is a single-module Android app (`:app`, `applicationId = "com.nitepad"`,
 - **Gradle / AGP / Kotlin** — Gradle 8.13, AGP 8.12.3, Kotlin 2.2.21, Compose BOM `2026.05.01`, `androidx.profileinstaller:1.4.1`, `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`, JVM target 17.
 - **NDK / CMake** — NDK `27.0.12077973`, CMake `3.22.1`, ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, 16 KB ELF page-size alignment.
 - **Upstream compatibility** — Kotlin `namespace` (`com.xnotes`), JNI symbols (`Java_com_xnotes_*`), and `.xnote` / `.xcanvas` format keys are intentionally kept unchanged from upstream `xnotes-android` so existing notebooks remain readable.
-- **CI & releases** — `.github/workflows/android-release.yml` runs `:app:testDebugUnitTest`, `:app:compileReleaseKotlin`, and parallel advisory `:app:lintDebug`, builds the unified R8-optimized `release` APKs (`-PsplitApks=true -PincludeArtProfile=true`, signed with private `KEYSTORE_*` secrets or `-PusePublicSigning=true` fallback), verifies every APK with `tools/verify-apk.sh` (including `--label Nitepad` and `--expect-profile`), writes `SHA256SUMS.txt`, and publishes to GitHub Releases. See [`building.md`](building.md).
+- **CI & releases** — `.github/workflows/android-release.yml` runs `:app:testSpotifyDebugUnitTest`, `:app:compileSpotifyReleaseKotlin`, `:app:compileNospotifyReleaseKotlin`, and advisory `:app:lintSpotifyDebug`. On branch pushes, tags, and manual dispatches it builds both `spotify` and `nospotify` release APKs in parallel (`-PsplitApks=true -PincludeArtProfile=true`, signed with private `KEYSTORE_*` secrets or `-PusePublicSigning=true`), verifies all 8 APKs with `tools/verify-apk.sh`, writes `SHA256SUMS.txt`, and publishes to GitHub Releases when tagged. See [`building.md`](building.md).

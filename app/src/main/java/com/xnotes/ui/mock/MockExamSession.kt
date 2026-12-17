@@ -872,6 +872,17 @@ class MockExamSession(context: Context) {
         persistHistoryAsync(next)
     }
 
+    fun startMistakeDrill(source: MockAttempt, includeSkipped: Boolean = false): Boolean {
+        val drill = MockExamEngine.buildMistakeAttempt(
+            source = source,
+            attemptId = UUID.randomUUID().toString(),
+            nowMs = System.currentTimeMillis(),
+            includeSkipped = includeSkipped,
+        ) ?: return false
+        openFreshAttempt(drill)
+        return true
+    }
+
     fun retakeAttempt(source: MockAttempt) {
         val resetQs = source.questions.map {
             it.copy(

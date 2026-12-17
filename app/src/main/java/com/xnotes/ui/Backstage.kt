@@ -356,11 +356,13 @@ private fun BackstageContent(
     LaunchedEffect(editor.browseRoot) { editor.browseRoot?.let { r -> withContext(Dispatchers.IO) { editor.purgeExpiredTrash(r, prefs.trashDays) } } }
     // Kept while its inputs hold, so folding the sidebar never recomposes the rail or the sidebar.
     val showRecent = prefs.sidebarRecent && editor.browseRoot != null
-    val nav = remember(view, shownColors, activeColor, pins, activePin, trashCount, showRecent, recentActive) {
+    val showSpotify = com.xnotes.BuildConfig.ENABLE_SPOTIFY && spotify != null
+    val nav = remember(view, shownColors, activeColor, pins, activePin, trashCount, showRecent, recentActive, showSpotify) {
         SidebarNav(
             view = view,
             homeSelected = view == BackstageView.HOME && activePin < 0 && activeColor == null && !recentActive,
             recent = if (!showRecent) null else recentActive,
+            showSpotify = showSpotify,
             onRecent = { selectView(BackstageView.HOME); explorerNav = ExplorerNav(null, recent = true) },
             colors = shownColors,
             activeColor = activeColor,
@@ -400,7 +402,8 @@ private fun BackstageContent(
                 Modifier.fillMaxSize(), editor, view, compact, drawerOpen, { animateClose = true; drawerOpen = true }, { selectView(BackstageView.HOME) },
                 calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
                 { selectView(BackstageView.PREFERENCES) },
-                { selectView(BackstageView.EXAMSIDE) }, { selectView(BackstageView.MOCK_TESTS) }, { selectView(BackstageView.SPOTIFY) },
+                { selectView(BackstageView.EXAMSIDE) }, { selectView(BackstageView.MOCK_TESTS) },
+                if (showSpotify) ({ selectView(BackstageView.SPOTIFY) }) else null,
                 examSide, examSideMounted, onSolveWithNote, onImportExamSidePdf,
                 spotify, spotifyMounted, onListenWithNote,
                 mockExam, mockExamMounted, onMockRoughSheet, onOpenExamSideUrl,
@@ -443,7 +446,8 @@ private fun BackstageContent(
                 editor, view, compact, true, { setRailed(false) }, { selectView(BackstageView.HOME) },
                 calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
                 { selectView(BackstageView.PREFERENCES) },
-                { selectView(BackstageView.EXAMSIDE) }, { selectView(BackstageView.MOCK_TESTS) }, { selectView(BackstageView.SPOTIFY) },
+                { selectView(BackstageView.EXAMSIDE) }, { selectView(BackstageView.MOCK_TESTS) },
+                if (showSpotify) ({ selectView(BackstageView.SPOTIFY) }) else null,
                 examSide, examSideMounted, onSolveWithNote, onImportExamSidePdf,
                 spotify, spotifyMounted, onListenWithNote,
                 mockExam, mockExamMounted, onMockRoughSheet, onOpenExamSideUrl,
@@ -487,6 +491,7 @@ private class SidebarNav(
     val homeSelected: Boolean,
     /** Whether Recent is showing; null leaves Recent out of the sidebar. */
     val recent: Boolean?,
+    val showSpotify: Boolean,
     val onRecent: () -> Unit,
     /** Named colours only, by name; unnamed ones never reach the sidebar. */
     val colors: List<Pair<Rgba, String>>,
@@ -539,12 +544,13 @@ private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, onCollapse: ()
                 selected = nav.view == BackstageView.MOCK_TESTS,
                 badge = stringResource(R.string.mock_tests_badge),
             ) { nav.onSelectView(BackstageView.MOCK_TESTS) }
-            Command(
-                XnotesIcons.headphones,
-                stringResource(R.string.spotify),
-                selected = nav.view == BackstageView.SPOTIFY,
-                badge = stringResource(R.string.spotify_badge),
-            ) { nav.onSelectView(BackstageView.SPOTIFY) }
+            if (nav.showSpotify) {
+                Command(
+                    XnotesIcons.spotify,
+                    stringResource(R.string.spotify),
+                    selected = nav.view == BackstageView.SPOTIFY,
+                ) { nav.onSelectView(BackstageView.SPOTIFY) }
+            }
             if (nav.colors.isNotEmpty()) {
                 SidebarLabel(stringResource(R.string.toolbar_colours))
                 nav.colors.forEach { (color, name) ->
@@ -596,7 +602,9 @@ private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> U
             RailDivider()
             RailItem(XnotesIcons.graduationCap, stringResource(R.string.examside), selected = nav.view == BackstageView.EXAMSIDE) { nav.onSelectView(BackstageView.EXAMSIDE) }
             RailItem(XnotesIcons.clipboardCheck, stringResource(R.string.mock_tests), selected = nav.view == BackstageView.MOCK_TESTS) { nav.onSelectView(BackstageView.MOCK_TESTS) }
-            RailItem(XnotesIcons.headphones, stringResource(R.string.spotify), selected = nav.view == BackstageView.SPOTIFY) { nav.onSelectView(BackstageView.SPOTIFY) }
+            if (nav.showSpotify) {
+                RailItem(XnotesIcons.spotify, stringResource(R.string.spotify), selected = nav.view == BackstageView.SPOTIFY) { nav.onSelectView(BackstageView.SPOTIFY) }
+            }
             if (nav.pins.isNotEmpty()) Spacer(Modifier.height(8.dp))
             nav.pins.forEachIndexed { i, pin ->
                 key(pin.uri) {
@@ -636,7 +644,7 @@ private fun BackstageMain(
     onOpenPreferences: () -> Unit,
     onOpenExamSide: () -> Unit,
     onOpenMockTests: () -> Unit,
-    onOpenSpotify: () -> Unit,
+    onOpenSpotify: (() -> Unit)?,
     examSide: ExamSideSession?,
     examSideMounted: Boolean,
     onSolveWithNote: () -> Unit,
@@ -706,7 +714,7 @@ private fun BackstageMain(
                         handleBack = !(compact && sidebarOpen),
                     )
                 }
-                BackstageView.SPOTIFY -> if (spotify != null) {
+                BackstageView.SPOTIFY -> if (com.xnotes.BuildConfig.ENABLE_SPOTIFY && spotify != null) {
                     SpotifyPane(
                         session = spotify,
                         compactPane = false,
@@ -1036,7 +1044,7 @@ private fun HomePane(
     link: ExplorerLink,
     onOpenExamSide: () -> Unit,
     onOpenMockTests: () -> Unit,
-    onOpenSpotify: () -> Unit,
+    onOpenSpotify: (() -> Unit)?,
 ) {
     val focusManager = LocalFocusManager.current
     // A tap on empty space anywhere in the pane drops focus from the search field, dismissing it
@@ -1093,7 +1101,7 @@ private fun ExplorerSection(
     link: ExplorerLink,
     onOpenExamSide: () -> Unit,
     onOpenMockTests: () -> Unit,
-    onOpenSpotify: () -> Unit,
+    onOpenSpotify: (() -> Unit)?,
 ) {
     val palette = LocalPalette.current
     val root = editor.browseRoot
@@ -1163,7 +1171,6 @@ private fun ExplorerSection(
                         PrimaryButton(XnotesIcons.database, stringResource(R.string.use_app_storage), Modifier.fillMaxHeight()) { editor.useInternalStorage() }
                     }
                     Spacer(Modifier.height(16.dp))
-                    val spotifyTint = spotifyAccent(palette.isDark)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1207,24 +1214,27 @@ private fun ExplorerSection(
                                 fontWeight = FontWeight.Medium,
                             )
                         }
-                        Row(
-                            Modifier
-                                .height(40.dp)
-                                .clip(CircleShape)
-                                .background(spotifyTint.copy(alpha = 0.12f))
-                                .border(1.dp, spotifyTint.copy(alpha = 0.30f), CircleShape)
-                                .clickable(role = Role.Button, onClick = onOpenSpotify)
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(XnotesIcons.headphones, null, tint = spotifyTint, modifier = Modifier.size(18.dp))
-                            Text(
-                                stringResource(R.string.spotify),
-                                color = palette.text.toComposeColor(),
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
+                        if (onOpenSpotify != null) {
+                            val spotifyTint = spotifyAccent(palette.isDark)
+                            Row(
+                                Modifier
+                                    .height(40.dp)
+                                    .clip(CircleShape)
+                                    .background(spotifyTint.copy(alpha = 0.12f))
+                                    .border(1.dp, spotifyTint.copy(alpha = 0.30f), CircleShape)
+                                    .clickable(role = Role.Button, onClick = onOpenSpotify)
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(XnotesIcons.spotify, null, tint = spotifyTint, modifier = Modifier.size(18.dp))
+                                Text(
+                                    stringResource(R.string.spotify),
+                                    color = palette.text.toComposeColor(),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
                     }
                 }
@@ -2067,9 +2077,11 @@ private fun ExplorerSection(
                     Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
                         ExplorerIcon(XnotesIcons.clipboardCheck, stringResource(R.string.mock_tests_open_hint), com.xnotes.ui.mock.mockAccent(palette.isDark), onClick = onOpenMockTests)
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
-                        ExplorerIcon(XnotesIcons.headphones, stringResource(R.string.spotify_open_hint), spotifyAccent(palette.isDark), onClick = onOpenSpotify)
+                    if (onOpenSpotify != null) {
+                        Spacer(Modifier.width(4.dp))
+                        Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
+                            ExplorerIcon(XnotesIcons.spotify, stringResource(R.string.spotify_open_hint), spotifyAccent(palette.isDark), onClick = onOpenSpotify)
+                        }
                     }
                     Spacer(Modifier.width(4.dp))
                     var optionsOpen by remember { mutableStateOf(false) }

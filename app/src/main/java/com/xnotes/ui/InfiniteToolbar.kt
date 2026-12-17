@@ -103,7 +103,7 @@ fun InfiniteToolbar(
                     }
                     onToggleSpotify?.let {
                         ToolbarIcon(
-                            XnotesIcons.headphones,
+                            XnotesIcons.spotify,
                             stringResource(R.string.spotify),
                             active = spotifyOpen,
                             hint = if (spotifyRunning && !spotifyOpen) stringResource(R.string.spotify_running_hint) else null,

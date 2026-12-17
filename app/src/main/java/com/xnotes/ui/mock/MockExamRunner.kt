@@ -948,6 +948,9 @@ internal fun MockReviewScreen(
     val analytics = remember(attempt, session.history, report) {
         MockExamAnalytics.analyze(attempt, session.history, precomputedReport = report)
     }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val shareTitle = stringResource(R.string.mock_share_report)
+    val copiedMsg = stringResource(R.string.mock_report_copied)
     var tab by remember(attempt.attemptId) { mutableStateOf(ReviewTab.ANALYSIS) }
     var filter by remember(attempt.attemptId) { mutableStateOf(ReviewFilter.ALL) }
     var reviewIndex by remember(attempt.attemptId) { mutableIntStateOf(0) }
@@ -973,6 +976,27 @@ internal fun MockReviewScreen(
                 Text(attempt.title, color = textCol, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val deltaSuffix = analytics.comparison.deltaMarksVsPrev?.let { " (${MockExamAnalytics.formatSignedInt(it)})" } ?: ""
                 Text("${report.totalMarks}/${report.maxMarks}$deltaSuffix · ${attempt.exam.label}", color = dimCol, fontSize = 11.sp, maxLines = 1)
+            }
+            ExplorerIcon(XnotesIcons.share, shareTitle) {
+                val summary = MockExamAnalytics.formatSummaryText(analytics)
+                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, attempt.title)
+                    putExtra(android.content.Intent.EXTRA_TEXT, summary)
+                }
+                val launched = runCatching {
+                    ctx.startActivity(
+                        android.content.Intent.createChooser(intent, shareTitle)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }.isSuccess
+                if (!launched) {
+                    runCatching {
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText(attempt.title, summary))
+                        android.widget.Toast.makeText(ctx, copiedMsg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
             ExplorerIcon(XnotesIcons.rotateRight, stringResource(R.string.mock_retake), onClick = onRetake)
             if (!compactPane && onOpenRoughSheet != null) {
@@ -1024,6 +1048,7 @@ internal fun MockReviewScreen(
                             reviewIndex = report.byQuestion.firstOrNull { it.outcome == GradeOutcome.WRONG }?.index ?: 0
                             tab = ReviewTab.SOLUTIONS
                         },
+                        onRetryWrong = { session.startMistakeDrill(attempt) },
                         onOpenSolutions = {
                             filter = ReviewFilter.ALL
                             tab = ReviewTab.SOLUTIONS

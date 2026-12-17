@@ -1,18 +1,16 @@
-# Built-in Spotify Web Player
+# <img src="assets/spotify-logo.svg" alt="Spotify" width="24" height="24" align="absmiddle" /> Spotify Web Player
+
+*Included in the **With Spotify** (`spotify`) edition only. In the **Without Spotify** (`nospotify`) edition, all Spotify UI entries, `SpotifyPlaybackService`, and the `FOREGROUND_SERVICE_MEDIA_PLAYBACK` / `WAKE_LOCK` permissions are stripped.*
 
 Nitepad embeds the official Spotify Web Player (`https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S`, **Made For You**) inside a dedicated pane so you can queue study playlists, sign in to your own account, and keep audio playing while switching to ExamSIDE, switching apps, or locking the screen.
 
 Nitepad is not affiliated with or endorsed by Spotify AB. Spotify accounts, playlists, and streams are governed by Spotify's own terms and privacy policy.
 
-<p align="center">
-  <img src="previews/spotify-lockscreen.png" alt="Spotify in-app login and Android lockscreen mediaPlayback notification" width="96%" />
-</p>
-
 ## Where it lives
 
 - **Home sidebar & rail** — **Spotify** opens the full-pane web player.
-- **Home welcome strip & compact header** — quick shortcut pill / headphones icon.
-- **Editor & infinite-canvas toolbar** — pinned trailing **headphones** toggle docks Spotify beside the open note (dragging the divider resizes the split; `⇄` swaps sides; `⤢` expands). A small green indicator dot marks the icon whenever a session is running in the background.
+- **Home welcome strip & compact header** — quick shortcut pill / Spotify icon.
+- **Editor & infinite-canvas toolbar** — pinned trailing **Spotify** toggle docks Spotify beside the open note (dragging the divider resizes the split; `⇄` swaps sides; `⤢` expands). A small green indicator dot marks the icon whenever a session is running in the background.
 - **Listen beside a note** — **Note** button in the full-pane header jumps straight into a split view with your most recent or new note.
 - **Lazy startup** — the `WebView` and playback service are only created the first time you open Spotify. Tapping **×** hides the pane without interrupting music; **⋮ → Stop & close** (or **Stop** on the notification) tears both down.
 - **Split-screen viewport & keyboard fit** — When **Desktop site** is active and the docked pane is narrower than `860 dp`, Nitepad dynamically scales `open.spotify.com`'s `<meta name="viewport">` (clamped at `0.38×` with horizontal-scroll fallback and pinch-zoom preserved, debounced while dragging the divider) so playback controls and track lists stay reachable instead of clipping off-screen. Login/OAuth pages and **Mobile site** mode are left untouched at `1:1`. Split slots are clipped to bounds, padded above the soft keyboard (`imePadding`), and show a compact **Log in** pill when the pane is at least `380 dp` wide.
@@ -61,7 +59,7 @@ Automated CI runs JVM unit tests (`SpotifyUrlTest`) and builds signed/unsigned A
 
 1. Open **Spotify** from Home and confirm **Made For You** loads in desktop layout.
 2. Tap **Log in**, sign in with email/password or 6-digit email code (plus test switching away for the code), and confirm the **Log in** pill disappears and **Account** / **Sign out** appear in **⋮**.
-3. Start playback, dock beside a note (**Note**), then switch the companion pane to **ExamSIDE** — verify music keeps playing and the toolbar headphones icon stays highlighted.
+3. Start playback, dock beside a note (**Note**), then switch the companion pane to **ExamSIDE** — verify music keeps playing and the toolbar Spotify icon stays highlighted.
 4. Press the Android Home button and turn off the screen for 5+ minutes — verify playback continues, the notification shows the track title, and **Play / Pause**, **Next**, and **Stop** work from the shade.
 5. Toggle **⋮ → Background playback: Off**, press Home, and confirm playback pauses.
 6. Tap **⋮ → Sign out**, confirm Spotify returns to signed-out state, and verify your ExamSIDE session remains intact.

@@ -19,6 +19,7 @@ EXPECTED_SHA256=""
 ALLOW_DEBUGGABLE=false
 EXPECT_PROFILE=false
 EXPECTED_LABEL=""
+SPOTIFY_MODE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -30,6 +31,8 @@ while [ $# -gt 0 ]; do
     --expected-sha256) EXPECTED_SHA256="$(echo "$2" | tr '[:upper:]' '[:lower:]' | tr -d ':')"; shift 2 ;;
     --allow-debuggable) ALLOW_DEBUGGABLE=true; shift ;;
     --expect-profile) EXPECT_PROFILE=true; shift ;;
+    --expect-spotify) SPOTIFY_MODE="expect"; shift ;;
+    --forbid-spotify) SPOTIFY_MODE="forbid"; shift ;;
     *) echo "::error::Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -153,6 +156,21 @@ fi
 if [ -n "$EXPECTED_ABIS" ]; then
   EXP_SORTED=$(echo "$EXPECTED_ABIS" | tr ',' '\n' | sort | paste -sd, -)
   [ "$ABIS" = "$EXP_SORTED" ] || fail "native-code=$ABIS expected=$EXP_SORTED"
+fi
+
+if [ "$SPOTIFY_MODE" = "expect" ]; then
+  grep -q 'SpotifyPlaybackService' <<< "$XMLTREE" || fail "missing SpotifyPlaybackService in Spotify edition"
+  grep -q 'FOREGROUND_SERVICE_MEDIA_PLAYBACK' <<< "$XMLTREE" || fail "missing FOREGROUND_SERVICE_MEDIA_PLAYBACK in Spotify edition"
+elif [ "$SPOTIFY_MODE" = "forbid" ]; then
+  if grep -q 'SpotifyPlaybackService' <<< "$XMLTREE"; then
+    fail "SpotifyPlaybackService must not be present in no-Spotify edition"
+  fi
+  if grep -q 'FOREGROUND_SERVICE_MEDIA_PLAYBACK' <<< "$XMLTREE"; then
+    fail "FOREGROUND_SERVICE_MEDIA_PLAYBACK must not be present in no-Spotify edition"
+  fi
+  if grep -q 'android.permission.WAKE_LOCK' <<< "$XMLTREE"; then
+    fail "WAKE_LOCK must not be present in no-Spotify edition"
+  fi
 fi
 
 # Verify providers, an enabled MAIN/LAUNCHER entry (activity or activity-alias),
