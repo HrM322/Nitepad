@@ -92,10 +92,10 @@ internal fun MockAnalysisTab(
     onDrillSubject: (JeeSubject, Set<String>) -> Unit,
     onDrillChapters: (Set<String>) -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
+    val es = examSideColors()
+    val textCol = es.ink
+    val dimCol = es.inkSubtle
+    val borderCol = es.border
     val report = analytics.report
     val attempt = analytics.attempt
     val comp = analytics.comparison
@@ -104,6 +104,7 @@ internal fun MockAnalysisTab(
     Column(
         Modifier
             .fillMaxSize()
+            .background(es.canvas)
             .verticalScroll(rememberScrollState())
             .padding(if (compactPane) 12.dp else 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -116,9 +117,9 @@ internal fun MockAnalysisTab(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.panel.toComposeColor())
-                    .border(1.dp, borderCol, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(es.surface)
+                    .border(1.dp, borderCol, RoundedCornerShape(14.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -128,12 +129,14 @@ internal fun MockAnalysisTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(stringResource(R.string.mock_total_score), color = dimCol, fontSize = 12.sp)
                             MiniTag(analytics.performanceBand, bColor)
+                            MiniTag(attempt.difficulty.label, difficultyColor(attempt.difficulty, es))
                             if (comp.isNewBest) {
                                 MiniTag(stringResource(R.string.mock_new_best), NtaGreen)
                             }
@@ -188,7 +191,7 @@ internal fun MockAnalysisTab(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(palette.menuBg.toComposeColor())
+                        .background(es.surfaceMuted)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -241,7 +244,44 @@ internal fun MockAnalysisTab(
                 }
             }
 
-            // 2. Pending keys banner
+            // 2. Difficulty-wise accuracy breakdown
+            if (analytics.byDifficulty.isNotEmpty()) {
+                SectionCard(stringResource(R.string.mock_difficulty_breakdown)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (b in analytics.byDifficulty) {
+                            val tier = b.key.toIntOrNull() ?: 2
+                            val col = difficultyTierColor(tier, es)
+                            val accText = b.accuracyPct?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—"
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(es.surfaceMuted)
+                                    .border(1.dp, es.border, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(col))
+                                    Text(b.label, color = es.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(accText, color = col, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    "${b.correct}✓ ${b.wrong}✗ / ${b.total} Q",
+                                    color = es.inkSubtle,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Pending keys banner
             if (report.pendingKey > 0) {
                 Row(
                     Modifier
@@ -282,7 +322,7 @@ internal fun MockAnalysisTab(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(NtaRed.copy(alpha = if (palette.isDark) 0.16f else 0.08f))
+                        .background(NtaRed.copy(alpha = if (es.isDark) 0.16f else 0.08f))
                         .border(1.dp, NtaRed.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -333,7 +373,7 @@ internal fun MockAnalysisTab(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(ic.copy(alpha = if (palette.isDark) 0.12f else 0.07f))
+                                    .background(ic.copy(alpha = if (es.isDark) 0.12f else 0.07f))
                                     .border(1.dp, ic.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
                                     .padding(horizontal = 12.dp, vertical = 9.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),

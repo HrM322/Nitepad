@@ -277,6 +277,58 @@ enum class SamplingMode(val id: String) {
     BALANCED("balanced"),
 }
 
+/**
+ * Target difficulty level chosen when generating a mock test.
+ * `NORMAL` mirrors a realistic JEE distribution (~30% Easy / 50% Medium / 20% Hard for Main;
+ * ~20% Easy / 45% Medium / 35% Hard for Advanced).
+ */
+enum class DifficultyLevel(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val badge: String,
+    val description: String,
+) {
+    NORMAL(
+        id = "normal",
+        label = "Normal (JEE)",
+        shortLabel = "Normal",
+        badge = "Like JEE",
+        description = "Balanced real-exam mix of Easy, Medium & Hard PYQs",
+    ),
+    EASY(
+        id = "easy",
+        label = "Easy",
+        shortLabel = "Easy",
+        badge = "Foundation",
+        description = "Direct formula & single-concept questions for speed",
+    ),
+    MEDIUM(
+        id = "medium",
+        label = "Medium",
+        shortLabel = "Medium",
+        badge = "Moderate",
+        description = "Standard conceptual & two-step JEE questions",
+    ),
+    HARD(
+        id = "hard",
+        label = "Hard",
+        shortLabel = "Hard",
+        badge = "Challenge",
+        description = "Lengthy, multi-concept, statement & tough PYQs",
+    );
+
+    companion object {
+        fun fromId(id: String?): DifficultyLevel = entries.firstOrNull { it.id == id } ?: NORMAL
+    }
+}
+
+internal fun difficultyTierLabel(tier: Int): String = when (tier) {
+    1 -> "Easy"
+    3 -> "Hard"
+    else -> "Medium"
+}
+
 /** Authentic 5-state NTA JEE Main & IIT JEE Advanced CBT question palette states. */
 enum class PaletteState {
     NOT_VISITED,
@@ -357,6 +409,8 @@ data class IndexedPyq(
     val chapterTitle: String,
     val examLabel: String,
     val year: Int,
+    /** Estimated difficulty tier: 1 = Easy, 2 = Medium, 3 = Hard. */
+    val difficultyTier: Int = 2,
 )
 
 data class MockQuestion(
@@ -381,6 +435,8 @@ data class MockQuestion(
     val spentSeconds: Int = 0,
     val manualOverride: ManualOverride = ManualOverride.NONE,
     val keyAutoDetected: Boolean = false,
+    /** Estimated difficulty tier: 1 = Easy, 2 = Medium, 3 = Hard. */
+    val difficultyTier: Int = 2,
 ) {
     val isAnswered: Boolean get() = !response.isBlank
 
@@ -415,6 +471,7 @@ data class MockConfig(
     val includeOutOfSyllabus: Boolean = false,
     val yearFilter: YearFilter = YearFilter.LATEST_2022,
     val samplingMode: SamplingMode = SamplingMode.WEIGHTED,
+    val difficulty: DifficultyLevel = DifficultyLevel.NORMAL,
     val skipSeen: Boolean = true,
     val hideMetaDuringTest: Boolean = true,
     val useCustomCounts: Boolean = false,
@@ -442,6 +499,7 @@ data class MockAttempt(
     val currentIndex: Int,
     val questions: List<MockQuestion>,
     val warnings: List<String> = emptyList(),
+    val difficulty: DifficultyLevel = DifficultyLevel.NORMAL,
 ) {
     val subjects: List<JeeSubject>
         get() = JeeSubject.entries.filter { subj -> questions.any { it.subject == subj } }
@@ -518,4 +576,6 @@ data class BuildProgress(
     val completed: Int,
     val total: Int,
     val label: String,
+    val stage: String = "",
+    val collectedCount: Int = 0,
 )

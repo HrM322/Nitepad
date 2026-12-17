@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: Nitepad version
-      placeholder: e.g. 1.2.0 (79)
+      placeholder: e.g. 1.2.1 (80)
     validations:
       required: true
   - type: dropdown

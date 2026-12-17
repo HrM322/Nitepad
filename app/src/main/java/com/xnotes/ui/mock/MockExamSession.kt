@@ -12,6 +12,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -22,7 +23,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.xnotes.R
 import com.xnotes.ui.ExamSideUrl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,26 +45,52 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedReader
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStreamReader
+import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
 
 private const val BRIDGE_NAME = "NitepadMock"
 private const val INDEX_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
 private const val MAX_HISTORY_ENTRIES = 40
 private const val MAX_SEEN_IDS = 5000
-private const val MAX_HTML_BYTES = 4 * 1024 * 1024
+private const val MAX_CACHE_FILE_BYTES = 2L * 1024L * 1024L
+private const val MAX_BRIDGE_PAYLOAD_CHARS = 262_144
 private const val MAX_REDIRECTS = 4
-private const val FULL_SYLLABUS_CHAPTERS_PER_SUBJECT = 16
-private const val MAX_CONCURRENT_FETCHES = 3
-private const val FETCH_PACE_MS = 90L
+private const val FULL_SYLLABUS_CHAPTERS_PER_SUBJECT = 8
+private const val FULL_SYLLABUS_MIN_CHAPTERS_BEFORE_EARLY_STOP = 5
+private const val FULL_SYLLABUS_WEBVIEW_CAP_PER_SUBJECT = 4
+private const val MAX_CONCURRENT_FETCHES = 2
+private const val MAX_CONSECUTIVE_WEBVIEW_FAILURES = 3
+private const val FETCH_PACE_MS = 80L
 private const val REVEAL_FALLBACK_DELAY_MS = 2400L
-private const val WEBVIEW_FETCH_TIMEOUT_MS = 14_000L
+private const val WEBVIEW_FETCH_TIMEOUT_MS = 10_000L
 private const val INVERT_STYLE_ID = "nitepad-mock-invert"
+private const val HTTP_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+private sealed class StreamFetchResult<out T> {
+    data class Ok<T>(val data: T) : StreamFetchResult<T>()
+    data object Challenge : StreamFetchResult<Nothing>()
+    data object Failed : StreamFetchResult<Nothing>()
+}
+
+private enum class LoaderExtractMode {
+    CHAPTER,
+    PAPER,
+    YEAR_INDEX,
+}
 
 /**
  * Origin-checked JavaScript bridge exposed strictly to the mock-exam [WebView].
@@ -76,31 +105,45 @@ class MockExamBridge(
 
     @JavascriptInterface
     fun onQuestionReady(payloadJson: String) {
-        if (payloadJson.length > 262_144) return
+        if (payloadJson.length > MAX_BRIDGE_PAYLOAD_CHARS) return
         main.post {
-            if (isTrustedOrigin()) onReady(payloadJson)
+            runCatching { if (isTrustedOrigin()) onReady(payloadJson) }
         }
     }
 
     @JavascriptInterface
-    fun onPageHtml(token: Int, html: String) {
-        if (html.length > MAX_HTML_BYTES) return
+    fun onPageHtml(token: Int, payload: String) {
+        // Always resolve the pending deferred so the loader never stalls until timeout.
+        val safe = if (payload.length > MAX_BRIDGE_PAYLOAD_CHARS) "" else payload
         main.post {
-            if (isTrustedOrigin()) onHtmlCaptured(token, html)
+            runCatching { onHtmlCaptured(token, if (isTrustedOrigin()) safe else "") }
         }
     }
 }
 
 /**
  * Holds mock-test configuration, active attempt state, countdown timer, history persistence,
- * polite on-device ExamSIDE index fetching (with 24h disk cache and automatic WebView fallback),
- * and a single reusable spoiler-free Exam Mode [WebView] shared across full-screen and split-screen
- * rough-work mode.
+ * memory-safe streaming ExamSIDE index fetching (with 24h JSON disk cache and lightweight compact-DOM
+ * WebView fallback), and a single reusable spoiler-free Exam Mode [WebView] shared across
+ * full-screen and split-screen rough-work mode.
  */
 @Stable
 class MockExamSession(context: Context) {
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ ->
+        mainHandler.post {
+            buildProgress = null
+            buildJob = null
+            loadingPapers = false
+            refreshingKeys = false
+            keysFetchProgress = null
+            if (buildError == null) {
+                buildError = appContext.getString(R.string.mock_err_unexpected)
+            }
+            destroyLoaderWebView()
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private val storeDir = File(appContext.filesDir, "mock_tests").apply { mkdirs() }
     private val cacheDir = File(appContext.cacheDir, "mock_index").apply { mkdirs() }
     private val activeFile = File(storeDir, "active.json")
@@ -135,6 +178,8 @@ class MockExamSession(context: Context) {
         private set
     var buildError by mutableStateOf<String?>(null)
         private set
+    var buildNeedsVerification by mutableStateOf(false)
+        private set
     var refreshingKeys by mutableStateOf(false)
         private set
     var keysFetchProgress by mutableStateOf<Pair<Int, Int>?>(null)
@@ -162,6 +207,9 @@ class MockExamSession(context: Context) {
     private var loaderWebView: WebView? = null
     private val webViewFetchMutex = Mutex()
     private var loaderTokenSeq = AtomicInteger(1)
+    private var loaderExtractMode = LoaderExtractMode.CHAPTER
+    private var loaderPaperPrefix = ""
+    private var loaderExamSlug = "jee-main"
     private var loaderPending: Pair<Int, CompletableDeferred<String?>>? = null
     private var hostToken = 0
     private var loadedUrl: String = ""
@@ -187,12 +235,18 @@ class MockExamSession(context: Context) {
 
     private fun loadPersistedState() {
         scope.launch(Dispatchers.IO) {
+            // Reclaim any legacy raw-HTML or v1 cache files left by older app versions.
+            runCatching {
+                cacheDir.listFiles()?.forEach { f ->
+                    if (f.name.startsWith("html_") || f.name.startsWith("ch_")) f.delete()
+                }
+            }
             val savedActive = runCatching {
-                if (activeFile.isFile) MockExamParser.decodeAttempt(JSONObject(activeFile.readText())) else null
+                readBoundedText(activeFile)?.let { MockExamParser.decodeAttempt(JSONObject(it)) }
             }.getOrNull()?.takeIf { it.phase != AttemptPhase.SUBMITTED && it.questions.isNotEmpty() }
 
             val savedHistory = runCatching {
-                if (historyFile.isFile) MockExamParser.decodeHistory(historyFile.readText()) else emptyList()
+                readBoundedText(historyFile)?.let { MockExamParser.decodeHistory(it) } ?: emptyList()
             }.getOrDefault(emptyList())
 
             val savedSeen = runCatching {
@@ -215,23 +269,31 @@ class MockExamSession(context: Context) {
 
     fun updateConfig(transform: (MockConfig) -> MockConfig) {
         buildError = null
+        buildNeedsVerification = false
         config = transform(config)
     }
 
     fun selectExam(exam: JeeExam) {
-        val pattern = ExamPatterns.defaultFor(exam)
+        selectExamAndMode(exam, config.mode)
+    }
+
+    fun selectExamAndMode(exam: JeeExam, mode: MockSourceMode) {
+        val pattern = if (config.exam == exam) config.pattern else ExamPatterns.defaultFor(exam)
+        val sameExam = config.exam == exam
         buildError = null
+        buildNeedsVerification = false
         config = config.copy(
             exam = exam,
+            mode = mode,
             pattern = pattern,
-            selectedChapterKeys = emptySet(),
-            selectedPaper = null,
-            includeOutOfSyllabus = false,
-            customSinglePerSubject = if (exam == JeeExam.MAIN) 10 else 4,
-            customMultiPerSubject = if (exam == JeeExam.MAIN) 0 else 4,
-            customNumericalPerSubject = if (exam == JeeExam.MAIN) 5 else 4,
-            customMatchPerSubject = 0,
-            customDurationMinutes = MockExamEngine.recommendedDurationMinutes(
+            selectedChapterKeys = if (sameExam) config.selectedChapterKeys else emptySet(),
+            selectedPaper = if (sameExam) config.selectedPaper else null,
+            includeOutOfSyllabus = if (sameExam) config.includeOutOfSyllabus else false,
+            customSinglePerSubject = if (sameExam) config.customSinglePerSubject else if (exam == JeeExam.MAIN) 10 else 4,
+            customMultiPerSubject = if (sameExam) config.customMultiPerSubject else if (exam == JeeExam.MAIN) 0 else 4,
+            customNumericalPerSubject = if (sameExam) config.customNumericalPerSubject else if (exam == JeeExam.MAIN) 5 else 4,
+            customMatchPerSubject = if (sameExam) config.customMatchPerSubject else 0,
+            customDurationMinutes = if (sameExam) config.customDurationMinutes else MockExamEngine.recommendedDurationMinutes(
                 exam,
                 (if (exam == JeeExam.MAIN) 15 else 12) * 3,
             ),
@@ -248,19 +310,42 @@ class MockExamSession(context: Context) {
         loadingPapers = true
         scope.launch {
             try {
-                val html = fetchExamSideHtml(exam.yearWiseIndexUrl, cacheKey = "papers_${exam.id}", forceRefresh = force)
-                if (html != null) {
-                    val parsed = withContext(Dispatchers.Default) { MockExamParser.parseYearWiseIndex(html, exam) }
-                    if (parsed.isNotEmpty()) {
-                        val merged = LinkedHashMap<String, PastPaperRef>()
-                        for (p in parsed) merged[p.slug] = p
-                        for (p in MockSyllabus.seededPapersFor(exam)) merged.putIfAbsent(p.slug, p)
-                        val list = merged.values.sortedWith(compareByDescending<PastPaperRef> { it.year })
-                        if (exam == JeeExam.MAIN) papersMain = list else papersAdvanced = list
+                val cached = if (!force) readCachedPapers(exam) else null
+                val parsed: List<PastPaperRef>? = if (!cached.isNullOrEmpty()) {
+                    cached
+                } else {
+                    val outcome = withContext(Dispatchers.IO) {
+                        streamExamSide(exam.yearWiseIndexUrl) { r -> MockExamParser.parseYearWiseIndexStream(r, exam) }
                     }
+                    when (outcome) {
+                        is StreamFetchResult.Ok -> outcome.data.takeIf { it.isNotEmpty() }
+                        is StreamFetchResult.Challenge -> {
+                            val json = fetchCompactJsonViaWebView(
+                                url = exam.yearWiseIndexUrl,
+                                mode = LoaderExtractMode.YEAR_INDEX,
+                                examSlug = exam.slug,
+                            )
+                            json?.takeIf { it != "CF" }?.let {
+                                withContext(Dispatchers.Default) { MockExamParser.parseExtractedYearIndexJson(it, exam) }
+                            }?.takeIf { it.isNotEmpty() }
+                        }
+                        is StreamFetchResult.Failed -> null
+                    }?.also { writeCachedPapers(exam, it) }
                 }
+                if (!parsed.isNullOrEmpty()) {
+                    val merged = LinkedHashMap<String, PastPaperRef>()
+                    for (p in parsed) merged[p.slug] = p
+                    for (p in MockSyllabus.seededPapersFor(exam)) merged.putIfAbsent(p.slug, p)
+                    val list = merged.values.sortedWith(compareByDescending<PastPaperRef> { it.year })
+                    if (exam == JeeExam.MAIN) papersMain = list else papersAdvanced = list
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep seeded papers visible if network/parser fails.
             } finally {
                 loadingPapers = false
+                if (buildJob == null) destroyLoaderWebView()
             }
         }
     }
@@ -310,11 +395,13 @@ class MockExamSession(context: Context) {
         buildJob?.cancel()
         buildJob = null
         buildProgress = null
+        destroyLoaderWebView()
     }
 
     fun startBuild(overridePaper: PastPaperRef? = null) {
         buildJob?.cancel()
         buildError = null
+        buildNeedsVerification = false
         val snap = if (overridePaper != null) {
             config.copy(exam = overridePaper.exam, mode = MockSourceMode.PAST_PAPER, selectedPaper = overridePaper)
         } else {
@@ -331,25 +418,63 @@ class MockExamSession(context: Context) {
                 } else {
                     buildChapterMock(snap)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: OutOfMemoryError) {
+                buildError = appContext.getString(R.string.mock_err_low_memory)
+            } catch (_: Throwable) {
+                if (buildError == null) {
+                    buildError = appContext.getString(R.string.mock_err_unexpected)
+                }
             } finally {
                 buildProgress = null
                 buildJob = null
+                if (!loadingPapers) destroyLoaderWebView()
             }
         }
     }
 
     private suspend fun buildPastPaper(snap: MockConfig, paper: PastPaperRef) {
-        buildProgress = BuildProgress(0, 1, paper.title)
-        val html = fetchExamSideHtml(paper.url, cacheKey = "paper_${paper.exam.id}_${paper.slug}")
-        if (html == null) {
-            buildError = appContext.getString(R.string.mock_err_network)
+        buildProgress = BuildProgress(0, 1, paper.title, stage = "Loading paper…")
+        val cacheKey = "paper_${paper.exam.id}_${paper.slug}"
+        val cached = readCachedIndexByFileKey(cacheKey)
+        var sawChallenge = false
+        val items: List<IndexedPyq>? = if (!cached.isNullOrEmpty()) {
+            cached
+        } else {
+            val outcome = withContext(Dispatchers.IO) {
+                streamExamSide(paper.url) { r -> MockExamParser.parseYearWisePaperStream(r, paper) }
+            }
+            when (outcome) {
+                is StreamFetchResult.Ok -> outcome.data
+                is StreamFetchResult.Challenge -> {
+                    sawChallenge = true
+                    buildProgress = BuildProgress(0, 1, paper.title, stage = "Verifying with ExamSIDE…")
+                    val json = fetchCompactJsonViaWebView(
+                        url = paper.url,
+                        mode = LoaderExtractMode.PAPER,
+                        paperPrefix = "/past-years/year-wise/jee/${paper.exam.slug}/${paper.slug}/",
+                    )
+                    if (json != null && json != "CF") {
+                        sawChallenge = false
+                        withContext(Dispatchers.Default) { MockExamParser.parseExtractedPaperLinksJson(json, paper) }
+                    } else {
+                        null
+                    }
+                }
+                is StreamFetchResult.Failed -> null
+            }?.also { if (it.isNotEmpty()) writeCachedIndexByFileKey(cacheKey, it) }
+        }
+        if (items == null) {
+            buildNeedsVerification = sawChallenge
+            buildError = appContext.getString(if (sawChallenge) R.string.mock_err_verify_examside else R.string.mock_err_network)
             return
         }
-        val items = withContext(Dispatchers.Default) { MockExamParser.parseYearWisePaper(html, paper) }
         if (items.isEmpty()) {
             buildError = appContext.getString(R.string.mock_err_no_questions)
             return
         }
+        buildProgress = BuildProgress(1, 1, paper.title, stage = "Assembling paper…", collectedCount = items.size)
         val questions = withContext(Dispatchers.Default) { MockExamEngine.assemblePastPaper(paper, items) }
         val pattern = when {
             paper.exam == JeeExam.MAIN && paper.year in 2021..2024 -> ExamPatterns.JEE_MAIN_LEGACY
@@ -375,6 +500,7 @@ class MockExamSession(context: Context) {
                 currentIndex = 0,
                 questions = questions,
                 warnings = listOf(appContext.getString(R.string.mock_paper_auto_detect_note)),
+                difficulty = DifficultyLevel.NORMAL,
             ),
         )
     }
@@ -385,62 +511,198 @@ class MockExamSession(context: Context) {
             buildError = appContext.getString(R.string.mock_err_pick_chapters)
             return
         }
-        val toFetch = if (snap.mode == MockSourceMode.FULL_SYLLABUS) {
+        val rawSelected = if (snap.mode == MockSourceMode.FULL_SYLLABUS) {
             MockSyllabus.chooseChaptersToFetch(targetChapters, FULL_SYLLABUS_CHAPTERS_PER_SUBJECT, snap.samplingMode)
         } else {
             targetChapters
         }
+        // Interleave [P1, C1, M1, P2, C2, M2, ...] so every subject progresses together and early-stop stays balanced.
+        val interleaved = interleaveBySubject(rawSelected)
+        val sections = MockExamEngine.resolveSections(snap)
 
-        val total = toFetch.size
-        val done = AtomicInteger(0)
-        val sem = Semaphore(MAX_CONCURRENT_FETCHES)
-        val pool = LinkedHashMap<String, List<IndexedPyq>>()
-        var anyFailed = 0
+        val pool = ConcurrentHashMap<String, List<IndexedPyq>>()
+        val fetchedPerSubject = ConcurrentHashMap<JeeSubject, AtomicInteger>()
+        val collectedTotal = AtomicInteger(0)
+        val failedCount = AtomicInteger(0)
+        val doneCount = AtomicInteger(0)
+        val consecutiveWebViewFails = AtomicInteger(0)
+        val abortChallenge = AtomicBoolean(false)
+        val useWebViewFallback = AtomicBoolean(false)
+        val anyChallenge = AtomicBoolean(false)
 
-        buildProgress = BuildProgress(0, total, toFetch.first().title)
+        // Step 1: Read cached chapters first (instant, zero network).
+        val uncached = ArrayList<SyllabusChapter>(interleaved.size)
+        for (ch in interleaved) {
+            val cached = readCachedChapterIndex(ch.key)
+            if (cached != null && cached.isNotEmpty()) {
+                pool[ch.key] = cached
+                fetchedPerSubject.getOrPut(ch.subject) { AtomicInteger(0) }.incrementAndGet()
+                collectedTotal.addAndGet(cached.size)
+                doneCount.incrementAndGet()
+            } else {
+                uncached.add(ch)
+            }
+        }
 
-        val fetchedPairs = coroutineScope {
-            toFetch.map { ch ->
-                async {
-                    sem.withPermit {
-                        val cached = readCachedChapterIndex(ch.key)
-                        val items = if (cached != null) {
-                            cached
-                        } else {
+        val initialTotal = interleaved.size
+        buildProgress = BuildProgress(
+            completed = doneCount.get(),
+            total = initialTotal,
+            label = uncached.firstOrNull()?.title ?: interleaved.first().title,
+            stage = if (uncached.isEmpty()) "Loaded from cache" else "Connecting to ExamSIDE…",
+            collectedCount = collectedTotal.get(),
+        )
+
+        fun subjectHasEnough(subject: JeeSubject): Boolean {
+            if (snap.mode != MockSourceMode.FULL_SYLLABUS) return false
+            val cap = if (useWebViewFallback.get()) FULL_SYLLABUS_WEBVIEW_CAP_PER_SUBJECT else FULL_SYLLABUS_CHAPTERS_PER_SUBJECT
+            val count = fetchedPerSubject[subject]?.get() ?: 0
+            if (count >= cap) return true
+            if (count < FULL_SYLLABUS_MIN_CHAPTERS_BEFORE_EARLY_STOP) return false
+            val subjItems = interleaved.asSequence()
+                .filter { it.subject == subject }
+                .flatMap { pool[it.key].orEmpty().asSequence() }
+                .filter { snap.yearFilter.minYear == 0 || it.year >= snap.yearFilter.minYear }
+                .toList()
+            return sections.all { sec ->
+                if (sec.count <= 0) true
+                else {
+                    val avail = subjItems.count { it.kind == sec.kind || (sec.kind == QuestionKind.MATCH_LIST && it.kind == QuestionKind.SINGLE_MCQ) }
+                    avail >= sec.count * 3
+                }
+            }
+        }
+
+        suspend fun fetchOneChapter(ch: SyllabusChapter): List<IndexedPyq>? {
+            if (!useWebViewFallback.get()) {
+                val outcome = withContext(Dispatchers.IO) {
+                    streamExamSide(ch.url) { r -> MockExamParser.parseChapterStream(r, ch) }
+                }
+                when (outcome) {
+                    is StreamFetchResult.Ok -> {
+                        if (outcome.data.isNotEmpty()) {
+                            writeCachedChapterIndex(ch.key, outcome.data)
+                            consecutiveWebViewFails.set(0)
+                            return outcome.data
+                        }
+                        // Empty HTTP body may indicate JS-only shell — fall through to compact WebView once.
+                        useWebViewFallback.set(true)
+                    }
+                    is StreamFetchResult.Challenge -> {
+                        anyChallenge.set(true)
+                        useWebViewFallback.set(true)
+                    }
+                    is StreamFetchResult.Failed -> return null
+                }
+            }
+            if (abortChallenge.get()) return null
+            val json = fetchCompactJsonViaWebView(url = ch.url, mode = LoaderExtractMode.CHAPTER)
+            if (json == "CF" || json.isNullOrBlank()) {
+                if (json == "CF") anyChallenge.set(true)
+                if (consecutiveWebViewFails.incrementAndGet() >= MAX_CONSECUTIVE_WEBVIEW_FAILURES) {
+                    abortChallenge.set(true)
+                }
+                return null
+            }
+            val parsed = withContext(Dispatchers.Default) { MockExamParser.parseExtractedLinksJson(json, ch) }
+            if (parsed.isNotEmpty()) {
+                consecutiveWebViewFails.set(0)
+                writeCachedChapterIndex(ch.key, parsed)
+            }
+            return parsed
+        }
+
+        // Step 2: Probe the first uncached chapter before launching concurrency.
+        val remaining = ArrayList<SyllabusChapter>()
+        if (uncached.isNotEmpty()) {
+            val probe = uncached.first()
+            buildProgress = BuildProgress(
+                completed = doneCount.get(),
+                total = initialTotal,
+                label = probe.title,
+                stage = "Fetching ${probe.subject.shortLabel}…",
+                collectedCount = collectedTotal.get(),
+            )
+            val probeItems = fetchOneChapter(probe)
+            if (probeItems != null) {
+                pool[probe.key] = probeItems
+                fetchedPerSubject.getOrPut(probe.subject) { AtomicInteger(0) }.incrementAndGet()
+                collectedTotal.addAndGet(probeItems.size)
+            } else {
+                failedCount.incrementAndGet()
+            }
+            doneCount.incrementAndGet()
+            remaining.addAll(uncached.drop(1))
+        }
+
+        // Step 3: Fetch remaining chapters with bounded concurrency, early-stop, and WebView cap.
+        if (remaining.isNotEmpty() && !abortChallenge.get()) {
+            val sem = Semaphore(MAX_CONCURRENT_FETCHES)
+            val displayTotal = if (useWebViewFallback.get() && snap.mode == MockSourceMode.FULL_SYLLABUS) {
+                minOf(initialTotal, doneCount.get() + FULL_SYLLABUS_WEBVIEW_CAP_PER_SUBJECT * 3)
+            } else {
+                initialTotal
+            }
+            coroutineScope {
+                remaining.map { ch ->
+                    async {
+                        sem.withPermit {
+                            if (abortChallenge.get() || subjectHasEnough(ch.subject)) {
+                                doneCount.incrementAndGet()
+                                return@withPermit
+                            }
                             delay(FETCH_PACE_MS)
-                            val html = fetchExamSideHtml(ch.url, cacheKey = null)
-                            if (html != null) {
-                                val parsed = withContext(Dispatchers.Default) { MockExamParser.parseChapterPage(html, ch) }
-                                if (parsed.isNotEmpty()) writeCachedChapterIndex(ch.key, parsed)
-                                parsed
+                            if (abortChallenge.get() || subjectHasEnough(ch.subject)) {
+                                doneCount.incrementAndGet()
+                                return@withPermit
+                            }
+                            val items = fetchOneChapter(ch)
+                            if (items != null) {
+                                pool[ch.key] = items
+                                fetchedPerSubject.getOrPut(ch.subject) { AtomicInteger(0) }.incrementAndGet()
+                                collectedTotal.addAndGet(items.size)
                             } else {
-                                null
+                                failedCount.incrementAndGet()
+                            }
+                            val done = doneCount.incrementAndGet()
+                            withContext(Dispatchers.Main.immediate) {
+                                buildProgress = BuildProgress(
+                                    completed = done.coerceAtMost(displayTotal),
+                                    total = displayTotal.coerceAtLeast(done),
+                                    label = ch.title,
+                                    stage = if (useWebViewFallback.get()) "Syncing via browser…" else "Fetching ${ch.subject.shortLabel}…",
+                                    collectedCount = collectedTotal.get(),
+                                )
                             }
                         }
-                        val count = done.incrementAndGet()
-                        withContext(Dispatchers.Main.immediate) {
-                            buildProgress = BuildProgress(count, total, ch.title)
-                        }
-                        ch.key to items
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
         }
 
-        for ((key, items) in fetchedPairs) {
-            if (items == null) anyFailed++ else pool[key] = items
-        }
-
-        val totalFound = pool.values.sumOf { it.size }
+        val totalFound = collectedTotal.get()
         if (totalFound == 0) {
+            val challenge = anyChallenge.get()
+            buildNeedsVerification = challenge
             buildError = appContext.getString(
-                if (anyFailed > 0) R.string.mock_err_network else R.string.mock_err_no_questions,
+                when {
+                    challenge -> R.string.mock_err_verify_examside
+                    failedCount.get() > 0 -> R.string.mock_err_network
+                    else -> R.string.mock_err_no_questions
+                },
             )
             return
         }
 
+        buildProgress = BuildProgress(
+            completed = initialTotal,
+            total = initialTotal,
+            label = "Selecting ${snap.difficulty.label} PYQs…",
+            stage = "Building paper",
+            collectedCount = totalFound,
+        )
         val (questions, baseWarnings) = withContext(Dispatchers.Default) {
-            MockExamEngine.assembleCustomPaper(snap, toFetch, pool, seenIds)
+            MockExamEngine.assembleCustomPaper(snap, rawSelected, pool, seenIds)
         }
         if (questions.isEmpty()) {
             buildError = appContext.getString(R.string.mock_err_no_questions)
@@ -448,8 +710,12 @@ class MockExamSession(context: Context) {
         }
 
         val warnings = baseWarnings.toMutableList()
+        val anyFailed = failedCount.get()
         if (anyFailed > 0) {
             warnings.add(appContext.resources.getQuantityString(R.plurals.mock_warn_chapters_failed, anyFailed, anyFailed))
+        }
+        if (useWebViewFallback.get() && snap.mode == MockSourceMode.FULL_SYLLABUS) {
+            warnings.add("Loaded a compact high-weightage chapter set while ExamSIDE requested browser verification.")
         }
 
         val durationMin = when {
@@ -474,8 +740,26 @@ class MockExamSession(context: Context) {
                 currentIndex = 0,
                 questions = questions,
                 warnings = warnings,
+                difficulty = snap.difficulty,
             ),
         )
+    }
+
+    private fun interleaveBySubject(chapters: List<SyllabusChapter>): List<SyllabusChapter> {
+        val buckets = JeeSubject.entries.map { s -> ArrayDeque(chapters.filter { it.subject == s }) }
+        val out = ArrayList<SyllabusChapter>(chapters.size)
+        while (out.size < chapters.size) {
+            var added = false
+            for (b in buckets) {
+                val next = b.removeFirstOrNull()
+                if (next != null) {
+                    out.add(next)
+                    added = true
+                }
+            }
+            if (!added) break
+        }
+        return out
     }
 
     private fun openFreshAttempt(attempt: MockAttempt) {
@@ -846,9 +1130,16 @@ class MockExamSession(context: Context) {
                         async {
                             sem.withPermit {
                                 delay(FETCH_PACE_MS)
-                                val html = fetchExamSideHtml(q.url, cacheKey = null, allowWebViewFallback = false)
-                                val meta = html?.let {
-                                    withContext(Dispatchers.Default) { MockExamParser.extractFirstQuestionFromHtml(it, q.kind) }
+                                val meta = withContext(Dispatchers.IO) {
+                                    when (
+                                        val res = streamExamSide(q.url) { r ->
+                                            val m = MockExamParser.extractFirstQuestionFromStream(r, q.kind)
+                                            MockExamParser.StreamParseResult(listOf(m), m.sawChallenge, 0)
+                                        }
+                                    ) {
+                                        is StreamFetchResult.Ok -> res.data.firstOrNull()
+                                        else -> null
+                                    }
                                 }
                                 keysFetchProgress = done.incrementAndGet() to targets.size
                                 idx to meta
@@ -879,6 +1170,10 @@ class MockExamSession(context: Context) {
                         }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Leave already-found keys intact if a network or parse error occurs.
             } finally {
                 refreshingKeys = false
                 keysFetchProgress = null
@@ -1073,7 +1368,7 @@ class MockExamSession(context: Context) {
                 ExamSideUrl.isBrowseHost(host)
             },
             onReady = { payload -> handleQuestionReady(payload) },
-            onHtmlCaptured = { token, html -> handleLoaderHtml(token, html) },
+            onHtmlCaptured = { token, html -> handleLoaderPayload(token, html) },
         )
         wv.addJavascriptInterface(bridge, BRIDGE_NAME)
         wv.webViewClient = object : WebViewClient() {
@@ -1222,84 +1517,83 @@ class MockExamSession(context: Context) {
         wv.evaluateJavascript(js, null)
     }
 
-    // --- Polite HTTP fetch + 24h disk cache + offscreen WebView fallback ---
+    // --- Memory-safe streaming HTTP fetch + 24h JSON disk cache + compact-DOM WebView fallback ---
 
-    private fun chapterCacheFile(key: String): File {
-        val safe = key.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        return File(cacheDir, "ch_$safe.json")
+    private fun safeCacheFile(prefix: String, key: String): File {
+        val safe = key.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(140)
+        return File(cacheDir, "${prefix}_$safe.json")
     }
 
-    private suspend fun readCachedChapterIndex(key: String): List<IndexedPyq>? = withContext(Dispatchers.IO) {
-        val f = chapterCacheFile(key)
-        if (!f.isFile) return@withContext null
-        MockExamParser.decodeIndexCache(f.readText(), System.currentTimeMillis(), INDEX_CACHE_TTL_MS)
+    private fun readBoundedText(file: File): String? {
+        if (!file.isFile) return null
+        val len = file.length()
+        if (len <= 0L || len > MAX_CACHE_FILE_BYTES) {
+            runCatching { file.delete() }
+            return null
+        }
+        return runCatching { file.readText() }.onFailure { runCatching { file.delete() } }.getOrNull()
     }
 
-    private suspend fun writeCachedChapterIndex(key: String, items: List<IndexedPyq>) = withContext(Dispatchers.IO) {
+    private suspend fun readCachedChapterIndex(key: String): List<IndexedPyq>? =
+        readCachedIndexByFileKey("ch_$key")
+
+    private suspend fun writeCachedChapterIndex(key: String, items: List<IndexedPyq>) =
+        writeCachedIndexByFileKey("ch_$key", items)
+
+    private suspend fun readCachedIndexByFileKey(key: String): List<IndexedPyq>? = withContext(Dispatchers.IO) {
+        val f = safeCacheFile("idx", key)
+        val raw = readBoundedText(f) ?: return@withContext null
+        val decoded = MockExamParser.decodeIndexCache(raw, System.currentTimeMillis(), INDEX_CACHE_TTL_MS)
+        if (decoded == null) runCatching { f.delete() }
+        decoded
+    }
+
+    private suspend fun writeCachedIndexByFileKey(key: String, items: List<IndexedPyq>) = withContext(Dispatchers.IO) {
         runCatching {
-            chapterCacheFile(key).writeText(MockExamParser.encodeIndexCache(System.currentTimeMillis(), items))
+            safeCacheFile("idx", key).writeText(MockExamParser.encodeIndexCache(System.currentTimeMillis(), items))
         }
     }
 
-    private suspend fun fetchExamSideHtml(
-        url: String,
-        cacheKey: String?,
-        forceRefresh: Boolean = false,
-        allowWebViewFallback: Boolean = true,
-    ): String? {
-        if (cacheKey != null && !forceRefresh) {
-            val cached = withContext(Dispatchers.IO) {
-                val f = File(cacheDir, "html_${cacheKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.txt")
-                if (f.isFile && System.currentTimeMillis() - f.lastModified() <= INDEX_CACHE_TTL_MS) {
-                    runCatching { f.readText() }.getOrNull()
-                } else {
-                    null
-                }
-            }
-            if (!cached.isNullOrBlank()) return cached
-        }
-
-        val httpHtml = withContext(Dispatchers.IO) { httpGetExamSide(url) }
-        val resolved = if (httpHtml != null && !looksLikeChallenge(httpHtml)) {
-            httpHtml
-        } else if (allowWebViewFallback) {
-            fetchViaOffscreenWebView(url)
-        } else {
-            null
-        }
-
-        if (resolved != null && cacheKey != null) {
-            withContext(Dispatchers.IO) {
-                val f = File(cacheDir, "html_${cacheKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.txt")
-                runCatching { f.writeText(resolved) }
-            }
-        }
-        return resolved
+    private suspend fun readCachedPapers(exam: JeeExam): List<PastPaperRef>? = withContext(Dispatchers.IO) {
+        val f = safeCacheFile("papers", exam.id)
+        val raw = readBoundedText(f) ?: return@withContext null
+        val decoded = MockExamParser.decodePapersCache(raw, System.currentTimeMillis(), INDEX_CACHE_TTL_MS)
+        if (decoded == null) runCatching { f.delete() }
+        decoded
     }
 
-    private fun looksLikeChallenge(html: String): Boolean {
-        val head = if (html.length > 6000) html.substring(0, 6000) else html
-        val lower = head.lowercase(Locale.US)
-        return ("just a moment" in lower && "cloudflare" in lower) || "cf-browser-verification" in lower
+    private suspend fun writeCachedPapers(exam: JeeExam, papers: List<PastPaperRef>) = withContext(Dispatchers.IO) {
+        runCatching {
+            safeCacheFile("papers", exam.id).writeText(MockExamParser.encodePapersCache(System.currentTimeMillis(), papers))
+        }
     }
 
-    private fun httpGetExamSide(initialUrl: String): String? {
-        val ua = runCatching { WebSettings.getDefaultUserAgent(appContext) }.getOrNull()
-            ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+    /**
+     * Streams an HTTPS `questions.examside.com` response straight into [parse] using a small rolling
+     * buffer (with gzip decompression) without buffering the full HTML document on the heap.
+     */
+    private fun <T> streamExamSide(
+        initialUrl: String,
+        parse: (Reader) -> MockExamParser.StreamParseResult<T>,
+    ): StreamFetchResult<List<T>> {
         var current = initialUrl
         for (hop in 0..MAX_REDIRECTS) {
-            val uri = runCatching { URI(current) }.getOrNull() ?: return null
-            if (!uri.scheme.equals("https", true) || !ExamSideUrl.isBrowseHost(uri.host)) return null
+            if (Thread.currentThread().isInterrupted) return StreamFetchResult.Failed
+            val uri = runCatching { URI(current) }.getOrNull() ?: return StreamFetchResult.Failed
+            if (!uri.scheme.equals("https", true) || !ExamSideUrl.isBrowseHost(uri.host)) {
+                return StreamFetchResult.Failed
+            }
             var conn: HttpURLConnection? = null
             try {
                 conn = (URL(current).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
-                    connectTimeout = 10_000
-                    readTimeout = 15_000
+                    connectTimeout = 8_000
+                    readTimeout = 12_000
                     requestMethod = "GET"
-                    setRequestProperty("User-Agent", ua)
+                    setRequestProperty("User-Agent", HTTP_USER_AGENT)
                     setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                    setRequestProperty("Accept-Encoding", "gzip")
                     if (ExamSideUrl.shouldSendCookiesTo(uri.host)) {
                         val cookie = runCatching { CookieManager.getInstance().getCookie(current) }.getOrNull()
                         if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
@@ -1307,99 +1601,187 @@ class MockExamSession(context: Context) {
                 }
                 val code = conn.responseCode
                 if (code in 301..308 && code != 304) {
-                    val loc = conn.getHeaderField("Location") ?: return null
-                    current = runCatching { uri.resolve(loc).toString() }.getOrNull() ?: return null
+                    val loc = conn.getHeaderField("Location") ?: return StreamFetchResult.Failed
+                    current = runCatching { uri.resolve(loc).toString() }.getOrNull() ?: return StreamFetchResult.Failed
                     continue
                 }
-                if (code != HttpURLConnection.HTTP_OK) return null
-                val bytes = conn.inputStream.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buf = ByteArray(16 * 1024)
-                    var total = 0
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > MAX_HTML_BYTES) break
-                        out.write(buf, 0, n)
-                    }
-                    out.toByteArray()
+                if (code == 403 || code == 503 || code == 429) {
+                    return StreamFetchResult.Challenge
                 }
-                return String(bytes, Charsets.UTF_8)
-            } catch (_: Exception) {
-                return null
+                if (code != HttpURLConnection.HTTP_OK) {
+                    return StreamFetchResult.Failed
+                }
+                val isGzip = conn.contentEncoding?.contains("gzip", ignoreCase = true) == true
+                val rawStream = conn.inputStream ?: return StreamFetchResult.Failed
+                val decodedStream = if (isGzip) GZIPInputStream(BufferedInputStream(rawStream, 16_384)) else BufferedInputStream(rawStream, 16_384)
+                val parsed = BufferedReader(InputStreamReader(decodedStream, Charsets.UTF_8), 16_384).use { reader ->
+                    parse(reader)
+                }
+                return if (parsed.sawChallenge && parsed.items.isEmpty()) {
+                    StreamFetchResult.Challenge
+                } else {
+                    StreamFetchResult.Ok(parsed.items)
+                }
+            } catch (_: Throwable) {
+                return StreamFetchResult.Failed
             } finally {
-                conn?.disconnect()
+                runCatching { conn?.disconnect() }
             }
         }
-        return null
+        return StreamFetchResult.Failed
     }
 
+    /**
+     * Lightweight offscreen WebView fallback invoked only when Cloudflare blocks direct HTTP.
+     * Extracts ONLY a tiny compact JSON array of `<h2>` + `<a href>` entries (~10–25 KB) rather
+     * than copying multi-megabyte `outerHTML` across the JS bridge, and blocks extraneous assets.
+     */
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun fetchViaOffscreenWebView(url: String): String? = webViewFetchMutex.withLock {
+    private suspend fun fetchCompactJsonViaWebView(
+        url: String,
+        mode: LoaderExtractMode,
+        paperPrefix: String = "",
+        examSlug: String = "jee-main",
+    ): String? = webViewFetchMutex.withLock {
         withContext(Dispatchers.Main.immediate) {
-        val token = loaderTokenSeq.incrementAndGet()
-        val deferred = CompletableDeferred<String?>()
-        loaderPending?.second?.cancel()
-        loaderPending = token to deferred
+            val token = loaderTokenSeq.incrementAndGet()
+            val deferred = CompletableDeferred<String?>()
+            loaderPending?.second?.cancel()
+            loaderExtractMode = mode
+            loaderPaperPrefix = paperPrefix
+            loaderExamSlug = examSlug
+            loaderPending = token to deferred
 
-        val wv = loaderWebView ?: runCatching {
-            val created = WebView(appContext)
-            with(created.settings) {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                loadsImagesAutomatically = false
-                blockNetworkImage = true
-                allowFileAccess = false
-                allowContentAccess = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            }
-            val bridge = MockExamBridge(
-                isTrustedOrigin = {
-                    val host = runCatching { URI(created.url.orEmpty()).host }.getOrNull()
-                    ExamSideUrl.isBrowseHost(host)
-                },
-                onReady = {},
-                onHtmlCaptured = { t, html -> handleLoaderHtml(t, html) },
-            )
-            created.addJavascriptInterface(bridge, BRIDGE_NAME)
-            created.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                    val activeToken = loaderPending?.first ?: return
-                    val js = "(function(){try{window.$BRIDGE_NAME.onPageHtml($activeToken,document.documentElement?document.documentElement.outerHTML:'');}catch(e){window.$BRIDGE_NAME.onPageHtml($activeToken,'');}})();"
-                    view?.evaluateJavascript(js, null)
+            val wv = loaderWebView ?: runCatching {
+                val created = WebView(appContext)
+                with(created.settings) {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    loadsImagesAutomatically = false
+                    blockNetworkImage = true
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    cacheMode = WebSettings.LOAD_DEFAULT
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 }
+                val bridge = MockExamBridge(
+                    isTrustedOrigin = {
+                        val host = runCatching { URI(created.url.orEmpty()).host }.getOrNull()
+                        ExamSideUrl.isBrowseHost(host)
+                    },
+                    onReady = {},
+                    onHtmlCaptured = { t, payload -> handleLoaderPayload(t, payload) },
+                )
+                created.addJavascriptInterface(bridge, BRIDGE_NAME)
+                created.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val reqUrl = request?.url ?: return null
+                        if (request.isForMainFrame) return null
+                        val host = reqUrl.host?.lowercase(Locale.US).orEmpty()
+                        val path = reqUrl.path?.lowercase(Locale.US).orEmpty()
+                        val isAllowedHost = ExamSideUrl.isBrowseHost(host) ||
+                            host.endsWith(".cloudflare.com") || host == "challenges.cloudflare.com"
+                        val isHeavyAsset = path.endsWith(".css") || path.endsWith(".woff") || path.endsWith(".woff2") ||
+                            path.endsWith(".ttf") || path.endsWith(".png") || path.endsWith(".jpg") ||
+                            path.endsWith(".jpeg") || path.endsWith(".webp") || path.endsWith(".gif") ||
+                            path.endsWith(".svg") || path.endsWith(".mp4")
+                        return if (!isAllowedHost || isHeavyAsset) {
+                            WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        } else {
+                            null
+                        }
+                    }
 
-                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                    if (request?.isForMainFrame == true) {
-                        loaderPending?.second?.complete(null)
+                    override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                        val activeToken = loaderPending?.first ?: return
+                        if (finishedUrl.isNullOrBlank() || finishedUrl == "about:blank") return
+                        val host = runCatching { URI(finishedUrl).host }.getOrNull()
+                        if (!ExamSideUrl.isBrowseHost(host)) return
+                        val w = view ?: return
+                        dispatchLoaderExtract(w, activeToken, allowRetry = true)
+                    }
+
+                    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                        if (request?.isForMainFrame == true) {
+                            val pending = loaderPending
+                            loaderPending = null
+                            pending?.second?.complete(null)
+                        }
+                    }
+
+                    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                        val pending = loaderPending
+                        loaderPending = null
+                        pending?.second?.complete(null)
+                        loaderWebView = null
+                        runCatching { view?.destroy() }
+                        return true
                     }
                 }
+                created
+            }.getOrNull()?.also { loaderWebView = it } ?: return@withContext null
 
-                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                    loaderPending?.second?.complete(null)
-                    loaderWebView = null
-                    runCatching { view?.destroy() }
-                    return true
+            try {
+                wv.onResume()
+                wv.loadUrl(url)
+                withTimeoutOrNull(WEBVIEW_FETCH_TIMEOUT_MS) { deferred.await() }
+            } finally {
+                if (loaderPending?.first == token) loaderPending = null
+                runCatching {
+                    wv.stopLoading()
+                    wv.onPause()
                 }
             }
-            created
-        }.getOrNull()?.also { loaderWebView = it } ?: return@withContext null
-
-        wv.onResume()
-        wv.loadUrl(url)
-        val html = withTimeoutOrNull(WEBVIEW_FETCH_TIMEOUT_MS) { deferred.await() }
-        wv.stopLoading()
-        wv.onPause()
-        html?.takeIf { it.isNotBlank() && !looksLikeChallenge(it) }
         }
     }
 
-    private fun handleLoaderHtml(token: Int, html: String) {
+    private fun dispatchLoaderExtract(wv: WebView, token: Int, allowRetry: Boolean) {
+        val script = when (loaderExtractMode) {
+            LoaderExtractMode.CHAPTER -> "($EXTRACT_CHAPTER_LINKS_JS)();"
+            LoaderExtractMode.PAPER -> "($EXTRACT_PAPER_LINKS_JS)(${JSONObject.quote(loaderPaperPrefix)});"
+            LoaderExtractMode.YEAR_INDEX -> "($EXTRACT_YEAR_INDEX_JS)(${JSONObject.quote(loaderExamSlug)});"
+        }
+        runCatching {
+            wv.evaluateJavascript(script) { raw ->
+                val pending = loaderPending
+                if (pending == null || pending.first != token) return@evaluateJavascript
+                val decoded = runCatching {
+                    if (raw.isNullOrBlank() || raw == "null") "" else JSONArray("[$raw]").optString(0, "")
+                }.getOrDefault("")
+                if ((decoded == "CF" || decoded == "[]") && allowRetry) {
+                    mainHandler.postDelayed({
+                        if (loaderPending?.first == token && loaderWebView === wv) {
+                            dispatchLoaderExtract(wv, token, allowRetry = false)
+                        }
+                    }, 2200L)
+                } else {
+                    handleLoaderPayload(token, decoded)
+                }
+            }
+        }.onFailure {
+            handleLoaderPayload(token, "")
+        }
+    }
+
+    private fun handleLoaderPayload(token: Int, payload: String) {
         val pending = loaderPending
         if (pending != null && pending.first == token) {
             loaderPending = null
-            pending.second.complete(html.takeIf { it.isNotBlank() })
+            val safe = payload.takeIf { it.isNotBlank() && it.length <= MAX_BRIDGE_PAYLOAD_CHARS }
+            pending.second.complete(safe)
+        }
+    }
+
+    private fun destroyLoaderWebView() {
+        val pending = loaderPending
+        loaderPending = null
+        pending?.second?.complete(null)
+        val wv = loaderWebView ?: return
+        loaderWebView = null
+        runCatching {
+            wv.stopLoading()
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.destroy()
         }
     }
 
@@ -1415,16 +1797,14 @@ class MockExamSession(context: Context) {
         }
         scope.cancel()
         webView?.let { wv ->
-            wv.stopLoading()
-            (wv.parent as? ViewGroup)?.removeView(wv)
-            wv.destroy()
+            runCatching {
+                wv.stopLoading()
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.destroy()
+            }
         }
         webView = null
-        loaderWebView?.let { wv ->
-            wv.stopLoading()
-            wv.destroy()
-        }
-        loaderWebView = null
+        destroyLoaderWebView()
         webViewAlive = false
         onMessage = null
     }
@@ -1655,3 +2035,112 @@ function(reveal, hideMeta) {
   }
 }
 """.trimIndent()
+
+/** Compact pure-ES5 DOM walker for ExamSIDE chapter pages (returns `"CF"` on Cloudflare challenge). */
+private val EXTRACT_CHAPTER_LINKS_JS = """
+function() {
+  try {
+    var ttl = (document.title || '').toLowerCase();
+    if (ttl.indexOf('just a moment') >= 0 || ttl.indexOf('attention required') >= 0 || document.getElementById('cf-browser-verification')) {
+      return 'CF';
+    }
+    var nodes = document.querySelectorAll('h2, a[href*="/past-years/jee/question/"]');
+    var heading = '';
+    var out = [];
+    var seen = {};
+    var maxItems = 420;
+    for (var i = 0; i < nodes.length && out.length < maxItems; i++) {
+      var el = nodes[i];
+      if (el.tagName === 'H2') {
+        heading = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        continue;
+      }
+      if (!heading) continue;
+      var href = el.getAttribute('href') || '';
+      if (!href || seen[href]) continue;
+      seen[href] = 1;
+      var txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt.length > 360) txt = txt.slice(0, 260) + ' ' + txt.slice(-90);
+      out.push({
+        h: heading,
+        u: href,
+        t: txt,
+        im: !!el.querySelector('img'),
+        tb: !!el.querySelector('table'),
+        kx: el.querySelectorAll ? Math.min(el.querySelectorAll('.katex').length, 40) : 0
+      });
+    }
+    return JSON.stringify(out);
+  } catch (e) {
+    return '[]';
+  }
+}
+""".trimIndent()
+
+/** Compact pure-ES5 DOM walker for ExamSIDE year-wise paper pages. */
+private val EXTRACT_PAPER_LINKS_JS = """
+function(prefix) {
+  try {
+    var ttl = (document.title || '').toLowerCase();
+    if (ttl.indexOf('just a moment') >= 0 || ttl.indexOf('attention required') >= 0 || document.getElementById('cf-browser-verification')) {
+      return 'CF';
+    }
+    var nodes = document.querySelectorAll('h2, a[href*="/past-years/"]');
+    var heading = '';
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < nodes.length && out.length < 240; i++) {
+      var el = nodes[i];
+      if (el.tagName === 'H2') {
+        heading = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        continue;
+      }
+      if (!heading) continue;
+      var href = el.getAttribute('href') || '';
+      if (!href || seen[href]) continue;
+      if (href.indexOf(prefix) < 0 && href.indexOf('/past-years/jee/question/') < 0) continue;
+      seen[href] = 1;
+      var txt = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+      out.push({
+        h: heading,
+        u: href,
+        t: txt,
+        im: !!el.querySelector('img'),
+        tb: !!el.querySelector('table'),
+        kx: el.querySelectorAll ? Math.min(el.querySelectorAll('.katex').length, 40) : 0
+      });
+    }
+    return JSON.stringify(out);
+  } catch (e) {
+    return '[]';
+  }
+}
+""".trimIndent()
+
+/** Compact pure-ES5 DOM walker for ExamSIDE year-wise index pages. */
+private val EXTRACT_YEAR_INDEX_JS = """
+function(examSlug) {
+  try {
+    var ttl = (document.title || '').toLowerCase();
+    if (ttl.indexOf('just a moment') >= 0 || ttl.indexOf('attention required') >= 0 || document.getElementById('cf-browser-verification')) {
+      return 'CF';
+    }
+    var needle = '/past-years/year-wise/jee/' + examSlug + '/';
+    var nodes = document.querySelectorAll('a[href*="' + needle + '"]');
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < nodes.length && out.length < 360; i++) {
+      var el = nodes[i];
+      var href = el.getAttribute('href') || '';
+      if (!href || seen[href]) continue;
+      seen[href] = 1;
+      var txt = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+      out.push({ u: href, t: txt });
+    }
+    return JSON.stringify(out);
+  } catch (e) {
+    return '[]';
+  }
+}
+""".trimIndent()
+

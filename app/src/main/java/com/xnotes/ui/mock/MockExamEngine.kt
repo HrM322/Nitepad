@@ -297,6 +297,7 @@ object MockExamEngine {
         val result = ArrayList<MockQuestion>()
         val warnings = ArrayList<String>()
         var relaxedYears = false
+        var relaxedDifficulty = false
         var reusedSeen = false
         var qNum = 1
 
@@ -321,35 +322,77 @@ object MockExamEngine {
                     else -> setOf(sec.kind)
                 }
 
+                // Target tier sequence for each difficulty mode:
+                // - NORMAL distributes quotas across Easy (1), Medium (2), Hard (3) like real JEE.
+                // - EASY / MEDIUM / HARD try exact tier first, then relax to adjacent tiers if scarce.
+                val quotaPlan: List<Pair<Set<Int>, Int>> = when (config.difficulty) {
+                    DifficultyLevel.NORMAL -> {
+                        val easyFrac = if (config.exam == JeeExam.ADVANCED) 0.20 else 0.30
+                        val hardFrac = if (config.exam == JeeExam.ADVANCED) 0.35 else 0.20
+                        val qEasy = kotlin.math.round(wanted * easyFrac).toInt().coerceIn(0, wanted)
+                        val qHard = kotlin.math.round(wanted * hardFrac).toInt().coerceIn(0, wanted - qEasy)
+                        val qMed = (wanted - qEasy - qHard).coerceAtLeast(0)
+                        listOf(setOf(1) to qEasy, setOf(2) to qMed, setOf(3) to qHard)
+                    }
+                    DifficultyLevel.EASY -> listOf(setOf(1) to wanted)
+                    DifficultyLevel.MEDIUM -> listOf(setOf(2) to wanted)
+                    DifficultyLevel.HARD -> listOf(setOf(3) to wanted)
+                }
+
                 // 4-tier progressive relaxation: (strictKind, enforceYear, skipSeen)
-                val tiers = listOf(
+                val baseTiers = listOf(
                     Triple(true, true, config.skipSeen),
                     Triple(true, false, config.skipSeen),
                     Triple(false, true, config.skipSeen),
                     Triple(false, false, false),
                 )
 
-                for ((strictKind, enforceYear, skipSeen) in tiers) {
-                    if (picked.size >= wanted) break
-                    val kinds = compatibleKinds(strictKind)
-                    val eligible = subjPool.filter { (pyq, _) ->
-                        pyq.id !in usedIds &&
-                            pyq.kind in kinds &&
-                            (!enforceYear || config.yearFilter.minYear == 0 || pyq.year >= config.yearFilter.minYear) &&
-                            (!skipSeen || pyq.id !in seenIds)
+                fun pickFromPool(allowedDiffs: Set<Int>, targetExtra: Int, markRelaxedDiff: Boolean) {
+                    var rem = minOf(targetExtra, wanted - picked.size)
+                    if (rem <= 0) return
+                    for ((strictKind, enforceYear, skipSeen) in baseTiers) {
+                        if (rem <= 0) break
+                        val kinds = compatibleKinds(strictKind)
+                        val eligible = subjPool.filter { (pyq, _) ->
+                            pyq.id !in usedIds &&
+                                pyq.kind in kinds &&
+                                pyq.difficultyTier in allowedDiffs &&
+                                (!enforceYear || config.yearFilter.minYear == 0 || pyq.year >= config.yearFilter.minYear) &&
+                                (!skipSeen || pyq.id !in seenIds)
+                        }
+                        if (eligible.isEmpty()) continue
+                        val batch = selectDistributed(eligible, rem, config.samplingMode, rng)
+                        if (!enforceYear && config.yearFilter.minYear > 0 && batch.any { it.first.year < config.yearFilter.minYear }) {
+                            relaxedYears = true
+                        }
+                        if (!skipSeen && config.skipSeen && batch.any { it.first.id in seenIds }) {
+                            reusedSeen = true
+                        }
+                        if (markRelaxedDiff && batch.isNotEmpty()) {
+                            relaxedDifficulty = true
+                        }
+                        for (entry in batch) {
+                            usedIds.add(entry.first.id)
+                            picked.add(entry)
+                            rem--
+                        }
                     }
-                    if (eligible.isEmpty()) continue
-                    val need = wanted - picked.size
-                    val batch = selectDistributed(eligible, need, config.samplingMode, rng)
-                    if (!enforceYear && config.yearFilter.minYear > 0 && batch.any { it.first.year < config.yearFilter.minYear }) {
-                        relaxedYears = true
+                }
+
+                // Pass 1: honor target difficulty quota(s) strictly.
+                for ((tiers, quota) in quotaPlan) {
+                    pickFromPool(tiers, quota, markRelaxedDiff = false)
+                }
+                // Pass 2: if short, relax cleanly to adjacent then remaining tiers.
+                if (picked.size < wanted) {
+                    val fallbacks = when (config.difficulty) {
+                        DifficultyLevel.EASY -> listOf(setOf(2), setOf(3))
+                        DifficultyLevel.MEDIUM -> listOf(setOf(1, 3))
+                        DifficultyLevel.HARD -> listOf(setOf(2), setOf(1))
+                        DifficultyLevel.NORMAL -> listOf(setOf(2, 1, 3))
                     }
-                    if (!skipSeen && config.skipSeen && batch.any { it.first.id in seenIds }) {
-                        reusedSeen = true
-                    }
-                    for (entry in batch) {
-                        usedIds.add(entry.first.id)
-                        picked.add(entry)
+                    for (fb in fallbacks) {
+                        pickFromPool(fb, wanted - picked.size, markRelaxedDiff = config.difficulty != DifficultyLevel.NORMAL)
                     }
                 }
 
@@ -357,7 +400,7 @@ object MockExamEngine {
                     warnings.add("${subject.shortLabel} ${sec.code}: found ${picked.size}/$wanted ${sec.kind.shortLabel} PYQs.")
                 }
 
-                // Shuffle inside each section so shifts/chapters don't appear in contiguous runs.
+                // Shuffle inside each section so shifts/chapters/tiers don't appear in contiguous runs.
                 picked.shuffle(rng)
                 val effectiveCap = sec.maxAttempt.coerceAtMost(picked.size)
                 for ((pyq, ch) in picked) {
@@ -378,12 +421,16 @@ object MockExamEngine {
                             chapterTitle = resolvedChapter.title,
                             examLabel = pyq.examLabel,
                             year = pyq.year,
+                            difficultyTier = pyq.difficultyTier,
                         ),
                     )
                 }
             }
         }
 
+        if (relaxedDifficulty && config.difficulty != DifficultyLevel.NORMAL) {
+            warnings.add("Included a few adjacent-level PYQs because not enough ${config.difficulty.shortLabel} questions matched.")
+        }
         if (relaxedYears) {
             warnings.add("Included a few PYQs older than ${config.yearFilter.label} to fill requested counts.")
         }
@@ -433,6 +480,7 @@ object MockExamEngine {
                             chapterTitle = pyq.chapterTitle.ifBlank { paper.title },
                             examLabel = pyq.examLabel.ifBlank { paper.title },
                             year = pyq.year.takeIf { it > 0 } ?: paper.year,
+                            difficultyTier = pyq.difficultyTier,
                         ),
                     )
                 }
@@ -459,6 +507,7 @@ object MockExamEngine {
                         chapterTitle = pyq.chapterTitle.ifBlank { paper.title },
                         examLabel = pyq.examLabel.ifBlank { paper.title },
                         year = pyq.year.takeIf { it > 0 } ?: paper.year,
+                        difficultyTier = pyq.difficultyTier,
                     ),
                 )
             }
@@ -562,18 +611,19 @@ object MockExamEngine {
     fun defaultTitle(config: MockConfig): String {
         val custom = config.customTitle.trim()
         if (custom.isNotEmpty()) return custom
+        val diffTag = if (config.difficulty == DifficultyLevel.NORMAL) "" else " · ${config.difficulty.shortLabel}"
         return when (config.mode) {
             MockSourceMode.PAST_PAPER -> config.selectedPaper?.title ?: "${config.exam.label} Past Paper"
-            MockSourceMode.FULL_SYLLABUS -> "${config.pattern.title} · Full Mock"
+            MockSourceMode.FULL_SYLLABUS -> "${config.pattern.title}$diffTag · Full Mock"
             MockSourceMode.CUSTOM_CHAPTERS -> {
                 val chosen = resolveTargetChapters(config)
                 when {
-                    chosen.isEmpty() -> "${config.exam.label} · Custom Mock"
-                    chosen.size == 1 -> "${config.exam.shortLabel} · ${chosen.first().title}"
+                    chosen.isEmpty() -> "${config.exam.label}$diffTag · Custom Mock"
+                    chosen.size == 1 -> "${config.exam.shortLabel}$diffTag · ${chosen.first().title}"
                     else -> {
                         val subjs = JeeSubject.entries.filter { s -> chosen.any { it.subject == s } }
                             .joinToString("/") { it.shortLabel }
-                        "${config.exam.shortLabel} · $subjs (${chosen.size} ch)"
+                        "${config.exam.shortLabel}$diffTag · $subjs (${chosen.size} ch)"
                     }
                 }
             }

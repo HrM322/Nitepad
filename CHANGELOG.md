@@ -2,7 +2,20 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
-## [1.2.0] - 2026-12-15
+## [1.2.1] - 2026-12-15
+
+### Fixed
+- **Mock test generation crash, OOM & hang (replaces removed `v1.2.0`):**
+  - Replaced whole-page `DOT_MATCHES_ALL` regexes in `MockExamParser` with a linear-time `O(n)` streaming HTML finite-state scanner (32 KB rolling char buffer, zero recursion, zero full-page HTML allocations) with Cloudflare challenge detection and rolling anchor-tail preservation so trailing year/shift labels are never clipped on long KaTeX stems.
+  - Replaced `loaderWebView`'s multi-megabyte `outerHTML` JS-bridge copy with tiny compact-DOM ES5 JSON extractors (~10–25 KB), blocked images/fonts/stylesheets/third-party assets in the background loader, guaranteed the pending promise always resolves, added fast-fail after 3 consecutive failures with a 1-tap **Open ExamSIDE** button for Cloudflare verification, and destroyed `loaderWebView` immediately after every build.
+  - Reduced full-syllabus fetch churn from 48 chapters (3 concurrent) to 8/subject interleaved `[P, C, M]` (4/subject under WebView fallback) with a single-chapter initial probe, `Semaphore(2)`, gzip decompression, early-stop once a subject reaches `≥5` chapters and `≥3×` needed PYQs, and compact JSON caching for past papers (removing legacy raw-HTML cache files automatically).
+  - Replaced `WebSettings.getDefaultUserAgent` on background I/O threads with a static mobile Chrome user-agent, bounded all cache file reads, and added a `CoroutineExceptionHandler` plus `catch (Throwable)` guards across mock generation, paper refresh, and answer-key refresh so transient network, parser, or low-memory errors never terminate the app.
+
+### Added
+- **Difficulty levels for mock tests:** Choose **Normal (JEE)** (balanced real-exam mix: ~30% Easy / 50% Medium / 20% Hard for Main; ~20% / 45% / 35% for Advanced), **Easy**, **Medium**, or **Hard** when configuring a full-syllabus or chapter-wise mock test, with deterministic estimation from question type, format cues, length, images/tables, and KaTeX density (honoring explicit ExamSIDE badges if present), graceful fallback warnings, and a new **Difficulty-wise Accuracy** breakdown card in the post-mock **Analysis** tab.
+- **ExamSIDE-inspired Mock Tests UI redesign:** Rebuilt the Mock Tests hub, chapter picker, difficulty selector, CBT runner, instructions, history, and review screens using ExamSIDE's crisp neutral-canvas / hairline-bordered card aesthetic (`Mock Tests [JEE]` navbar pill, **JEE Main** & **JEE Advanced** exam cards with inline mode buttons, high-contrast dot pills, 2-column unit-grouped chapter cards with 2026 count & weightage, and live `completed/total · PYQs` generation progress) in both Light and Dark themes.
+
+## [1.2.0] - 2026-12-15 (yanked — replaced by 1.2.1)
 
 ### Added
 - **JEE Main & Advanced Mock Tests (powered by ExamSIDE)** — Full CBT-style mock test section under **Backstage → Study → Mock Tests** covering all 95 JEE Main and 79 JEE Advanced syllabus chapters. Only the public chapter directory and seeded paper links are bundled; questions, diagrams, and explanations load live from `questions.examside.com` on your device with a 24-hour index cache.

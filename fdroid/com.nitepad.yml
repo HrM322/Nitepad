@@ -45,14 +45,14 @@ Builds:
     gradle:
       - yes
 
-  - versionName: 1.2.0
-    versionCode: 79
-    commit: v1.2.0
+  - versionName: 1.2.1
+    versionCode: 80
+    commit: v1.2.1
     subdir: app
     gradle:
       - yes
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.2.0
-CurrentVersionCode: 79
+CurrentVersion: 1.2.1
+CurrentVersionCode: 80
