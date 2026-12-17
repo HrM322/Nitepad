@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -61,8 +61,6 @@ import com.xnotes.ui.ExplorerIcon
 import com.xnotes.ui.Tooltip
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
-import com.xnotes.ui.theme.toComposeColor
-import androidx.compose.ui.res.stringResource
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,18 +68,23 @@ import java.util.Locale
 private enum class HubTab { BUILDER, HISTORY }
 
 internal fun mockAccent(isDark: Boolean): Color =
-    if (isDark) Color(0xFF60A5FA) else Color(0xFF1565C0)
+    if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
 
-internal val NtaGreen = Color(0xFF2E7D32)
-internal val NtaRed = Color(0xFFD84315)
-internal val NtaPurple = Color(0xFF6A1B9A)
-internal val NtaPurpleDot = Color(0xFF00E676)
-internal val NtaAmber = Color(0xFFEF6C00)
+internal val NtaGreen = Color(0xFF16A34A)
+internal val NtaRed = Color(0xFFDC2626)
+internal val NtaPurple = Color(0xFF7C3AED)
+internal val NtaPurpleDot = Color(0xFF22C55E)
+internal val NtaAmber = Color(0xFFD97706)
+
+private fun subjectDotColor(subject: JeeSubject): Color = when (subject) {
+    JeeSubject.PHYSICS -> Color(0xFF2563EB)
+    JeeSubject.CHEMISTRY -> Color(0xFF16A34A)
+    JeeSubject.MATHEMATICS -> Color(0xFFD97706)
+}
 
 /**
- * Built-in JEE Main & JEE Advanced CBT Mock Tests pane powered by live PYQs from ExamSIDE.com.
- * Used full-screen from the Home sidebar ([compactPane] = false) and docked beside an open note
- * ([compactPane] = true) as a split-screen rough-work setup.
+ * Built-in JEE Main & JEE Advanced CBT Mock Tests pane powered by live PYQs from ExamSIDE.com,
+ * styled cleanly after ExamSIDE's crisp neutral-canvas and hairline-card design language.
  */
 @Composable
 internal fun MockExamPane(
@@ -100,9 +103,10 @@ internal fun MockExamPane(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
-    val deskArgb = palette.desk.toComposeColor().toArgb()
-    LaunchedEffect(palette.isDark, deskArgb) {
-        session.syncTheme(palette.isDark, deskArgb)
+    val es = examSideColors()
+    val surfaceArgb = es.surface.toArgb()
+    LaunchedEffect(palette.isDark, surfaceArgb) {
+        session.syncTheme(palette.isDark, surfaceArgb)
     }
     SideEffect {
         session.onMessage = onMessage
@@ -110,13 +114,13 @@ internal fun MockExamPane(
 
     val frameShape = MaterialTheme.shapes.large
     val containerMod = if (compactPane) {
-        modifier.fillMaxSize().background(palette.desk.toComposeColor())
+        modifier.fillMaxSize().background(es.canvas)
     } else {
         modifier
             .fillMaxSize()
             .clip(frameShape)
-            .background(palette.desk.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), frameShape)
+            .background(es.canvas)
+            .border(1.dp, es.border, frameShape)
     }
 
     Box(containerMod) {
@@ -127,6 +131,7 @@ internal fun MockExamPane(
                 compactPane = compactPane,
                 sidebarOpen = sidebarOpen,
                 onShowSidebar = onShowSidebar,
+                onOpenExamSideUrl = onOpenExamSideUrl,
                 onSwapSides = onSwapSides,
                 onExpand = onExpand,
                 onClose = onClose,
@@ -176,69 +181,69 @@ private fun MockHubScreen(
     compactPane: Boolean,
     sidebarOpen: Boolean,
     onShowSidebar: (() -> Unit)?,
+    onOpenExamSideUrl: ((String) -> Unit)?,
     onSwapSides: (() -> Unit)?,
     onExpand: (() -> Unit)?,
     onClose: (() -> Unit)?,
 ) {
-    val palette = LocalPalette.current
-    val headerBg = (if (compactPane) palette.panel else palette.menuBg).toComposeColor()
-    val accent = mockAccent(palette.isDark)
+    val es = examSideColors()
+    val accent = es.brandBlue
     var tab by remember { mutableStateOf(HubTab.BUILDER) }
     val cfg = session.config
 
-    LaunchedEffect(cfg.mode, cfg.exam) {
+    LaunchedEffect(cfg.exam, cfg.mode) {
         if (cfg.mode == MockSourceMode.PAST_PAPER) {
             session.refreshPastPapers(cfg.exam)
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // --- Top header ---
+    Column(Modifier.fillMaxSize().background(es.canvas)) {
+        // ExamSIDE-style crisp top navbar: bold wordmark + soft blue badge + right tabs/actions.
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .background(headerBg)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .heightIn(min = 56.dp)
+                .background(es.surface)
+                .padding(horizontal = if (compactPane) 10.dp else 18.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!compactPane && !sidebarOpen && onShowSidebar != null) {
                 Tooltip(stringResource(R.string.show_sidebar)) {
                     IconButton(onClick = onShowSidebar) {
-                        Icon(XnotesIcons.menu, stringResource(R.string.show_sidebar), tint = palette.text.toComposeColor(), modifier = Modifier.size(22.dp))
+                        Icon(XnotesIcons.menu, stringResource(R.string.show_sidebar), tint = es.ink, modifier = Modifier.size(22.dp))
                     }
                 }
             }
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
+            Row(
+                Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(XnotesIcons.clipboardCheck, null, tint = accent, modifier = Modifier.size(18.dp))
-            }
-            Column(Modifier.weight(1f)) {
                 Text(
-                    stringResource(R.string.mock_tests),
-                    color = palette.text.toComposeColor(),
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = stringResource(R.string.mock_tests),
+                    color = es.ink,
+                    fontSize = if (compactPane) 16.sp else 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!compactPane) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(es.brandBlueSoft)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
                     Text(
-                        stringResource(R.string.mock_source_subtitle),
-                        color = palette.textDim.toComposeColor(),
+                        text = "JEE",
+                        color = es.brandBlue,
                         fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.2.sp,
                     )
                 }
             }
-            // New / History toggle
             SegmentedRow(
                 options = listOf(
                     HubTab.BUILDER to stringResource(R.string.mock_tab_new),
@@ -255,11 +260,18 @@ private fun MockHubScreen(
                 if (onClose != null) ExplorerIcon(XnotesIcons.close, stringResource(R.string.mock_close_pane), onClick = onClose)
             }
         }
-        HorizontalDivider(color = palette.border.toComposeColor(), thickness = 1.dp)
+        HorizontalDivider(color = es.border)
 
-        if (tab == HubTab.HISTORY) {
-            MockHistoryContent(
+        when (tab) {
+            HubTab.BUILDER -> MockBuilderTab(
+                session = session,
+                compactPane = compactPane,
+                accent = accent,
+                onOpenExamSideUrl = onOpenExamSideUrl,
+            )
+            HubTab.HISTORY -> MockHistoryTab(
                 history = session.history,
+                accent = accent,
                 onOpen = { session.openHistoryAttempt(it) },
                 onRetake = { session.retakeAttempt(it) },
                 onDelete = { session.deleteHistoryAttempt(it.attemptId) },
@@ -268,104 +280,143 @@ private fun MockHubScreen(
                     tab = HubTab.BUILDER
                 },
                 onDrillTopPriority = { plan ->
-                    val top = plan.subjects.firstOrNull()
+                    val top = plan.entries.firstOrNull() ?: return@MockHistoryTab
                     if (plan.recommendedChapterKeys.isNotEmpty()) {
                         session.focusWeakChapters(plan.exam, plan.recommendedChapterKeys)
-                    } else if (top != null) {
+                    } else {
                         session.focusSubjectPriority(plan.exam, top.subject, top.weakChapterKeys)
                     }
                     tab = HubTab.BUILDER
                 },
                 onStartNew = { tab = HubTab.BUILDER },
             )
-        } else {
-            MockBuilderContent(session = session, compactPane = compactPane, accent = accent)
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MockBuilderContent(
+private fun MockBuilderTab(
     session: MockExamSession,
     compactPane: Boolean,
     accent: Color,
+    onOpenExamSideUrl: ((String) -> Unit)?,
 ) {
-    val palette = LocalPalette.current
+    val es = examSideColors()
     val cfg = session.config
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val panelCol = palette.panel.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
-
-    val sections = remember(cfg) { MockExamEngine.resolveSections(cfg) }
-    val targetChapters = remember(cfg) { MockExamEngine.resolveTargetChapters(cfg) }
-    val activeSubjectCount = remember(targetChapters, cfg.mode) {
-        if (cfg.mode == MockSourceMode.FULL_SYLLABUS) 3
-        else JeeSubject.entries.count { s -> targetChapters.any { it.subject == s } }
+    val targetChapters = remember(cfg.exam, cfg.mode, cfg.selectedChapterKeys, cfg.includeOutOfSyllabus) {
+        MockExamEngine.resolveTargetChapters(cfg)
     }
-    val estQuestions = sections.sumOf { it.count } * activeSubjectCount
-    val estMaxAttempt = sections.sumOf { it.maxAttempt } * activeSubjectCount
-    val estMarks = sections.sumOf { it.maxMarks } * activeSubjectCount
-    val estDuration = when {
+    val activeSubjects = remember(targetChapters) {
+        JeeSubject.entries.count { s -> targetChapters.any { it.subject == s } }
+    }
+    val sections = remember(cfg) { MockExamEngine.resolveSections(cfg) }
+    val plannedQuestions = sections.sumOf { it.count } * activeSubjects
+    val plannedMaxMarks = sections.sumOf { it.maxAttempt * it.marking.full } * activeSubjects
+    val plannedDuration = when {
         cfg.useCustomCounts -> cfg.customDurationMinutes
         cfg.mode == MockSourceMode.FULL_SYLLABUS -> cfg.pattern.durationMinutes
-        else -> MockExamEngine.recommendedDurationMinutes(cfg.exam, estQuestions)
+        else -> MockExamEngine.recommendedDurationMinutes(cfg.exam, plannedQuestions.coerceAtLeast(1))
+    }
+
+    val canGenerate = session.buildProgress == null && when (cfg.mode) {
+        MockSourceMode.PAST_PAPER -> cfg.selectedPaper != null
+        MockSourceMode.FULL_SYLLABUS -> true
+        MockSourceMode.CUSTOM_CHAPTERS -> targetChapters.isNotEmpty() && plannedQuestions > 0
     }
 
     Column(Modifier.fillMaxSize()) {
-        Column(
+        BoxWithConstraints(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = if (compactPane) 12.dp else 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(horizontal = if (compactPane) 12.dp else 20.dp, vertical = if (compactPane) 12.dp else 20.dp),
+            contentAlignment = Alignment.TopCenter,
         ) {
+            val wide = maxWidth >= 620.dp
+            val medium = maxWidth >= 420.dp
             Column(
-                Modifier.fillMaxWidth().widthIn(max = 980.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                Modifier.fillMaxWidth().widthIn(max = 920.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // --- Resume unfinished test banner ---
+                // Hero header (mirrors ExamSIDE homepage: eyebrow + bold dark title + muted subtitle).
+                if (!compactPane) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.mock_hero_eyebrow),
+                            color = es.inkSubtle,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.1.sp,
+                        )
+                        Text(
+                            text = stringResource(R.string.mock_hero_title),
+                            color = es.ink,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.6).sp,
+                            lineHeight = 31.sp,
+                        )
+                        Text(
+                            text = stringResource(R.string.mock_hero_subtitle),
+                            color = es.inkMuted,
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                        )
+                    }
+                }
+
+                // Resume unfinished mock banner.
                 session.resumableAttempt?.let { saved ->
-                    val answered = saved.questions.count { it.isAnswered }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(NtaAmber.copy(alpha = if (palette.isDark) 0.16f else 0.10f))
-                            .border(1.dp, NtaAmber.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    EsCard(
+                        radius = 12.dp,
+                        padding = 14.dp,
+                        borderColor = NtaAmber.copy(alpha = 0.55f),
                     ) {
-                        Icon(XnotesIcons.clock, null, tint = NtaAmber, modifier = Modifier.size(20.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                stringResource(R.string.mock_resume_title, saved.title),
-                                color = textCol,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "${answered}/${saved.questions.size} answered · ${MockExamEngine.formatClock(saved.remainingSeconds)} left",
-                                color = dimCol,
-                                fontSize = 12.sp,
-                            )
-                        }
-                        PillButton(stringResource(R.string.mock_resume), filled = true, color = NtaAmber) {
-                            session.resumeExam()
-                        }
-                        ExplorerIcon(XnotesIcons.trash, stringResource(R.string.mock_discard)) {
-                            session.discardResumable()
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(NtaAmber.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(XnotesIcons.clock, null, tint = NtaAmber, modifier = Modifier.size(18.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.mock_resume_title, saved.title),
+                                    color = es.ink,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val answered = saved.questions.count { it.isAnswered }
+                                Text(
+                                    "$answered/${saved.questions.size} answered · ${MockExamEngine.formatClock(saved.remainingSeconds)} left · ${saved.difficulty.shortLabel}",
+                                    color = es.inkMuted,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            PillButton(stringResource(R.string.mock_resume), filled = true, color = es.primary, contentColor = es.onPrimary) {
+                                session.resumeExam()
+                            }
+                            ExplorerIcon(XnotesIcons.trash, stringResource(R.string.mock_discard)) {
+                                session.discardResumable()
+                            }
                         }
                     }
                 }
 
-                // --- Adaptive subject-priority focus strip (appears once ≥1 mock for this exam exists) ---
+                // Adaptive subject priority banner from latest completed mock.
                 val priorityPlan = remember(cfg.exam, session.history) {
                     MockExamAnalytics.computeLatestPriorityPlan(cfg.exam, session.history)
                 }
@@ -374,10 +425,10 @@ private fun MockBuilderContent(
                         plan = priorityPlan,
                         accent = accent,
                         onDrillTopPriority = {
-                            val top = priorityPlan.subjects.firstOrNull()
+                            val top = priorityPlan.entries.firstOrNull() ?: return@PriorityPlanBanner
                             if (priorityPlan.recommendedChapterKeys.isNotEmpty()) {
                                 session.focusWeakChapters(priorityPlan.exam, priorityPlan.recommendedChapterKeys)
-                            } else if (top != null) {
+                            } else {
                                 session.focusSubjectPriority(priorityPlan.exam, top.subject, top.weakChapterKeys)
                             }
                         },
@@ -387,160 +438,199 @@ private fun MockBuilderContent(
                     )
                 }
 
-                // --- Exam toggle (JEE Main / JEE Advanced) ---
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val narrow = maxWidth < 520.dp
-                    if (narrow) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExamToggleRow(cfg.exam, accent) { session.selectExam(it) }
-                            ModeToggleRow(cfg.mode, accent) { m -> session.updateConfig { it.copy(mode = m) } }
+                // ExamSIDE-style Exam Cards (JEE Main & JEE Advanced with inline mode buttons).
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (exam in JeeExam.entries) {
+                            ExamSideExamCard(
+                                exam = exam,
+                                selectedExam = cfg.exam == exam,
+                                selectedMode = cfg.mode,
+                                modifier = Modifier.weight(1f),
+                                onSelect = { mode -> session.selectExamAndMode(exam, mode) },
+                            )
                         }
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            ExamToggleRow(cfg.exam, accent) { session.selectExam(it) }
-                            Spacer(Modifier.weight(1f))
-                            ModeToggleRow(cfg.mode, accent) { m -> session.updateConfig { it.copy(mode = m) } }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (exam in JeeExam.entries) {
+                            ExamSideExamCard(
+                                exam = exam,
+                                selectedExam = cfg.exam == exam,
+                                selectedMode = cfg.mode,
+                                modifier = Modifier.fillMaxWidth(),
+                                onSelect = { mode -> session.selectExamAndMode(exam, mode) },
+                            )
                         }
                     }
                 }
 
-                if (cfg.mode == MockSourceMode.PAST_PAPER) {
-                    PastPaperPicker(session = session, accent = accent)
-                } else {
-                    // --- Exam Pattern selection ---
+                // Difficulty Level Selector (Easy, Medium, Hard, Normal like JEE).
+                if (cfg.mode != MockSourceMode.PAST_PAPER) {
+                    DifficultySelectorCard(
+                        selected = cfg.difficulty,
+                        exam = cfg.exam,
+                        twoColumns = medium,
+                        fourColumns = maxWidth >= 780.dp,
+                        onSelect = { lvl -> session.updateConfig { it.copy(difficulty = lvl) } },
+                    )
+                }
+
+                // Pattern selector (Full Syllabus & Chapter-wise).
+                if (cfg.mode != MockSourceMode.PAST_PAPER) {
+                    val patterns = remember(cfg.exam) { ExamPatterns.forExam(cfg.exam) }
                     SectionCard(stringResource(R.string.mock_pattern_heading)) {
-                        val patterns = remember(cfg.exam) { ExamPatterns.forExam(cfg.exam) }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (p in patterns) {
                                 val sel = cfg.pattern.id == p.id
-                                Column(
+                                val shape = RoundedCornerShape(10.dp)
+                                Row(
                                     Modifier
-                                        .widthIn(min = 185.dp, max = 280.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (sel) accent.copy(alpha = 0.14f) else panelCol)
-                                        .border(if (sel) 1.5.dp else 1.dp, if (sel) accent else borderCol, RoundedCornerShape(12.dp))
+                                        .fillMaxWidth()
+                                        .clip(shape)
+                                        .background(if (sel) es.surfaceMuted else es.surface)
+                                        .border(if (sel) 1.5.dp else 1.dp, if (sel) es.primary else es.border, shape)
                                         .clickable(role = Role.RadioButton) {
                                             session.updateConfig { it.copy(pattern = p) }
                                         }
                                         .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(p.title, color = textCol, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                        if (sel) Icon(XnotesIcons.check, null, tint = accent, modifier = Modifier.size(16.dp))
+                                    Box(
+                                        Modifier
+                                            .padding(top = 2.dp)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(if (sel) es.primary else Color.Transparent)
+                                            .border(1.5.dp, if (sel) es.primary else es.borderStrong, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (sel) {
+                                            Icon(XnotesIcons.check, null, tint = es.onPrimary, modifier = Modifier.size(12.dp))
+                                        }
                                     }
-                                    Text(p.subtitle, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    Text(p.note, color = dimCol, fontSize = 11.sp, lineHeight = 14.5.sp)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                p.title,
+                                                color = es.ink,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                "${p.totalQuestions} Q · ${p.maxMarks} M · ${p.durationMinutes}m",
+                                                color = es.inkMuted,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                        Text(p.subtitle, color = es.inkSubtle, fontSize = 12.sp)
+                                        Spacer(Modifier.height(2.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            for (s in p.sectionsPerSubject) {
+                                                val capNote = if (s.maxAttempt < s.count) " (any ${s.maxAttempt})" else ""
+                                                MiniTag("${s.code}: ${s.count} ${s.kind.shortLabel}$capNote · ${s.marking.compactSummary()}", es.brandBlue)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
-                        // Per-subject section breakdown summary pills
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            for (s in sections) {
-                                val countLabel = if (s.isOptional) "${s.maxAttempt}/${s.count}" else "${s.count}"
-                                Text(
-                                    "${s.code}: $countLabel ${s.kind.shortLabel} (${s.marking.compactSummary()})",
-                                    color = textCol,
-                                    fontSize = 11.5.sp,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(palette.menuBg.toComposeColor())
-                                        .border(1.dp, borderCol, RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(R.string.mock_custom_counts_toggle), color = textCol, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text(stringResource(R.string.mock_custom_counts_hint), color = dimCol, fontSize = 11.5.sp)
-                            }
-                            Switch(
+                        if (cfg.mode == MockSourceMode.CUSTOM_CHAPTERS) {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(color = es.border)
+                            Spacer(Modifier.height(6.dp))
+                            OptionSwitchRow(
+                                title = stringResource(R.string.mock_custom_counts_toggle),
+                                subtitle = stringResource(R.string.mock_custom_counts_hint),
                                 checked = cfg.useCustomCounts,
-                                onCheckedChange = { on ->
-                                    session.updateConfig { cur ->
-                                        val s = if (cur.exam == JeeExam.MAIN) 10 else 4
-                                        val mu = if (cur.exam == JeeExam.MAIN) 0 else 4
-                                        val n = if (cur.exam == JeeExam.MAIN) 5 else 4
-                                        val subjCnt = activeSubjectCount.coerceAtLeast(1)
+                            ) { checked ->
+                                session.updateConfig { cur ->
+                                    if (checked) {
+                                        val isAdv = cur.exam == JeeExam.ADVANCED
+                                        val s = if (cur.customSinglePerSubject == 0 && cur.customNumericalPerSubject == 0) (if (isAdv) 4 else 10) else cur.customSinglePerSubject
+                                        val mu = if (isAdv && cur.customMultiPerSubject == 0) 4 else cur.customMultiPerSubject
+                                        val n = if (cur.customNumericalPerSubject == 0) (if (isAdv) 4 else 5) else cur.customNumericalPerSubject
+                                        val tot = (s + mu + n + cur.customMatchPerSubject) * activeSubjects.coerceAtLeast(1)
                                         cur.copy(
-                                            useCustomCounts = on,
+                                            useCustomCounts = true,
                                             customSinglePerSubject = s,
                                             customMultiPerSubject = mu,
                                             customNumericalPerSubject = n,
-                                            customMatchPerSubject = 0,
-                                            customDurationMinutes = MockExamEngine.recommendedDurationMinutes(cur.exam, (s + mu + n) * subjCnt),
+                                            customDurationMinutes = MockExamEngine.recommendedDurationMinutes(cur.exam, tot.coerceAtLeast(5)),
                                         )
+                                    } else {
+                                        cur.copy(useCustomCounts = false)
                                     }
-                                },
-                            )
-                        }
-
-                        if (cfg.useCustomCounts) {
-                            Spacer(Modifier.height(8.dp))
-                            CustomCountsEditor(
-                                cfg = cfg,
-                                activeSubjects = activeSubjectCount.coerceAtLeast(1),
-                                accent = accent,
-                                onChange = { session.updateConfig(it) },
-                            )
-                        }
-                    }
-
-                    // --- Custom Chapter Picker ---
-                    if (cfg.mode == MockSourceMode.CUSTOM_CHAPTERS) {
-                        ChapterPickerCard(session = session, accent = accent)
-                    }
-
-                    // --- PYQ Quality & Exam Rules ---
-                    SectionCard(stringResource(R.string.mock_options_heading)) {
-                        Text(stringResource(R.string.mock_year_range), color = dimCol, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            for (yf in YearFilter.entries) {
-                                FilterChipPill(yf.label, cfg.yearFilter == yf, accent) {
-                                    session.updateConfig { it.copy(yearFilter = yf) }
                                 }
                             }
+                            if (cfg.useCustomCounts) {
+                                Spacer(Modifier.height(6.dp))
+                                CustomCountsEditor(
+                                    cfg = cfg,
+                                    activeSubjects = activeSubjects.coerceAtLeast(1),
+                                    accent = accent,
+                                    onChange = { session.updateConfig(it) },
+                                )
+                            }
                         }
+                    }
+                }
 
-                        Spacer(Modifier.height(10.dp))
-                        Text(stringResource(R.string.mock_sampling_label), color = dimCol, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                // Chapter Picker or Past Paper Picker.
+                when (cfg.mode) {
+                    MockSourceMode.CUSTOM_CHAPTERS -> ChapterPickerCard(
+                        session = session,
+                        twoColumns = wide,
+                        accent = accent,
+                    )
+                    MockSourceMode.PAST_PAPER -> PastPaperPickerCard(
+                        session = session,
+                        accent = accent,
+                    )
+                    MockSourceMode.FULL_SYLLABUS -> Unit
+                }
+
+                // Sampling & Exam Options.
+                if (cfg.mode != MockSourceMode.PAST_PAPER) {
+                    SectionCard(stringResource(R.string.mock_options_heading)) {
+                        Text(stringResource(R.string.mock_year_range), color = es.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            FilterChipPill(stringResource(R.string.mock_sampling_weighted), cfg.samplingMode == SamplingMode.WEIGHTED, accent) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (yf in YearFilter.entries) {
+                                EsDotPill(
+                                    label = yf.label,
+                                    dotColor = es.brandBlue,
+                                    selected = cfg.yearFilter == yf,
+                                ) { session.updateConfig { it.copy(yearFilter = yf) } }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(stringResource(R.string.mock_sampling_label), color = es.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            EsDotPill(stringResource(R.string.mock_sampling_weighted), NtaPurple, cfg.samplingMode == SamplingMode.WEIGHTED) {
                                 session.updateConfig { it.copy(samplingMode = SamplingMode.WEIGHTED) }
                             }
-                            FilterChipPill(stringResource(R.string.mock_sampling_balanced), cfg.samplingMode == SamplingMode.BALANCED, accent) {
+                            EsDotPill(stringResource(R.string.mock_sampling_balanced), NtaGreen, cfg.samplingMode == SamplingMode.BALANCED) {
                                 session.updateConfig { it.copy(samplingMode = SamplingMode.BALANCED) }
                             }
                         }
-
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = es.border)
+                        Spacer(Modifier.height(4.dp))
                         OptionSwitchRow(
                             title = stringResource(R.string.mock_skip_seen),
                             subtitle = if (session.seenIds.isEmpty()) stringResource(R.string.mock_skip_seen_hint)
@@ -556,7 +646,7 @@ private fun MockBuilderContent(
                             checked = cfg.hideMetaDuringTest,
                             onCheckedChange = { on -> session.updateConfig { it.copy(hideMetaDuringTest = on) } },
                         )
-                        if (cfg.exam == JeeExam.MAIN && cfg.mode == MockSourceMode.FULL_SYLLABUS) {
+                        if (cfg.mode == MockSourceMode.FULL_SYLLABUS && cfg.exam == JeeExam.MAIN) {
                             OptionSwitchRow(
                                 title = stringResource(R.string.mock_include_deleted),
                                 subtitle = stringResource(R.string.mock_include_deleted_hint),
@@ -567,102 +657,140 @@ private fun MockBuilderContent(
                     }
                 }
 
-                // Error banner
+                // Error banner with 1-tap Open ExamSIDE & Try again actions.
                 session.buildError?.let { err ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(NtaRed.copy(alpha = 0.12f))
-                            .border(1.dp, NtaRed.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    EsCard(
+                        radius = 12.dp,
+                        padding = 14.dp,
+                        borderColor = NtaRed.copy(alpha = 0.55f),
                     ) {
-                        Icon(XnotesIcons.info, null, tint = NtaRed, modifier = Modifier.size(18.dp))
-                        Text(err, color = textCol, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(NtaRed.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(XnotesIcons.info, null, tint = NtaRed, modifier = Modifier.size(16.dp))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(err, color = es.ink, fontSize = 12.5.sp, lineHeight = 18.sp)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (session.buildNeedsVerification && onOpenExamSideUrl != null) {
+                                        PillButton(
+                                            label = stringResource(R.string.mock_open_examside_btn),
+                                            filled = true,
+                                            color = es.brandBlue,
+                                        ) { onOpenExamSideUrl(cfg.exam.chapterIndexUrl) }
+                                    }
+                                    PillButton(
+                                        label = stringResource(R.string.mock_retry),
+                                        filled = !session.buildNeedsVerification,
+                                        color = es.primary,
+                                        contentColor = if (!session.buildNeedsVerification) es.onPrimary else es.ink,
+                                    ) { session.startBuild() }
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Attribution note
                 Text(
                     stringResource(R.string.mock_attribution_note),
-                    color = dimCol.copy(alpha = 0.8f),
+                    color = es.inkSubtle,
                     fontSize = 11.sp,
-                    lineHeight = 15.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 )
             }
         }
 
-        // --- Sticky Generate / Progress Footer ---
+        // Sticky bottom Generate / live Progress bar.
+        HorizontalDivider(color = es.border)
         val progress = session.buildProgress
-        HorizontalDivider(color = borderCol, thickness = 1.dp)
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(palette.menuBg.toComposeColor())
+                .background(es.surface)
                 .padding(horizontal = if (compactPane) 12.dp else 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (progress != null) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val pyqSuffix = if (progress.collectedCount > 0) " · ${progress.collectedCount} PYQs" else ""
                     Text(
-                        stringResource(R.string.mock_building_progress, progress.label, progress.completed, progress.total),
-                        color = textCol,
+                        "${progress.label} (${progress.completed}/${progress.total})$pyqSuffix",
+                        color = es.ink,
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val frac = if (progress.total <= 0) 0f else (progress.completed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { frac },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                        color = accent,
-                        trackColor = borderCol,
-                    )
-                }
-                PillButton(stringResource(R.string.cancel), filled = false, color = dimCol) {
-                    session.cancelBuild()
-                }
-            } else if (cfg.mode != MockSourceMode.PAST_PAPER) {
-                val qLabel = if (estMaxAttempt < estQuestions) "$estQuestions Q (attempt $estMaxAttempt)" else "$estQuestions Q"
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "$qLabel · $estMarks marks · $estDuration min",
-                        color = textCol,
-                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        when {
-                            cfg.mode == MockSourceMode.FULL_SYLLABUS ->
-                                "${targetChapters.size} chapters · ${cfg.pattern.title}"
-                            targetChapters.isEmpty() -> stringResource(R.string.mock_select_at_least_one)
-                            else -> "${targetChapters.size} chapters across $activeSubjectCount subject(s)"
-                        },
-                        color = dimCol,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val frac = if (progress.total <= 0) 0f else (progress.completed.toFloat() / progress.total).coerceIn(0f, 1f)
+                    if (progress.completed == 0) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                            color = es.primary,
+                            trackColor = es.border,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                            color = es.primary,
+                            trackColor = es.border,
+                        )
+                    }
+                    if (progress.stage.isNotEmpty()) {
+                        Text(progress.stage, color = es.inkSubtle, fontSize = 11.sp, maxLines = 1)
+                    }
                 }
-                val canStart = targetChapters.isNotEmpty() && estQuestions > 0
+                PillButton(stringResource(R.string.cancel), filled = false, color = es.inkMuted) {
+                    session.cancelBuild()
+                }
+            } else if (cfg.mode != MockSourceMode.PAST_PAPER) {
+                Column(Modifier.weight(1f)) {
+                    val summary = when {
+                        targetChapters.isEmpty() -> stringResource(R.string.mock_select_at_least_one)
+                        else -> "$plannedQuestions Q · $plannedMaxMarks marks · $plannedDuration min"
+                    }
+                    Text(summary, color = es.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(difficultyColor(cfg.difficulty, es)),
+                        )
+                        Text(
+                            "${cfg.difficulty.label} · ${cfg.pattern.title}",
+                            color = es.inkSubtle,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 PillButton(
                     label = stringResource(R.string.mock_generate_cta),
                     filled = true,
-                    color = if (canStart) accent else dimCol.copy(alpha = 0.35f),
-                    enabled = canStart,
+                    color = es.primary,
+                    contentColor = es.onPrimary,
+                    enabled = canGenerate,
                 ) { session.startBuild() }
             } else {
                 Text(
                     stringResource(R.string.mock_pick_paper_footer),
-                    color = dimCol,
+                    color = es.inkSubtle,
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f),
                 )
@@ -671,28 +799,228 @@ private fun MockBuilderContent(
     }
 }
 
+/** ExamSIDE-inspired exam card with emblem badge, meta line, and inline mode action buttons. */
 @Composable
-private fun ExamToggleRow(selected: JeeExam, accent: Color, onSelect: (JeeExam) -> Unit) {
-    SegmentedRow(
-        options = listOf(JeeExam.MAIN to JeeExam.MAIN.label, JeeExam.ADVANCED to JeeExam.ADVANCED.label),
-        selected = selected,
-        onSelect = onSelect,
-        accent = accent,
-    )
+private fun ExamSideExamCard(
+    exam: JeeExam,
+    selectedExam: Boolean,
+    selectedMode: MockSourceMode,
+    modifier: Modifier = Modifier,
+    onSelect: (MockSourceMode) -> Unit,
+) {
+    val es = examSideColors()
+    val isMain = exam == JeeExam.MAIN
+    val badgeBg = if (isMain) es.mainSoft else es.advSoft
+    val badgeFg = if (isMain) es.mainAccent else es.advAccent
+    val chapterCount = if (isMain) MockSyllabus.JEE_MAIN_CHAPTERS.size else MockSyllabus.JEE_ADVANCED_CHAPTERS.size
+    val meta = if (isMain) "$chapterCount chapters · 75 Q · 300 marks" else "$chapterCount chapters · 48 Q · 180 marks"
+    val shape = RoundedCornerShape(14.dp)
+
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(es.surface)
+            .border(if (selectedExam) 1.5.dp else 1.dp, if (selectedExam) es.primary else es.border, shape)
+            .clickable { onSelect(if (selectedExam) selectedMode else MockSourceMode.FULL_SYLLABUS) }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(badgeBg)
+                    .border(1.dp, badgeFg.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (isMain) "JM" else "JA",
+                    color = badgeFg,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.3).sp,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = exam.label,
+                    color = es.ink,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                Text(
+                    text = meta,
+                    color = es.inkSubtle,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
+            if (selectedExam) {
+                Box(
+                    Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(es.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(XnotesIcons.check, null, tint = es.onPrimary, modifier = Modifier.size(12.dp))
+                }
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            EsActionButton(
+                label = stringResource(R.string.mock_mode_full),
+                selected = selectedExam && selectedMode == MockSourceMode.FULL_SYLLABUS,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect(MockSourceMode.FULL_SYLLABUS) },
+            )
+            EsActionButton(
+                label = stringResource(R.string.mock_mode_chapters),
+                selected = selectedExam && selectedMode == MockSourceMode.CUSTOM_CHAPTERS,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect(MockSourceMode.CUSTOM_CHAPTERS) },
+            )
+            EsActionButton(
+                label = stringResource(R.string.mock_mode_papers),
+                selected = selectedExam && selectedMode == MockSourceMode.PAST_PAPER,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect(MockSourceMode.PAST_PAPER) },
+            )
+        }
+    }
 }
 
+/** 4-level Difficulty selector card: Normal (like JEE), Easy, Medium, Hard. */
 @Composable
-private fun ModeToggleRow(selected: MockSourceMode, accent: Color, onSelect: (MockSourceMode) -> Unit) {
-    SegmentedRow(
-        options = listOf(
-            MockSourceMode.FULL_SYLLABUS to stringResource(R.string.mock_mode_full),
-            MockSourceMode.CUSTOM_CHAPTERS to stringResource(R.string.mock_mode_chapters),
-            MockSourceMode.PAST_PAPER to stringResource(R.string.mock_mode_papers),
-        ),
-        selected = selected,
-        onSelect = onSelect,
-        accent = accent,
-    )
+private fun DifficultySelectorCard(
+    selected: DifficultyLevel,
+    exam: JeeExam,
+    twoColumns: Boolean,
+    fourColumns: Boolean,
+    onSelect: (DifficultyLevel) -> Unit,
+) {
+    val es = examSideColors()
+    val levels = DifficultyLevel.entries
+
+    EsCard {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.mock_difficulty_heading),
+                color = es.ink,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(difficultyColor(selected, es)),
+                )
+                Text(
+                    text = selected.label,
+                    color = es.inkMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        val cols = when {
+            fourColumns -> 4
+            twoColumns -> 2
+            else -> 1
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in levels.chunked(cols)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (lvl in row) {
+                        val active = lvl == selected
+                        val dot = difficultyColor(lvl, es)
+                        val shape = RoundedCornerShape(11.dp)
+                        val desc = if (lvl == DifficultyLevel.NORMAL) {
+                            if (exam == JeeExam.ADVANCED) "Real JEE mix: ~20% Easy, 45% Med, 35% Hard"
+                            else "Real JEE mix: ~30% Easy, 50% Med, 20% Hard"
+                        } else {
+                            lvl.description
+                        }
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(shape)
+                                .background(if (active) es.surfaceMuted else es.surface)
+                                .border(if (active) 1.5.dp else 1.dp, if (active) es.primary else es.border, shape)
+                                .clickable(role = Role.RadioButton) { onSelect(lvl) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+                                Text(
+                                    text = lvl.label,
+                                    color = es.ink,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(dot.copy(alpha = 0.12f))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = lvl.badge,
+                                        color = dot,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = desc,
+                                color = es.inkSubtle,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.mock_difficulty_note),
+            color = es.inkSubtle,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -748,32 +1076,33 @@ private fun CustomCountsEditor(
 
 @Composable
 private fun StepperTile(label: String, value: Int, range: IntRange, step: Int, onChange: (Int) -> Unit) {
-    val palette = LocalPalette.current
+    val es = examSideColors()
     Row(
         Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(palette.menuBg.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(10.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .background(es.surfaceMuted)
+            .border(1.dp, es.border, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(label, color = palette.textDim.toComposeColor(), fontSize = 11.5.sp)
+        Text(label, color = es.inkMuted, fontSize = 12.sp)
         Box(
             Modifier
                 .size(26.dp)
                 .clip(CircleShape)
+                .background(es.surface)
+                .border(1.dp, es.borderStrong, CircleShape)
                 .clickable(enabled = value > range.first) { onChange((value - step).coerceIn(range)) },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(XnotesIcons.minus, null, tint = palette.text.toComposeColor().copy(alpha = if (value > range.first) 1f else 0.35f), modifier = Modifier.size(14.dp))
+            Icon(XnotesIcons.minus, null, tint = es.ink.copy(alpha = if (value > range.first) 1f else 0.35f), modifier = Modifier.size(14.dp))
         }
         Text(
             value.toString(),
-            color = palette.text.toComposeColor(),
+            color = es.ink,
             fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.widthIn(min = 24.dp),
             textAlign = TextAlign.Center,
         )
@@ -781,71 +1110,106 @@ private fun StepperTile(label: String, value: Int, range: IntRange, step: Int, o
             Modifier
                 .size(26.dp)
                 .clip(CircleShape)
+                .background(es.surface)
+                .border(1.dp, es.borderStrong, CircleShape)
                 .clickable(enabled = value < range.last) { onChange((value + step).coerceIn(range)) },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(XnotesIcons.plus, null, tint = palette.text.toComposeColor().copy(alpha = if (value < range.last) 1f else 0.35f), modifier = Modifier.size(14.dp))
+            Icon(XnotesIcons.plus, null, tint = es.ink.copy(alpha = if (value < range.last) 1f else 0.35f), modifier = Modifier.size(14.dp))
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChapterPickerCard(session: MockExamSession, accent: Color) {
-    val palette = LocalPalette.current
+private fun ChapterPickerCard(session: MockExamSession, twoColumns: Boolean, accent: Color) {
+    val es = examSideColors()
     val cfg = session.config
     var activeSubject by remember(cfg.exam) { mutableStateOf(JeeSubject.PHYSICS) }
     var query by remember(cfg.exam) { mutableStateOf("") }
     var showDeleted by remember(cfg.exam) { mutableStateOf(false) }
 
-    val allForSubject = remember(cfg.exam, activeSubject, showDeleted) {
-        MockSyllabus.chaptersFor(cfg.exam, activeSubject, includeOutOfSyllabus = showDeleted)
-    }
-    val filtered = remember(allForSubject, query) {
+    val allForExam = remember(cfg.exam) { MockSyllabus.chaptersFor(cfg.exam) }
+    val forSubject = remember(allForExam, activeSubject) { allForExam.filter { it.subject == activeSubject } }
+    val filtered = remember(forSubject, query, showDeleted) {
         val q = query.trim().lowercase(Locale.US)
-        if (q.isEmpty()) allForSubject
-        else allForSubject.filter { q in it.title.lowercase(Locale.US) || q in it.unit.lowercase(Locale.US) }
+        forSubject.filter { ch ->
+            (showDeleted || ch.status != SyllabusStatus.OUT_OF_SYLLABUS) &&
+                (q.isEmpty() || ch.title.lowercase(Locale.US).contains(q) || ch.unit.lowercase(Locale.US).contains(q))
+        }
     }
-    val units = remember(filtered) { filtered.groupBy { it.unit } }
-    val selected = cfg.selectedChapterKeys
+    val grouped = remember(filtered) { filtered.groupBy { it.unit } }
+    val totalSelected = cfg.selectedChapterKeys.size
 
-    SectionCard(stringResource(R.string.mock_chapters_heading)) {
-        // Subject tabs with selection counts
+    EsCard {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                stringResource(R.string.mock_chapters_heading),
+                color = es.ink,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            if (totalSelected > 0) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(es.brandBlueSoft)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        "$totalSelected selected",
+                        color = es.brandBlue,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Subject dot pills (ExamSIDE style).
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for (s in JeeSubject.entries) {
-                val subjList = MockSyllabus.chaptersFor(cfg.exam, s, includeOutOfSyllabus = true)
-                val cnt = subjList.count { it.key in selected }
-                val label = if (cnt > 0) "${s.label} ($cnt)" else s.label
-                FilterChipPill(label, activeSubject == s, accent) { activeSubject = s }
+                val cnt = allForExam.count { it.subject == s && it.key in cfg.selectedChapterKeys }
+                EsDotPill(
+                    label = s.label,
+                    dotColor = subjectDotColor(s),
+                    selected = activeSubject == s,
+                    count = if (cnt > 0) "$cnt" else null,
+                ) { activeSubject = s }
             }
         }
-
         Spacer(Modifier.height(10.dp))
-        // Search box
+
+        // Crisp search box.
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(40.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(palette.menuBg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp),
+                .background(es.surfaceMuted)
+                .border(1.dp, es.border, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(XnotesIcons.search, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+            Icon(XnotesIcons.search, null, tint = es.inkSubtle, modifier = Modifier.size(16.dp))
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) {
-                    Text(stringResource(R.string.mock_search_chapters), color = palette.textDim.toComposeColor().copy(alpha = 0.7f), fontSize = 13.sp)
+                    Text(stringResource(R.string.mock_search_chapters), color = es.inkSubtle, fontSize = 13.sp)
                 }
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = palette.text.toComposeColor(), fontSize = 13.sp),
+                    textStyle = TextStyle(color = es.ink, fontSize = 13.sp),
                     cursorBrush = SolidColor(accent),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -854,139 +1218,151 @@ private fun ChapterPickerCard(session: MockExamSession, accent: Color) {
                 Icon(
                     XnotesIcons.close,
                     stringResource(R.string.mock_clear),
-                    tint = palette.textDim.toComposeColor(),
+                    tint = es.inkSubtle,
                     modifier = Modifier.size(16.dp).clickable { query = "" },
                 )
             }
         }
-
         Spacer(Modifier.height(8.dp))
-        // Quick selection pills
+
+        // Quick selection pills.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChipPill(stringResource(R.string.mock_select_all), false, accent) {
-                val keys = allForSubject.map { it.key }.toSet()
+                val keys = filtered.filter { it.status != SyllabusStatus.OUT_OF_SYLLABUS }.map { it.key }.toSet()
                 session.updateConfig { it.copy(selectedChapterKeys = it.selectedChapterKeys + keys) }
             }
             FilterChipPill(stringResource(R.string.mock_clear_subject), false, accent) {
-                val keys = MockSyllabus.chaptersFor(cfg.exam, activeSubject, true).map { it.key }.toSet()
+                val keys = forSubject.map { it.key }.toSet()
                 session.updateConfig { it.copy(selectedChapterKeys = it.selectedChapterKeys - keys) }
             }
             FilterChipPill(stringResource(R.string.mock_high_weightage), false, accent) {
-                val threshold = if (cfg.exam == JeeExam.MAIN) 4.0 else 5.0
-                val keys = allForSubject.filter { it.weight2026 >= threshold }.map { it.key }.toSet()
+                val keys = forSubject.filter { it.status != SyllabusStatus.OUT_OF_SYLLABUS && it.weight2026 >= 4.0 }
+                    .ifEmpty { forSubject.sortedByDescending { it.weight2026 }.take(8) }
+                    .map { it.key }.toSet()
                 session.updateConfig { it.copy(selectedChapterKeys = it.selectedChapterKeys + keys) }
             }
             FilterChipPill("Class 11", false, accent) {
-                val keys = allForSubject.filter { it.classLevel == 11 }.map { it.key }.toSet()
+                val keys = forSubject.filter { it.classYear == 11 && it.status != SyllabusStatus.OUT_OF_SYLLABUS }.map { it.key }.toSet()
                 session.updateConfig { it.copy(selectedChapterKeys = it.selectedChapterKeys + keys) }
             }
             FilterChipPill("Class 12", false, accent) {
-                val keys = allForSubject.filter { it.classLevel == 12 }.map { it.key }.toSet()
+                val keys = forSubject.filter { it.classYear == 12 && it.status != SyllabusStatus.OUT_OF_SYLLABUS }.map { it.key }.toSet()
                 session.updateConfig { it.copy(selectedChapterKeys = it.selectedChapterKeys + keys) }
             }
-            if (cfg.exam == JeeExam.MAIN) {
+            if (cfg.exam == JeeExam.MAIN && forSubject.any { it.status == SyllabusStatus.OUT_OF_SYLLABUS }) {
                 FilterChipPill(stringResource(R.string.mock_show_deleted), showDeleted, NtaAmber) {
                     showDeleted = !showDeleted
                 }
             }
         }
-
         Spacer(Modifier.height(10.dp))
-        // Grouped chapter list (bounded inside parent scroll — never nested LazyColumn)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            for ((unit, chapters) in units) {
-                val unitKeys = chapters.map { it.key }.toSet()
-                val allChecked = chapters.isNotEmpty() && unitKeys.all { it in selected }
-                val checkedCount = chapters.count { it.key in selected }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.menuBg.toComposeColor())
-                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(10.dp))
-                        .padding(vertical = 4.dp),
-                ) {
+
+        // Unit-grouped ExamSIDE-style 2-column chapter cards.
+        val cols = if (twoColumns) 2 else 1
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            for ((unit, list) in grouped) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val unitKeys = list.filter { it.status != SyllabusStatus.OUT_OF_SYLLABUS }.map { it.key }.toSet()
+                    val allUnitChecked = unitKeys.isNotEmpty() && unitKeys.all { it in cfg.selectedChapterKeys }
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                session.updateConfig { cur ->
-                                    val next = if (allChecked) cur.selectedChapterKeys - unitKeys else cur.selectedChapterKeys + unitKeys
-                                    cur.copy(selectedChapterKeys = next)
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            unit.uppercase(Locale.US),
-                            color = accent,
-                            fontSize = 11.sp,
+                            unit,
+                            color = es.ink,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            "$checkedCount/${chapters.size}",
-                            color = palette.textDim.toComposeColor(),
+                            if (allUnitChecked) "Clear unit" else "Select all (${list.size})",
+                            color = es.brandBlue,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.55f))
-                    for (ch in chapters) {
-                        val isChecked = ch.key in selected
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable(role = Role.Checkbox) {
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
                                     session.updateConfig { cur ->
-                                        val next = if (isChecked) cur.selectedChapterKeys - ch.key else cur.selectedChapterKeys + ch.key
+                                        val next = if (allUnitChecked) cur.selectedChapterKeys - unitKeys
+                                        else cur.selectedChapterKeys + unitKeys
                                         cur.copy(selectedChapterKeys = next)
                                     }
                                 }
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = isChecked,
-                                onCheckedChange = null,
-                                modifier = Modifier.size(36.dp),
-                            )
-                            Column(Modifier.weight(1f).padding(end = 6.dp)) {
-                                Text(
-                                    ch.title,
-                                    color = if (ch.status == SyllabusStatus.OUT_OF_SYLLABUS) palette.textDim.toComposeColor()
-                                    else palette.text.toComposeColor(),
-                                    fontSize = 13.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Cls ${ch.classLevel}", color = palette.textDim.toComposeColor(), fontSize = 10.5.sp)
-                                    if (ch.status == SyllabusStatus.REDUCED) {
-                                        MiniTag("Reduced", NtaAmber)
-                                    } else if (ch.status == SyllabusStatus.OUT_OF_SYLLABUS) {
-                                        MiniTag("Deleted", NtaRed)
+                        )
+                    }
+                    for (row in list.chunked(cols)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (ch in row) {
+                                val checked = ch.key in cfg.selectedChapterKeys
+                                val shape = RoundedCornerShape(10.dp)
+                                Row(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(shape)
+                                        .background(if (checked) es.surfaceMuted else es.surface)
+                                        .border(if (checked) 1.5.dp else 1.dp, if (checked) es.primary else es.border, shape)
+                                        .clickable(role = Role.Checkbox) {
+                                            session.updateConfig { cur ->
+                                                val next = if (checked) cur.selectedChapterKeys - ch.key else cur.selectedChapterKeys + ch.key
+                                                cur.copy(selectedChapterKeys = next)
+                                            }
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                ch.title,
+                                                color = if (ch.status == SyllabusStatus.OUT_OF_SYLLABUS) es.inkSubtle else es.ink,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            when (ch.status) {
+                                                SyllabusStatus.REDUCED -> MiniTag("Reduced", NtaAmber)
+                                                SyllabusStatus.OUT_OF_SYLLABUS -> MiniTag("Deleted", NtaRed)
+                                                SyllabusStatus.IN_SYLLABUS -> Unit
+                                            }
+                                        }
+                                        val meta = if (ch.count2026 > 0 || ch.weight2026 > 0f) {
+                                            "2026 · ${ch.count2026} Q · ${String.format(Locale.US, "%.1f%%", ch.weight2026)} weightage · Cl.${ch.classYear}"
+                                        } else {
+                                            "Class ${ch.classYear}"
+                                        }
+                                        Text(meta, color = es.inkSubtle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Box(
+                                        Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(if (checked) es.primary else Color.Transparent)
+                                            .border(1.5.dp, if (checked) es.primary else es.borderStrong, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (checked) Icon(XnotesIcons.check, null, tint = es.onPrimary, modifier = Modifier.size(11.dp))
                                     }
                                 }
                             }
-                            if (ch.weight2026 > 0.0) {
-                                val hi = ch.weight2026 >= (if (cfg.exam == JeeExam.MAIN) 4.0 else 5.0)
-                                MiniTag(
-                                    String.format(Locale.US, "%.1f%%", ch.weight2026),
-                                    if (hi) NtaGreen else palette.textDim.toComposeColor(),
-                                )
-                            }
-                            Spacer(Modifier.width(6.dp))
+                            repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
-            if (units.isEmpty()) {
+            if (grouped.isEmpty()) {
                 Text(
                     stringResource(R.string.mock_no_chapters_match),
-                    color = palette.textDim.toComposeColor(),
+                    color = es.inkSubtle,
                     fontSize = 12.5.sp,
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
@@ -997,13 +1373,13 @@ private fun ChapterPickerCard(session: MockExamSession, accent: Color) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PastPaperPicker(session: MockExamSession, accent: Color) {
-    val palette = LocalPalette.current
+private fun PastPaperPickerCard(session: MockExamSession, accent: Color) {
+    val es = examSideColors()
     val exam = session.config.exam
     val allPapers = session.papersFor(exam)
-    var yearFilter by remember(exam) { mutableStateOf<Int?>(null) }
     val years = remember(allPapers) { allPapers.mapNotNull { it.year.takeIf { y -> y > 0 } }.distinct().sortedDescending() }
-    val shown = remember(allPapers, yearFilter) {
+    var yearFilter by remember(exam) { mutableStateOf<Int?>(null) }
+    val visible = remember(allPapers, yearFilter) {
         if (yearFilter == null) allPapers else allPapers.filter { it.year == yearFilter }
     }
 
@@ -1015,54 +1391,66 @@ private fun PastPaperPicker(session: MockExamSession, accent: Color) {
         ) {
             Text(
                 stringResource(R.string.mock_papers_subtitle),
-                color = palette.textDim.toComposeColor(),
+                color = es.inkSubtle,
                 fontSize = 12.sp,
                 modifier = Modifier.weight(1f),
             )
             if (session.loadingPapers) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = es.primary)
             } else {
                 FilterChipPill(stringResource(R.string.mock_refresh_list), false, accent) {
                     session.refreshPastPapers(exam, force = true)
                 }
             }
         }
-        if (years.size > 1) {
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChipPill("All", yearFilter == null, accent) { yearFilter = null }
-                for (y in years.take(12)) {
-                    FilterChipPill(y.toString(), yearFilter == y, accent) { yearFilter = y }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            EsDotPill("All", es.brandBlue, yearFilter == null, "${allPapers.size}") { yearFilter = null }
+            for (y in years.take(15)) {
+                EsDotPill(y.toString(), if (exam == JeeExam.MAIN) es.mainAccent else es.advAccent, yearFilter == y) {
+                    yearFilter = y
                 }
             }
         }
         Spacer(Modifier.height(10.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (paper in shown) {
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            for (paper in visible) {
+                val shape = RoundedCornerShape(10.dp)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.menuBg.toComposeColor())
-                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(10.dp))
+                        .clip(shape)
+                        .background(es.surfaceMuted)
+                        .border(1.dp, es.border, shape)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(paper.title, color = palette.text.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        val meta = buildString {
-                            if (paper.dateLabel.isNotEmpty()) append(paper.dateLabel)
-                            else if (paper.year > 0) append(paper.year)
-                            append(" · ")
-                            append(if (exam == JeeExam.MAIN) "3 hrs · 300 marks" else "3 hrs · 180 marks")
+                        Text(
+                            paper.title,
+                            color = es.ink,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = listOfNotNull(
+                            paper.dateLabel.takeIf { it.isNotBlank() },
+                            paper.year.takeIf { it > 0 && paper.dateLabel.isBlank() }?.toString(),
+                        ).joinToString(" · ")
+                        if (meta.isNotEmpty()) {
+                            Text(meta, color = es.inkSubtle, fontSize = 11.5.sp)
                         }
-                        Text(meta, color = palette.textDim.toComposeColor(), fontSize = 11.5.sp)
                     }
                     PillButton(
                         label = stringResource(R.string.mock_start_paper),
                         filled = true,
-                        color = accent,
+                        color = es.primary,
+                        contentColor = es.onPrimary,
                         enabled = session.buildProgress == null,
                     ) { session.startBuild(overridePaper = paper) }
                 }
@@ -1072,18 +1460,18 @@ private fun PastPaperPicker(session: MockExamSession, accent: Color) {
 }
 
 @Composable
-private fun MockHistoryContent(
+private fun MockHistoryTab(
     history: List<MockAttempt>,
+    accent: Color,
     onOpen: (MockAttempt) -> Unit,
     onRetake: (MockAttempt) -> Unit,
     onDelete: (MockAttempt) -> Unit,
     onDrillSubject: (JeeExam, JeeSubject, Set<String>) -> Unit,
-    onDrillTopPriority: (StudyPriorityPlan) -> Unit,
+    onDrillTopPriority: (SubjectPriorityPlan) -> Unit,
     onStartNew: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val accent = mockAccent(palette.isDark)
-    val fmt = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()) }
+    val es = examSideColors()
+    val dateFmt = remember { SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault()) }
 
     if (history.isEmpty()) {
         Column(
@@ -1091,13 +1479,13 @@ private fun MockHistoryContent(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(XnotesIcons.clipboardCheck, null, tint = palette.textDim.toComposeColor().copy(alpha = 0.5f), modifier = Modifier.size(44.dp))
+            Icon(XnotesIcons.clipboardCheck, null, tint = es.inkSubtle.copy(alpha = 0.55f), modifier = Modifier.size(44.dp))
             Spacer(Modifier.height(10.dp))
-            Text(stringResource(R.string.mock_history_empty_title), color = palette.text.toComposeColor(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.mock_history_empty_title), color = es.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            Text(stringResource(R.string.mock_history_empty_body), color = palette.textDim.toComposeColor(), fontSize = 12.5.sp, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.mock_history_empty_body), color = es.inkMuted, fontSize = 12.5.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(14.dp))
-            PillButton(stringResource(R.string.mock_create_first), filled = true, color = accent, onClick = onStartNew)
+            PillButton(stringResource(R.string.mock_create_first), filled = true, color = es.primary, contentColor = es.onPrimary, onClick = onStartNew)
         }
         return
     }
@@ -1132,9 +1520,10 @@ private fun MockHistoryContent(
         Column(Modifier.fillMaxWidth().widthIn(max = 920.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (hasBothExams) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChipPill(stringResource(R.string.mock_all_subjects), examFilter == null, accent) { examFilter = null }
+                    EsDotPill(stringResource(R.string.mock_all_subjects), es.brandBlue, examFilter == null, "${history.size}") { examFilter = null }
                     for (ex in JeeExam.entries) {
-                        FilterChipPill(ex.label, examFilter == ex, accent) { examFilter = ex }
+                        val c = history.count { it.exam == ex }
+                        EsDotPill(ex.label, if (ex == JeeExam.MAIN) es.mainAccent else es.advAccent, examFilter == ex, "$c") { examFilter = ex }
                     }
                 }
             }
@@ -1162,8 +1551,8 @@ private fun MockHistoryContent(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(palette.panel.toComposeColor())
-                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp))
+                        .background(es.surface)
+                        .border(1.dp, es.border, RoundedCornerShape(12.dp))
                         .clickable { onOpen(att) }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1171,37 +1560,49 @@ private fun MockHistoryContent(
                 ) {
                     Column(
                         Modifier
-                            .widthIn(min = 66.dp)
+                            .widthIn(min = 68.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(accent.copy(alpha = 0.12f))
+                            .background(es.brandBlueSoft)
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("${rep.totalMarks}/${rep.maxMarks}", color = accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text(String.format(Locale.US, "%.0f%%", rep.scorePct), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                        Text(
+                            "${rep.totalMarks}/${rep.maxMarks}",
+                            color = es.brandBlue,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            String.format(Locale.US, "%.0f%%", rep.scorePct),
+                            color = es.inkMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
-                    Column(Modifier.weight(1f)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            MiniTag(att.exam.shortLabel, accent)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            att.title,
+                            color = es.ink,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val whenStr = dateFmt.format(Date(att.submittedAtMs ?: att.createdAtMs))
+                        val accStr = rep.accuracyPct?.let { String.format(Locale.US, " · %.0f%% acc", it) } ?: ""
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            MiniTag(att.difficulty.shortLabel, difficultyColor(att.difficulty, es))
                             Text(
-                                att.title,
-                                color = palette.text.toComposeColor(),
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                "${rep.correct}✓ ${rep.wrong}✗$accStr · $whenStr",
+                                color = es.inkSubtle,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Spacer(Modifier.height(2.dp))
-                        val acc = rep.accuracyPct?.let { String.format(Locale.US, " · %.0f%% acc", it) } ?: ""
-                        val whenStr = fmt.format(Date(att.submittedAtMs ?: att.createdAtMs))
-                        Text(
-                            "${rep.correct}✓ ${rep.wrong}✗ ${rep.unattempted}–$acc · ${MockExamEngine.formatDurationShort(rep.totalSpentSeconds)} · $whenStr",
-                            color = palette.textDim.toComposeColor(),
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                     ExplorerIcon(XnotesIcons.rotateRight, stringResource(R.string.mock_retake)) { onRetake(att) }
                     ExplorerIcon(XnotesIcons.trash, stringResource(R.string.mock_delete)) { onDelete(att) }
@@ -1217,11 +1618,8 @@ private fun MockInstructionsScreen(
     onBack: () -> Unit,
     onStart: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val accent = mockAccent(palette.isDark)
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
+    val es = examSideColors()
+    val accent = es.brandBlue
     val reportPreview = remember(attempt.questions) { MockExamEngine.evaluate(attempt) }
     val hasPartial = remember(attempt.questions) { attempt.questions.any { it.marking.hasPartial } }
     val sectionSummary = remember(attempt.questions) {
@@ -1237,24 +1635,25 @@ private fun MockInstructionsScreen(
             }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(es.canvas)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .background(palette.menuBg.toComposeColor())
+                .heightIn(min = 54.dp)
+                .background(es.surface)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ExplorerIcon(XnotesIcons.prev, stringResource(R.string.back), onClick = onBack)
             Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.mock_instructions_title), color = textCol, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(attempt.title, color = dimCol, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.mock_instructions_title), color = es.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(attempt.title, color = es.inkSubtle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            MiniTag(attempt.difficulty.label, difficultyColor(attempt.difficulty, es))
             MiniTag(attempt.exam.label, accent)
         }
-        HorizontalDivider(color = borderCol)
+        HorizontalDivider(color = es.border)
 
         Column(
             Modifier
@@ -1269,21 +1668,15 @@ private fun MockInstructionsScreen(
                     StatBox("Questions", attempt.questions.size.toString(), accent, Modifier.weight(1f))
                     StatBox("Max Marks", reportPreview.maxMarks.toString(), NtaGreen, Modifier.weight(1f))
                     StatBox("Duration", "${attempt.durationSeconds / 60} min", NtaPurple, Modifier.weight(1f))
-                    StatBox("Subjects", attempt.subjects.size.toString(), NtaAmber, Modifier.weight(1f))
+                    StatBox("Difficulty", attempt.difficulty.shortLabel, difficultyColor(attempt.difficulty, es), Modifier.weight(1f))
                 }
 
                 if (attempt.warnings.isNotEmpty()) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(NtaAmber.copy(alpha = 0.12f))
-                            .border(1.dp, NtaAmber.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        for (w in attempt.warnings) {
-                            Text("• $w", color = textCol, fontSize = 12.sp)
+                    EsCard(radius = 12.dp, padding = 12.dp, borderColor = NtaAmber.copy(alpha = 0.5f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (w in attempt.warnings) {
+                                Text("• $w", color = es.inkMuted, fontSize = 12.sp, lineHeight = 17.sp)
+                            }
                         }
                     }
                 }
@@ -1292,31 +1685,31 @@ private fun MockInstructionsScreen(
                     for ((code, title, pair) in sectionSummary) {
                         val (cnt, sample) = pair
                         Row(
-                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            Modifier.fillMaxWidth().padding(vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("$code — $title", color = textCol, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("$code — $title", color = es.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 val sub = if (sample.maxAttemptInSection < cnt) "$cnt Q shown (attempt any ${sample.maxAttemptInSection}) per subject"
                                 else "$cnt Q per subject"
-                                Text(sub, color = dimCol, fontSize = 11.5.sp)
+                                Text(sub, color = es.inkSubtle, fontSize = 11.5.sp)
                             }
                             Text(
                                 sample.marking.compactSummary(),
                                 color = accent,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                             )
                         }
-                        HorizontalDivider(color = borderCol.copy(alpha = 0.45f))
+                        HorizontalDivider(color = es.border.copy(alpha = 0.6f))
                     }
                     if (hasPartial) {
                         val multiPenalty = attempt.questions.firstOrNull { it.marking.hasPartial }?.marking?.wrongDisplay() ?: "−1"
                         Spacer(Modifier.height(6.dp))
                         Text(
                             stringResource(R.string.mock_partial_marking_rules, multiPenalty),
-                            color = dimCol,
+                            color = es.inkSubtle,
                             fontSize = 11.5.sp,
                             lineHeight = 16.sp,
                         )
@@ -1328,7 +1721,7 @@ private fun MockInstructionsScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         stringResource(R.string.mock_instructions_footer_note),
-                        color = dimCol,
+                        color = es.inkSubtle,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
                     )
@@ -1336,39 +1729,32 @@ private fun MockInstructionsScreen(
             }
         }
 
-        HorizontalDivider(color = borderCol)
+        HorizontalDivider(color = es.border)
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(palette.menuBg.toComposeColor())
+                .background(es.surface)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
         ) {
-            PillButton(stringResource(R.string.back), filled = false, color = dimCol, onClick = onBack)
+            PillButton(stringResource(R.string.back), filled = false, color = es.inkMuted, onClick = onBack)
             PillButton(stringResource(R.string.mock_begin_exam), filled = true, color = NtaGreen, onClick = onStart)
         }
     }
 }
 
-// --- Shared lightweight UI atoms ---
+// --- Shared lightweight UI atoms (styled with ExamSIDE palette) ---
 
 @Composable
 internal fun SectionCard(title: String, content: @Composable () -> Unit) {
-    val palette = LocalPalette.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.panel.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
-            .padding(14.dp),
-    ) {
+    val es = examSideColors()
+    EsCard {
         Text(
             title,
-            color = palette.text.toComposeColor(),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = es.ink,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(10.dp))
         content()
@@ -1377,17 +1763,18 @@ internal fun SectionCard(title: String, content: @Composable () -> Unit) {
 
 @Composable
 internal fun StatBox(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
-    val palette = LocalPalette.current
+    val es = examSideColors()
     Column(
         modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(palette.panel.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .background(es.surface)
+            .border(1.dp, es.border, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(value, color = color, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(label, color = palette.textDim.toComposeColor(), fontSize = 11.sp, maxLines = 1)
+        Text(value, color = color, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(1.dp))
+        Text(label, color = es.inkSubtle, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -1398,12 +1785,12 @@ internal fun <T> SegmentedRow(
     onSelect: (T) -> Unit,
     accent: Color,
 ) {
-    val palette = LocalPalette.current
+    val es = examSideColors()
     Row(
         Modifier
             .clip(CircleShape)
-            .background(palette.panel.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), CircleShape)
+            .background(es.surfaceMuted)
+            .border(1.dp, es.border, CircleShape)
             .padding(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1412,14 +1799,14 @@ internal fun <T> SegmentedRow(
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(if (active) accent else Color.Transparent)
+                    .background(if (active) es.primary else Color.Transparent)
                     .clickable(role = Role.Tab) { onSelect(value) }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label,
-                    color = if (active) Color.White else palette.text.toComposeColor(),
+                    color = if (active) es.onPrimary else es.inkMuted,
                     fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
@@ -1431,21 +1818,21 @@ internal fun <T> SegmentedRow(
 
 @Composable
 internal fun FilterChipPill(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
-    val palette = LocalPalette.current
+    val es = examSideColors()
     Box(
         Modifier
             .clip(CircleShape)
-            .background(if (selected) accent.copy(alpha = 0.16f) else palette.menuBg.toComposeColor())
-            .border(1.dp, if (selected) accent else palette.border.toComposeColor(), CircleShape)
+            .background(if (selected) es.primary else es.surface)
+            .border(1.dp, if (selected) es.primary else es.borderStrong, CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            color = if (selected) accent else palette.text.toComposeColor(),
+            color = if (selected) es.onPrimary else es.ink,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
         )
     }
@@ -1457,22 +1844,29 @@ internal fun PillButton(
     filled: Boolean,
     color: Color,
     enabled: Boolean = true,
+    contentColor: Color? = null,
     onClick: () -> Unit,
 ) {
     val bg = if (filled) color else Color.Transparent
-    val border = if (filled) color else color.copy(alpha = 0.55f)
-    val fg = if (filled) Color.White else color
+    val border = if (filled) color else color.copy(alpha = 0.5f)
+    val fg = contentColor ?: if (filled) Color.White else color
     Box(
         Modifier
-            .heightIn(min = 36.dp)
-            .clip(CircleShape)
-            .background(if (enabled) bg else bg.copy(alpha = 0.5f))
-            .border(1.dp, if (enabled) border else border.copy(alpha = 0.4f), CircleShape)
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (enabled) bg else bg.copy(alpha = 0.45f))
+            .border(1.dp, if (enabled) border else border.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (enabled) fg else fg.copy(alpha = 0.6f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(
+            label,
+            color = if (enabled) fg else fg.copy(alpha = 0.65f),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1485,7 +1879,7 @@ internal fun MiniTag(label: String, color: Color) {
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.14f))
+            .background(color.copy(alpha = 0.13f))
             .padding(horizontal = 6.dp, vertical = 2.dp),
         maxLines = 1,
     )
@@ -1500,20 +1894,20 @@ private fun OptionSwitchRow(
     onTrailing: (() -> Unit)? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val palette = LocalPalette.current
+    val es = examSideColors()
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = palette.text.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = palette.textDim.toComposeColor(), fontSize = 11.5.sp)
+            Text(title, color = es.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = es.inkSubtle, fontSize = 11.5.sp)
         }
         if (trailingLabel != null && onTrailing != null) {
             Text(
                 trailingLabel,
-                color = mockAccent(palette.isDark),
+                color = es.brandBlue,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clip(CircleShape).clickable(onClick = onTrailing).padding(horizontal = 8.dp, vertical = 4.dp),

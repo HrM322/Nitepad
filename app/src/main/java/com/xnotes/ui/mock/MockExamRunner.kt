@@ -80,12 +80,12 @@ internal fun MockRunnerScreen(
     onExpand: (() -> Unit)?,
     onClose: (() -> Unit)?,
 ) {
-    val palette = LocalPalette.current
-    val accent = mockAccent(palette.isDark)
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
-    val headerBg = (if (compactPane) palette.panel else palette.menuBg).toComposeColor()
+    val es = examSideColors()
+    val accent = es.brandBlue
+    val textCol = es.ink
+    val dimCol = es.inkSubtle
+    val borderCol = es.border
+    val headerBg = es.surface
 
     var paletteDrawerOpen by remember { mutableStateOf(false) }
     var showSubmitDialog by remember { mutableStateOf(false) }
@@ -221,7 +221,7 @@ internal fun MockRunnerScreen(
                         Modifier
                             .height(32.dp)
                             .clip(CircleShape)
-                            .background(palette.panel.toComposeColor())
+                            .background(es.surfaceMuted)
                             .border(1.dp, borderCol, CircleShape)
                             .clickable(role = Role.Button) { paletteDrawerOpen = true }
                             .padding(horizontal = 9.dp),
@@ -249,7 +249,7 @@ internal fun MockRunnerScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(palette.panel.toComposeColor())
+                    .background(es.surfaceMuted)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -295,7 +295,7 @@ internal fun MockRunnerScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(palette.desk.toComposeColor())
+                            .background(es.surface)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -307,11 +307,12 @@ internal fun MockRunnerScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         MiniTag("${q.sectionCode} · ${q.kind.label}", accent)
+                        MiniTag(difficultyTierLabel(q.difficultyTier), difficultyTierColor(q.difficultyTier, es))
                         Text(
                             q.marking.compactSummary(),
                             color = NtaGreen,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                         )
                         Spacer(Modifier.weight(1f))
@@ -348,7 +349,7 @@ internal fun MockRunnerScreen(
                             Box(
                                 Modifier
                                     .fillMaxSize()
-                                    .background(palette.desk.toComposeColor().copy(alpha = 0.98f))
+                                    .background(es.canvas.copy(alpha = 0.98f))
                                     .clickable(enabled = false) {},
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -532,15 +533,15 @@ private fun ResponseInputBar(
     onBackspaceNumeric: () -> Unit,
     onClearNumeric: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
+    val es = examSideColors()
+    val textCol = es.ink
+    val dimCol = es.inkSubtle
+    val borderCol = es.border
 
     Column(
         Modifier
             .fillMaxWidth()
-            .background(palette.panel.toComposeColor())
+            .background(es.surface)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -557,7 +558,7 @@ private fun ResponseInputBar(
                         .weight(1f)
                         .height(38.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(palette.desk.toComposeColor())
+                        .background(es.surfaceMuted)
                         .border(1.5.dp, if (draft.numericalText.isNotEmpty()) accent else borderCol, RoundedCornerShape(10.dp))
                         .clickable { keypadExpanded = !keypadExpanded }
                         .padding(horizontal = 12.dp),
@@ -588,7 +589,7 @@ private fun ResponseInputBar(
                                         .weight(1f)
                                         .height(36.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isAction) NtaRed.copy(alpha = 0.12f) else palette.menuBg.toComposeColor())
+                                        .background(if (isAction) NtaRed.copy(alpha = 0.12f) else es.surfaceMuted)
                                         .border(1.dp, if (isAction) NtaRed.copy(alpha = 0.4f) else borderCol, RoundedCornerShape(8.dp))
                                         .clickable(role = Role.Button) {
                                             when (keyLabel) {
@@ -643,8 +644,8 @@ private fun ResponseInputBar(
                             .weight(1f)
                             .height(42.dp)
                             .clip(shape)
-                            .background(if (checked) accent else palette.menuBg.toComposeColor())
-                            .border(if (checked) 1.5.dp else 1.dp, if (checked) accent else borderCol, shape)
+                            .background(if (checked) es.primary else es.surfaceMuted)
+                            .border(if (checked) 1.5.dp else 1.dp, if (checked) es.primary else es.borderStrong, shape)
                             .clickable(role = if (isMulti) Role.Checkbox else Role.RadioButton) {
                                 onToggleOption(letter)
                             },
@@ -652,12 +653,12 @@ private fun ResponseInputBar(
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         if (isMulti && checked) {
-                            Icon(XnotesIcons.check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(XnotesIcons.check, null, tint = es.onPrimary, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
                             if (isMulti) letter else "($letter)",
-                            color = if (checked) Color.White else textCol,
+                            color = if (checked) es.onPrimary else textCol,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -678,15 +679,15 @@ private fun QuestionPalettePanel(
     onClose: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalPalette.current
-    val accent = mockAccent(palette.isDark)
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
+    val es = examSideColors()
+    val accent = es.brandBlue
+    val textCol = es.ink
+    val dimCol = es.inkSubtle
+    val borderCol = es.border
     var showAllSubjects by remember { mutableStateOf(false) }
     val counts = remember(attempt.questions) { attempt.countByState() }
 
-    Column(modifier.background(palette.menuBg.toComposeColor())) {
+    Column(modifier.background(es.surface)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -937,11 +938,11 @@ internal fun MockReviewScreen(
     onExpand: (() -> Unit)?,
     onClose: (() -> Unit)?,
 ) {
-    val palette = LocalPalette.current
-    val accent = mockAccent(palette.isDark)
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
+    val es = examSideColors()
+    val accent = es.brandBlue
+    val textCol = es.ink
+    val dimCol = es.inkSubtle
+    val borderCol = es.border
 
     val report = remember(attempt.questions) { MockExamEngine.evaluate(attempt) }
     val analytics = remember(attempt, session.history, report) {
@@ -957,12 +958,12 @@ internal fun MockReviewScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(es.canvas)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 50.dp)
-                .background((if (compactPane) palette.panel else palette.menuBg).toComposeColor())
+                .heightIn(min = 52.dp)
+                .background(es.surface)
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -987,7 +988,7 @@ internal fun MockReviewScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background((if (compactPane) palette.panel else palette.menuBg).toComposeColor())
+                .background(es.surface)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -1108,7 +1109,7 @@ internal fun MockReviewScreen(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .background(palette.panel.toComposeColor())
+                            .background(es.surface)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -1249,9 +1250,9 @@ internal fun MockQuestionWebView(
     mounted: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalPalette.current
-    val accent = mockAccent(palette.isDark)
-    Box(modifier.background(palette.desk.toComposeColor())) {
+    val es = examSideColors()
+    val accent = es.brandBlue
+    Box(modifier.background(es.surface)) {
         if (mounted && (session.webViewAlive || session.questionError == null)) {
             key(session.viewGeneration) {
                 val tokenHolder = remember { intArrayOf(0) }
@@ -1275,13 +1276,13 @@ internal fun MockQuestionWebView(
             ) {
                 Icon(XnotesIcons.graduationCap, null, tint = NtaRed, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.mock_question_load_error), color = palette.text.toComposeColor(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.mock_question_load_error), color = es.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 if (err.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
-                    Text(err, color = palette.textDim.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center)
+                    Text(err, color = es.inkSubtle, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.height(12.dp))
-                PillButton(stringResource(R.string.examside_retry), filled = true, color = accent) {
+                PillButton(stringResource(R.string.examside_retry), filled = true, color = es.primary, contentColor = es.onPrimary) {
                     session.reloadCurrentQuestion()
                 }
             }
@@ -1295,7 +1296,7 @@ internal fun MockQuestionWebView(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     stringResource(R.string.mock_loading_question),
-                    color = palette.textDim.toComposeColor(),
+                    color = es.inkSubtle,
                     fontSize = 12.5.sp,
                 )
             }

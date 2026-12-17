@@ -537,5 +537,127 @@ class MockExamTest {
         assertEquals(0.0, ae.attemptRatePct, 0.01)
         assertEquals(100, ae.subjects.sumOf { it.studySharePct })
     }
+
+    @Test
+    fun streamingParserHandlesHugeScriptsUnclosedTagsAndChallenge() {
+        val ch = MockSyllabus.JEE_MAIN_CHAPTERS.first { it.slug == "electrostatics" }
+        val hugeScript = "var x = '" + "a".repeat(250_000) + "'; <h2>Numerical</h2><a href=\"/past-years/jee/question/fake-999999999999\">fake</a>"
+        val hugeComment = "<!-- " + "-!".repeat(40_000) + " -->"
+        val longStem = "Consider a spherical shell " + "with uniform charge density ".repeat(45)
+        val html = """
+            <!doctype html><html><head><title>Electrostatics PYQs</title>
+            <script id="__NEXT_DATA__">$hugeScript</script>
+            <style>body { color: red; /* ${"x".repeat(30_000)} */ }</style>
+            </head><body>
+            $hugeComment
+            <h2>MCQ (Single Correct Answer) 2 questions</h2>
+            <a href="/past-years/jee/question/short-q-111111111111">Find flux for q. JEE Main 2026 (Online) 8th April</a>
+            <a href="/past-years/jee/question/long-q-222222222222">$longStem <span class="katex">x</span><span class="katex">y</span><span class="katex">z</span><span class="katex">a</span><span class="katex">b</span><span class="katex">c</span><img src="f.png"/> Statement I and Statement II JEE Main 2025 (Online) 22nd Jan</a>
+            <script>unterminated script at EOF
+        """.trimIndent()
+        val res = MockExamParser.parseChapterStream(java.io.StringReader(html), ch)
+        assertFalse(res.sawChallenge)
+        assertEquals(2, res.items.size)
+        assertEquals(2026, res.items[0].year)
+        assertEquals(1, res.items[0].difficultyTier)
+        assertEquals(2025, res.items[1].year)
+        assertEquals(3, res.items[1].difficultyTier)
+
+        // Cloudflare challenge page must be flagged cleanly.
+        val cf = "<html><head><title>Just a moment...</title></head><body id=\"cf-browser-verification\">Cloudflare</body></html>"
+        val cfRes = MockExamParser.parseChapterStream(java.io.StringReader(cf), ch)
+        assertTrue(cfRes.sawChallenge)
+        assertTrue(cfRes.items.isEmpty())
+
+        // Compact WebView fallback JSON parser round-trip.
+        val json = """
+            [
+              {"h":"MCQ (Single Correct Answer) 1 question","u":"/past-years/jee/question/js-q-333333333333","t":"Simple formula JEE Main 2026","im":false,"tb":false,"kx":0},
+              {"h":"Numerical 1 question","u":"/past-years/jee/question/js-n-444444444444","t":"Find x JEE Main 2025","im":true,"tb":false,"kx":4}
+            ]
+        """.trimIndent()
+        val fromJson = MockExamParser.parseExtractedLinksJson(json, ch)
+        assertEquals(2, fromJson.size)
+        assertEquals(QuestionKind.SINGLE_MCQ, fromJson[0].kind)
+        assertEquals(QuestionKind.NUMERICAL, fromJson[1].kind)
+    }
+
+    @Test
+    fun difficultyLevelsFilterAndMixAndPersistInCacheV2() {
+        val ch = MockSyllabus.JEE_MAIN_CHAPTERS.first { it.slug == "electrostatics" }
+        val poolList = (1..30).map { i ->
+            val tier = when {
+                i <= 10 -> 1
+                i <= 20 -> 2
+                else -> 3
+            }
+            IndexedPyq(
+                id = "d$i",
+                url = "https://questions.examside.com/past-years/jee/question/d-$i-abcdefghij$i",
+                kind = QuestionKind.SINGLE_MCQ,
+                subject = JeeSubject.PHYSICS,
+                chapterSlug = ch.slug,
+                chapterTitle = ch.title,
+                examLabel = "JEE Main 2025",
+                year = 2025,
+                difficultyTier = tier,
+            )
+        }
+        val baseCfg = MockConfig(
+            exam = JeeExam.MAIN,
+            pattern = ExamPatterns.JEE_MAIN_2026,
+            mode = MockSourceMode.CUSTOM_CHAPTERS,
+            selectedChapterKeys = setOf(ch.key),
+            useCustomCounts = true,
+            customSinglePerSubject = 10,
+            customNumericalPerSubject = 0,
+            customDurationMinutes = 25,
+        )
+
+        val (easyQs, easyWarn) = MockExamEngine.assembleCustomPaper(baseCfg.copy(difficulty = DifficultyLevel.EASY), listOf(ch), mapOf(ch.key to poolList), emptySet(), Random(1))
+        assertEquals(10, easyQs.size)
+        assertTrue(easyQs.all { it.difficultyTier == 1 })
+        assertTrue(easyWarn.isEmpty())
+
+        val (hardQs, hardWarn) = MockExamEngine.assembleCustomPaper(baseCfg.copy(difficulty = DifficultyLevel.HARD), listOf(ch), mapOf(ch.key to poolList), emptySet(), Random(2))
+        assertEquals(10, hardQs.size)
+        assertTrue(hardQs.all { it.difficultyTier == 3 })
+        assertTrue(hardWarn.isEmpty())
+
+        val (normalQs, normalWarn) = MockExamEngine.assembleCustomPaper(baseCfg.copy(difficulty = DifficultyLevel.NORMAL), listOf(ch), mapOf(ch.key to poolList), emptySet(), Random(3))
+        assertEquals(10, normalQs.size)
+        assertEquals(3, normalQs.count { it.difficultyTier == 1 })
+        assertEquals(5, normalQs.count { it.difficultyTier == 2 })
+        assertEquals(2, normalQs.count { it.difficultyTier == 3 })
+        assertTrue(normalWarn.isEmpty())
+
+        // Index cache v2 preserves difficultyTier and rejects stale v1 entries.
+        val encoded = MockExamParser.encodeIndexCache(1000L, poolList.take(3))
+        val decoded = MockExamParser.decodeIndexCache(encoded, 2000L, 60_000L)
+        assertNotNull(decoded)
+        assertEquals(listOf(1, 1, 1), decoded!!.map { it.difficultyTier })
+        assertNull(MockExamParser.decodeIndexCache("""{"v":1,"fetchedAtMs":1000,"items":[]}""", 2000L, 60_000L))
+
+        // Attempt difficulty + byDifficulty analytics round-trip.
+        val graded = normalQs.mapIndexed { idx, q ->
+            q.copy(
+                answerKey = AnswerKey.Options(setOf("A")),
+                response = UserResponse(setOf(if (idx % 2 == 0) "A" else "B")),
+                visited = true,
+            )
+        }
+        val att = MockAttempt(
+            attemptId = "diff-rt", title = MockExamEngine.defaultTitle(baseCfg.copy(difficulty = DifficultyLevel.HARD)),
+            exam = JeeExam.MAIN, patternId = ExamPatterns.JEE_MAIN_2026.id, patternTitle = "Main",
+            createdAtMs = 1L, submittedAtMs = 2L, durationSeconds = 1500, remainingSeconds = 200,
+            hideMetaDuringTest = true, phase = AttemptPhase.SUBMITTED, currentIndex = 0,
+            questions = graded, difficulty = DifficultyLevel.HARD,
+        )
+        assertTrue("Hard" in att.title)
+        val decAtt = MockExamParser.decodeAttempt(MockExamParser.encodeAttempt(att))!!
+        assertEquals(DifficultyLevel.HARD, decAtt.difficulty)
+        val analytics = MockExamAnalytics.analyze(decAtt, emptyList())
+        assertEquals(listOf("Easy", "Medium", "Hard"), analytics.byDifficulty.map { it.label })
+    }
 }
 

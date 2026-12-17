@@ -113,6 +113,7 @@ data class MockAnalytics(
     val weakestSubject: JeeSubject?,
     val comparison: PreviousComparison,
     val subjects: List<SubjectAnalysis>,
+    val byDifficulty: List<BucketStats>,
     val insights: List<PerformanceInsight>,
     val recommendedFocusKeys: Set<String>,
     val raisedPriorities: List<SubjectAnalysis>,
@@ -194,6 +195,26 @@ object MockExamAnalytics {
             raised = raised,
         )
 
+        val byDifficulty = listOf(1, 2, 3).mapNotNull { tier ->
+            val list = report.byQuestion.filter { it.question.difficultyTier == tier }
+            if (list.isEmpty()) return@mapNotNull null
+            BucketStats(
+                key = tier.toString(),
+                label = difficultyTierLabel(tier),
+                total = list.size,
+                maxAttempt = list.size,
+                attempted = list.count { it.outcome != GradeOutcome.UNATTEMPTED },
+                correct = list.count { it.outcome == GradeOutcome.CORRECT },
+                partial = list.count { it.outcome == GradeOutcome.PARTIAL },
+                wrong = list.count { it.outcome == GradeOutcome.WRONG },
+                unattempted = list.count { it.outcome == GradeOutcome.UNATTEMPTED },
+                pendingKey = list.count { it.outcome == GradeOutcome.PENDING_KEY },
+                marks = list.sumOf { it.marks },
+                maxMarks = list.sumOf { it.maxMarks },
+                spentSeconds = list.sumOf { it.question.spentSeconds },
+            )
+        }
+
         return MockAnalytics(
             attempt = attempt,
             report = report,
@@ -209,6 +230,7 @@ object MockExamAnalytics {
             weakestSubject = weakest,
             comparison = comparison,
             subjects = subjects,
+            byDifficulty = byDifficulty,
             insights = insights,
             recommendedFocusKeys = cappedKeys,
             raisedPriorities = raised,

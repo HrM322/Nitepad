@@ -1,0 +1,6 @@
+- Fixed mock test generation crashes, hangs, and out-of-memory restarts (replaces removed v1.2.0):
+  - Replaced whole-page regex parsing with a linear-time streaming HTML scanner and gzip-enabled fetching.
+  - Replaced multi-MB outerHTML WebView fallback with compact JSON DOM extraction, fast-fail after Cloudflare blocks, a 1-tap Open ExamSIDE button, and automatic cleanup.
+  - Added interleaved bounded chapter fetching, early-stop, and crash guards across generation and key refresh.
+- Added Difficulty Levels: Easy, Medium, Hard, and Normal (like JEE), plus Difficulty-wise Accuracy in post-mock Analysis.
+- Redesigned Mock Tests UI to match ExamSIDE's crisp light & dark card layout.
