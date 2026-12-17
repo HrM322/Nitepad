@@ -1428,7 +1428,7 @@
     <string name="mock_hide_meta_hint">Matches the real exam screen — revealed after submission</string>
     <string name="mock_include_deleted">Include deleted syllabus chapters</string>
     <string name="mock_include_deleted_hint">Off by default for the current NTA JEE Main syllabus</string>
-    <string name="mock_attribution_note">Questions and solutions load live on your device from questions.examside.com. Nitepad is not affiliated with NTA, IITs, ExamSIDE, or ExamGOAL.</string>
+    <string name="mock_attribution_note">Questions and solutions load live from questions.examside.com (powered by ExamGOAL). Independent project; unaffiliated with NTA, IITs, ExamSIDE, or ExamGOAL.</string>
     <string name="mock_building_progress">Loading %1$s (%2$d/%3$d)…</string>
     <string name="mock_select_at_least_one">Pick at least one chapter above</string>
     <string name="mock_generate_cta">Generate Test</string>

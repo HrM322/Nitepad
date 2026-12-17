@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -68,21 +69,24 @@ private const val MAX_SEEN_IDS = 5000
 private const val MAX_CACHE_FILE_BYTES = 2L * 1024L * 1024L
 private const val MAX_BRIDGE_PAYLOAD_CHARS = 262_144
 private const val MAX_REDIRECTS = 4
-private const val FULL_SYLLABUS_CHAPTERS_PER_SUBJECT = 8
+private const val FULL_SYLLABUS_CHAPTERS_PER_SUBJECT = 10
 private const val FULL_SYLLABUS_MIN_CHAPTERS_BEFORE_EARLY_STOP = 5
 private const val FULL_SYLLABUS_WEBVIEW_CAP_PER_SUBJECT = 4
 private const val MAX_CONCURRENT_FETCHES = 2
 private const val MAX_CONSECUTIVE_WEBVIEW_FAILURES = 3
 private const val FETCH_PACE_MS = 80L
+private const val RATE_LIMIT_BACKOFF_MS = 700L
 private const val REVEAL_FALLBACK_DELAY_MS = 2400L
 private const val WEBVIEW_FETCH_TIMEOUT_MS = 10_000L
 private const val INVERT_STYLE_ID = "nitepad-mock-invert"
+private const val LOG_TAG = "MockExamSession"
 private const val HTTP_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
 private sealed class StreamFetchResult<out T> {
     data class Ok<T>(val data: T) : StreamFetchResult<T>()
     data object Challenge : StreamFetchResult<Nothing>()
+    data object RateLimited : StreamFetchResult<Nothing>()
     data object Failed : StreamFetchResult<Nothing>()
 }
 
@@ -130,7 +134,8 @@ class MockExamBridge(
 @Stable
 class MockExamSession(context: Context) {
     private val appContext = context.applicationContext
-    private val exceptionHandler = CoroutineExceptionHandler { _, _ ->
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(LOG_TAG, "Unhandled mock exam coroutine error", throwable)
         mainHandler.post {
             buildProgress = null
             buildJob = null
@@ -329,7 +334,7 @@ class MockExamSession(context: Context) {
                                 withContext(Dispatchers.Default) { MockExamParser.parseExtractedYearIndexJson(it, exam) }
                             }?.takeIf { it.isNotEmpty() }
                         }
-                        is StreamFetchResult.Failed -> null
+                        is StreamFetchResult.Failed, is StreamFetchResult.RateLimited -> null
                     }?.also { writeCachedPapers(exam, it) }
                 }
                 if (!parsed.isNullOrEmpty()) {
@@ -422,7 +427,8 @@ class MockExamSession(context: Context) {
                 throw ce
             } catch (_: OutOfMemoryError) {
                 buildError = appContext.getString(R.string.mock_err_low_memory)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(LOG_TAG, "Failed to build mock test (mode=${snap.mode}, exam=${snap.exam})", t)
                 if (buildError == null) {
                     buildError = appContext.getString(R.string.mock_err_unexpected)
                 }
@@ -460,6 +466,17 @@ class MockExamSession(context: Context) {
                         withContext(Dispatchers.Default) { MockExamParser.parseExtractedPaperLinksJson(json, paper) }
                     } else {
                         null
+                    }
+                }
+                is StreamFetchResult.RateLimited -> {
+                    delay(RATE_LIMIT_BACKOFF_MS)
+                    when (
+                        val retry = withContext(Dispatchers.IO) {
+                            streamExamSide(paper.url) { r -> MockExamParser.parseYearWisePaperStream(r, paper) }
+                        }
+                    ) {
+                        is StreamFetchResult.Ok -> retry.data
+                        else -> null
                     }
                 }
                 is StreamFetchResult.Failed -> null
@@ -568,15 +585,21 @@ class MockExamSession(context: Context) {
                 if (sec.count <= 0) true
                 else {
                     val avail = subjItems.count { it.kind == sec.kind || (sec.kind == QuestionKind.MATCH_LIST && it.kind == QuestionKind.SINGLE_MCQ) }
-                    avail >= sec.count * 3
+                    avail >= sec.count * 2
                 }
             }
         }
 
         suspend fun fetchOneChapter(ch: SyllabusChapter): List<IndexedPyq>? {
             if (!useWebViewFallback.get()) {
-                val outcome = withContext(Dispatchers.IO) {
+                var outcome = withContext(Dispatchers.IO) {
                     streamExamSide(ch.url) { r -> MockExamParser.parseChapterStream(r, ch) }
+                }
+                if (outcome is StreamFetchResult.RateLimited) {
+                    delay(RATE_LIMIT_BACKOFF_MS)
+                    outcome = withContext(Dispatchers.IO) {
+                        streamExamSide(ch.url) { r -> MockExamParser.parseChapterStream(r, ch) }
+                    }
                 }
                 when (outcome) {
                     is StreamFetchResult.Ok -> {
@@ -585,14 +608,16 @@ class MockExamSession(context: Context) {
                             consecutiveWebViewFails.set(0)
                             return outcome.data
                         }
-                        // Empty HTTP body may indicate JS-only shell — fall through to compact WebView once.
+                        // Only switch to the offscreen WebView if direct HTTP hasn't returned any
+                        // questions yet; an isolated empty chapter should not slow down the run.
+                        if (collectedTotal.get() > 0) return emptyList()
                         useWebViewFallback.set(true)
                     }
                     is StreamFetchResult.Challenge -> {
                         anyChallenge.set(true)
                         useWebViewFallback.set(true)
                     }
-                    is StreamFetchResult.Failed -> return null
+                    is StreamFetchResult.RateLimited, is StreamFetchResult.Failed -> return null
                 }
             }
             if (abortChallenge.get()) return null
@@ -623,11 +648,20 @@ class MockExamSession(context: Context) {
                 stage = "Fetching ${probe.subject.shortLabel}…",
                 collectedCount = collectedTotal.get(),
             )
-            val probeItems = fetchOneChapter(probe)
+            val probeItems = try {
+                fetchOneChapter(probe)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w(LOG_TAG, "Skipping probe chapter ${probe.key} after error", t)
+                null
+            }
             if (probeItems != null) {
                 pool[probe.key] = probeItems
-                fetchedPerSubject.getOrPut(probe.subject) { AtomicInteger(0) }.incrementAndGet()
-                collectedTotal.addAndGet(probeItems.size)
+                if (probeItems.isNotEmpty()) {
+                    fetchedPerSubject.getOrPut(probe.subject) { AtomicInteger(0) }.incrementAndGet()
+                    collectedTotal.addAndGet(probeItems.size)
+                }
             } else {
                 failedCount.incrementAndGet()
             }
@@ -643,24 +677,42 @@ class MockExamSession(context: Context) {
             } else {
                 initialTotal
             }
+            suspend fun markSkipped() {
+                val done = doneCount.incrementAndGet()
+                withContext(Dispatchers.Main.immediate) {
+                    buildProgress = buildProgress?.copy(
+                        completed = done.coerceAtMost(displayTotal),
+                        total = displayTotal.coerceAtLeast(done),
+                    )
+                }
+            }
             coroutineScope {
                 remaining.map { ch ->
                     async {
                         sem.withPermit {
                             if (abortChallenge.get() || subjectHasEnough(ch.subject)) {
-                                doneCount.incrementAndGet()
+                                markSkipped()
                                 return@withPermit
                             }
                             delay(FETCH_PACE_MS)
                             if (abortChallenge.get() || subjectHasEnough(ch.subject)) {
-                                doneCount.incrementAndGet()
+                                markSkipped()
                                 return@withPermit
                             }
-                            val items = fetchOneChapter(ch)
+                            val items = try {
+                                fetchOneChapter(ch)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                Log.w(LOG_TAG, "Skipping chapter ${ch.key} after error", t)
+                                null
+                            }
                             if (items != null) {
                                 pool[ch.key] = items
-                                fetchedPerSubject.getOrPut(ch.subject) { AtomicInteger(0) }.incrementAndGet()
-                                collectedTotal.addAndGet(items.size)
+                                if (items.isNotEmpty()) {
+                                    fetchedPerSubject.getOrPut(ch.subject) { AtomicInteger(0) }.incrementAndGet()
+                                    collectedTotal.addAndGet(items.size)
+                                }
                             } else {
                                 failedCount.incrementAndGet()
                             }
@@ -1616,7 +1668,10 @@ class MockExamSession(context: Context) {
                     current = runCatching { uri.resolve(loc).toString() }.getOrNull() ?: return StreamFetchResult.Failed
                     continue
                 }
-                if (code == 403 || code == 503 || code == 429) {
+                if (code == 429) {
+                    return StreamFetchResult.RateLimited
+                }
+                if (code == 403 || code == 503) {
                     return StreamFetchResult.Challenge
                 }
                 if (code != HttpURLConnection.HTTP_OK) {
@@ -1674,6 +1729,11 @@ class MockExamSession(context: Context) {
                     allowContentAccess = false
                     cacheMode = WebSettings.LOAD_DEFAULT
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                }
+                runCatching {
+                    val cm = CookieManager.getInstance()
+                    cm.setAcceptCookie(true)
+                    cm.setAcceptThirdPartyCookies(created, false)
                 }
                 val bridge = MockExamBridge(
                     isTrustedOrigin = {

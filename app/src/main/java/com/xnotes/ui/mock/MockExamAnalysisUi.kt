@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,44 +40,41 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
-import com.xnotes.ui.theme.LocalPalette
-import com.xnotes.ui.theme.toComposeColor
 import java.util.Locale
 
-private val SubjectPhysicsColor = Color(0xFF1E88E5)
-private val SubjectChemistryColor = Color(0xFF00897B)
-private val SubjectMathColor = Color(0xFF8E24AA)
+private val TrendBarShape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)
 
-internal fun subjectColor(subject: JeeSubject): Color = when (subject) {
-    JeeSubject.PHYSICS -> SubjectPhysicsColor
-    JeeSubject.CHEMISTRY -> SubjectChemistryColor
-    JeeSubject.MATHEMATICS -> SubjectMathColor
+private fun priorityColor(level: PriorityLevel, c: MockPalette): Color = when (level) {
+    PriorityLevel.HIGH -> c.danger
+    PriorityLevel.MEDIUM -> c.warning
+    PriorityLevel.LOW -> c.positive
 }
 
-private fun priorityColor(level: PriorityLevel): Color = when (level) {
-    PriorityLevel.HIGH -> NtaRed
-    PriorityLevel.MEDIUM -> NtaAmber
-    PriorityLevel.LOW -> NtaGreen
+private fun bandColor(band: String, c: MockPalette): Color = when (band) {
+    "Top Tier" -> c.positive
+    "Strong" -> c.accent
+    "Solid Progress" -> c.accent
+    "Building Up" -> c.warning
+    else -> c.danger
 }
 
-private fun bandColor(band: String, accent: Color): Color = when (band) {
-    "Top Tier" -> NtaGreen
-    "Strong" -> accent
-    "Solid Progress" -> SubjectChemistryColor
-    "Building Up" -> NtaAmber
-    else -> NtaRed
+private fun signedColor(delta: Double?, c: MockPalette): Color? = when {
+    delta == null -> null
+    delta > 0.05 -> c.positive
+    delta < -0.05 -> c.danger
+    else -> c.inkMuted
 }
 
 /**
- * Full post-mock Analysis tab: overall performance diagnosis, negative-marking & pacing breakdown,
- * actionable insights, comparison & trend chart vs previous mocks, adaptive subject priorities
- * (highlighting priority increases + study-time split + 1-tap drill), and section/chapter tables.
+ * Post-mock Analysis tab: score summary, negative-marking & pacing metrics, insights,
+ * comparison & trend chart vs previous mocks, adaptive subject priorities, and breakdowns.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,7 +82,6 @@ internal fun MockAnalysisTab(
     analytics: MockAnalytics,
     session: MockExamSession,
     compactPane: Boolean,
-    accent: Color,
     onOpenAnswerKey: () -> Unit,
     onReviewPending: () -> Unit,
     onReviewWrong: () -> Unit,
@@ -93,190 +90,161 @@ internal fun MockAnalysisTab(
     onDrillSubject: (JeeSubject, Set<String>) -> Unit,
     onDrillChapters: (Set<String>) -> Unit,
 ) {
-    val es = examSideColors()
-    val textCol = es.ink
-    val dimCol = es.inkSubtle
-    val borderCol = es.border
+    val c = mockColors()
     val report = analytics.report
     val attempt = analytics.attempt
     val comp = analytics.comparison
-    val bColor = bandColor(analytics.performanceBand, accent)
+    val bColor = bandColor(analytics.performanceBand, c)
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(es.canvas)
+            .background(c.canvas)
             .verticalScroll(rememberScrollState())
-            .padding(if (compactPane) 12.dp else 16.dp),
+            .padding(horizontal = if (compactPane) 12.dp else 20.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
-            Modifier.fillMaxWidth().widthIn(max = 940.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier.fillMaxWidth().widthIn(max = 820.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // 1. Hero overall performance card
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(es.surface)
-                    .border(1.dp, borderCol, RoundedCornerShape(14.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(stringResource(R.string.mock_total_score), color = dimCol, fontSize = 12.sp)
-                            MiniTag(analytics.performanceBand, bColor)
-                            MiniTag(attempt.difficulty.label, difficultyColor(attempt.difficulty, es))
-                            if (comp.isNewBest) {
-                                MiniTag(stringResource(R.string.mock_new_best), NtaGreen)
+            // 1. Score overview card
+            MockCard(padding = 18.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(stringResource(R.string.mock_total_score), color = c.inkMuted, fontSize = 12.sp)
+                                MockTag(analytics.performanceBand, bColor)
+                                MockTag(attempt.difficulty.shortLabel)
+                                if (comp.isNewBest) {
+                                    MockTag(stringResource(R.string.mock_new_best), c.positive)
+                                }
                             }
-                        }
-                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(report.totalMarks.toString(), color = accent, fontSize = 36.sp, fontWeight = FontWeight.Bold)
-                            Text("/ ${report.maxMarks}", color = dimCol, fontSize = 16.sp, modifier = Modifier.padding(bottom = 6.dp))
-                            comp.deltaMarksVsPrev?.let { dm ->
-                                val dc = if (dm > 0) NtaGreen else if (dm < 0) NtaRed else dimCol
+                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    "${MockExamAnalytics.formatSignedInt(dm)} vs last",
-                                    color = dc,
-                                    fontSize = 12.sp,
+                                    report.totalMarks.toString(),
+                                    color = c.ink,
+                                    fontSize = 34.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(bottom = 7.dp),
                                 )
+                                Text(
+                                    "/ ${report.maxMarks}",
+                                    color = c.inkMuted,
+                                    fontSize = 15.sp,
+                                    modifier = Modifier.padding(bottom = 6.dp),
+                                )
+                                comp.deltaMarksVsPrev?.let { dm ->
+                                    val dc = signedColor(dm.toDouble(), c) ?: c.inkMuted
+                                    Text(
+                                        "${MockExamAnalytics.formatSignedInt(dm)} vs last",
+                                        color = dc,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(bottom = 7.dp),
+                                    )
+                                }
                             }
                         }
-                    }
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            String.format(Locale.US, "%.1f%%", report.scorePct),
-                            color = textCol,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        comp.deltaScorePctVsPrev?.let { dp ->
-                            val dc = if (dp > 0.05) NtaGreen else if (dp < -0.05) NtaRed else dimCol
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                MockExamAnalytics.formatSignedDelta(dp),
-                                color = dc,
-                                fontSize = 12.sp,
+                                String.format(Locale.US, "%.1f%%", report.scorePct),
+                                color = c.accent,
+                                fontSize = 21.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
+                            comp.deltaScorePctVsPrev?.let { dp ->
+                                Text(
+                                    MockExamAnalytics.formatSignedDelta(dp),
+                                    color = signedColor(dp, c) ?: c.inkMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            val acc = report.accuracyPct?.let { String.format(Locale.US, "Acc %.1f%%", it) } ?: "Not yet graded"
+                            Text(acc, color = c.inkMuted, fontSize = 12.sp)
                         }
-                        val acc = report.accuracyPct?.let { String.format(Locale.US, "Acc %.1f%%", it) } ?: "Not yet graded"
-                        Text(acc, color = NtaGreen, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
-                }
 
-                LinearProgressIndicator(
-                    progress = { (report.scorePct / 100.0).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                    color = bColor,
-                    trackColor = borderCol,
-                )
-
-                Text(analytics.bandSummary, color = dimCol, fontSize = 12.5.sp, lineHeight = 17.sp)
-
-                // Gross earned vs negative-marking loss
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(es.surfaceMuted)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        stringResource(R.string.mock_marks_earned_fmt, analytics.grossPositiveMarks),
-                        color = NtaGreen,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    LinearProgressIndicator(
+                        progress = { (report.scorePct / 100.0).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                        color = c.accent,
+                        trackColor = c.track,
                     )
-                    Text(
-                        stringResource(R.string.mock_marks_lost_fmt, analytics.negativeMarksLost),
-                        color = if (analytics.negativeMarksLost > 0) NtaRed else dimCol,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        stringResource(R.string.mock_attempt_rate_fmt, String.format(Locale.US, "%.0f%%", analytics.attemptRatePct)),
-                        color = textCol,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniTag("Correct ${report.correct}", NtaGreen)
-                    if (report.partial > 0) MiniTag("Partial ${report.partial}", NtaAmber)
-                    MiniTag("Wrong ${report.wrong}", NtaRed)
-                    MiniTag("Skipped ${report.unattempted}", dimCol)
-                    if (report.pendingKey > 0) MiniTag("Needs key ${report.pendingKey}", NtaPurple)
-                    MiniTag("Time ${MockExamEngine.formatDurationShort(report.totalSpentSeconds)}", accent)
-                    if (report.attempted > 0) {
-                        MiniTag("Avg ${MockExamEngine.formatDurationShort(analytics.avgSecondsPerAttempt)}/Q", SubjectPhysicsColor)
-                    }
-                    if (analytics.avgSecondsCorrect != null && analytics.avgSecondsWrong != null) {
-                        MiniTag(
-                            "✓ ${MockExamEngine.formatDurationShort(analytics.avgSecondsCorrect)} · ✗ ${MockExamEngine.formatDurationShort(analytics.avgSecondsWrong)}",
-                            if (analytics.avgSecondsWrong >= analytics.avgSecondsCorrect + 30) NtaAmber else dimCol,
-                        )
-                    }
-                }
+                    Text(analytics.bandSummary, color = c.inkMuted, fontSize = 12.5.sp, lineHeight = 18.sp)
 
-                // Quick jump actions
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton(stringResource(R.string.mock_review_answer_key), filled = false, color = accent, onClick = onOpenAnswerKey)
-                    if (report.wrong > 0) {
-                        PillButton(stringResource(R.string.mock_review_wrong_fmt, report.wrong), filled = false, color = NtaRed, onClick = onReviewWrong)
-                        PillButton(stringResource(R.string.mock_retry_wrong_fmt, report.wrong), filled = false, color = accent, onClick = onRetryWrong)
+                    // Quiet inline count summary (replaces multi-color pill clutter).
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        InlineStat("${report.correct} correct", c.positive)
+                        if (report.partial > 0) InlineStat("${report.partial} partial", c.warning)
+                        InlineStat("${report.wrong} wrong", c.danger)
+                        InlineStat("${report.unattempted} skipped", c.inkMuted)
+                        if (report.pendingKey > 0) InlineStat("${report.pendingKey} needs key", c.review)
                     }
-                    PillButton(stringResource(R.string.mock_review_solutions), filled = true, color = accent, onClick = onOpenSolutions)
+
+                    val pacingParts = buildList {
+                        add(stringResource(R.string.mock_marks_earned_fmt, analytics.grossPositiveMarks))
+                        add(stringResource(R.string.mock_marks_lost_fmt, analytics.negativeMarksLost))
+                        add(stringResource(R.string.mock_attempt_rate_fmt, String.format(Locale.US, "%.0f%%", analytics.attemptRatePct)))
+                        add(MockExamEngine.formatDurationShort(report.totalSpentSeconds))
+                        if (report.attempted > 0) {
+                            add("${MockExamEngine.formatDurationShort(analytics.avgSecondsPerAttempt)}/Q")
+                        }
+                        if (analytics.avgSecondsCorrect != null && analytics.avgSecondsWrong != null) {
+                            add("right ${MockExamEngine.formatDurationShort(analytics.avgSecondsCorrect)}, wrong ${MockExamEngine.formatDurationShort(analytics.avgSecondsWrong)}")
+                        }
+                    }
+                    Text(
+                        pacingParts.joinToString(" · "),
+                        color = c.inkSubtle,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                    )
+
+                    HorizontalDivider(color = c.borderSubtle)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MockButton(stringResource(R.string.mock_review_solutions), primary = true, compact = true, onClick = onOpenSolutions)
+                        MockButton(stringResource(R.string.mock_review_answer_key), primary = false, compact = true, onClick = onOpenAnswerKey)
+                        if (report.wrong > 0) {
+                            MockButton(stringResource(R.string.mock_review_wrong_fmt, report.wrong), primary = false, compact = true, onClick = onReviewWrong)
+                            MockButton(stringResource(R.string.mock_retry_wrong_fmt, report.wrong), primary = false, compact = true, onClick = onRetryWrong)
+                        }
+                    }
                 }
             }
 
             // 2. Difficulty-wise accuracy breakdown
             if (analytics.byDifficulty.isNotEmpty()) {
-                SectionCard(stringResource(R.string.mock_difficulty_breakdown)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MockSectionHeader(stringResource(R.string.mock_difficulty_breakdown))
+                    MockCard(padding = 0.dp) {
+                        Row(Modifier.fillMaxWidth().background(c.surfaceSubtle).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            Text("Level", color = c.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1.4f))
+                            Text("Accuracy", color = c.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
+                            Text("C / W", color = c.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
+                            Text("Total", color = c.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                        }
                         for (b in analytics.byDifficulty) {
-                            val tier = b.key.toIntOrNull() ?: 2
-                            val col = difficultyTierColor(tier, es)
+                            HorizontalDivider(color = c.borderSubtle)
                             val accText = b.accuracyPct?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—"
-                            Column(
-                                Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(es.surfaceMuted)
-                                    .border(1.dp, es.border, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Box(Modifier.size(7.dp).clip(CircleShape).background(col))
-                                    Text(b.label, color = es.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Text(accText, color = col, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                                Text(
-                                    "${b.correct}✓ ${b.wrong}✗ / ${b.total} Q",
-                                    color = es.inkSubtle,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                )
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(b.label, color = c.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1.4f))
+                                Text(accText, color = c.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
+                                Text("${b.correct} / ${b.wrong}", color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
+                                Text("${b.total} Q", color = c.inkSubtle, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
                             }
                         }
                     }
@@ -285,166 +253,165 @@ internal fun MockAnalysisTab(
 
             // 3. Pending keys banner
             if (report.pendingKey > 0) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(NtaPurple.copy(alpha = 0.12f))
-                        .border(1.dp, NtaPurple.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                MockCallout(stripeColor = c.review) {
                     Text(
                         stringResource(R.string.mock_pending_keys_banner, report.pendingKey),
-                        color = textCol,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
+                        color = c.ink,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
                     )
-                    if (session.refreshingKeys) {
-                        val prog = session.keysFetchProgress
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = NtaPurple)
-                            if (prog != null) {
-                                Text("${prog.first}/${prog.second}", color = NtaPurple, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (session.refreshingKeys) {
+                            val prog = session.keysFetchProgress
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent)
+                                if (prog != null) {
+                                    Text("${prog.first}/${prog.second}", color = c.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        } else {
+                            MockButton(stringResource(R.string.mock_fetch_keys), primary = false, compact = true, horizontalPadding = 12.dp) {
+                                session.refreshMissingKeys(includeUnattempted = false)
                             }
                         }
-                    } else {
-                        FilterChipPill(stringResource(R.string.mock_fetch_keys), false, NtaPurple) {
-                            session.refreshMissingKeys(includeUnattempted = false)
-                        }
+                        MockButton(stringResource(R.string.mock_review_now), primary = true, compact = true, horizontalPadding = 12.dp, onClick = onReviewPending)
                     }
-                    FilterChipPill(stringResource(R.string.mock_review_now), true, NtaPurple, onClick = onReviewPending)
                 }
             }
 
-            // 3. Priority-increased callout banner (when any subject moved up in priority vs last mock)
+            // 4. Priority-increased callout banner
             if (analytics.raisedPriorities.isNotEmpty()) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(NtaRed.copy(alpha = if (es.isDark) 0.16f else 0.08f))
-                        .border(1.dp, NtaRed.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                MockCallout(stripeColor = c.danger) {
                     Text(
                         stringResource(R.string.mock_priority_raised_title),
-                        color = NtaRed,
+                        color = c.ink,
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     for (sa in analytics.raisedPriorities) {
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
                                     "↑ ${sa.subject.label}: ${sa.previousPriority?.shortLabel ?: "Prev"} → ${sa.priority.shortLabel} (${sa.studySharePct}% study time)",
-                                    color = textCol,
+                                    color = c.ink,
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                 )
-                                Text(sa.reason, color = dimCol, fontSize = 11.5.sp)
+                                Text(sa.reason, color = c.inkMuted, fontSize = 11.5.sp, lineHeight = 16.sp)
                             }
-                            FilterChipPill(
+                            MockButton(
                                 stringResource(R.string.mock_drill_subject_fmt, sa.subject.shortLabel),
-                                selected = true,
-                                accent = NtaRed,
+                                primary = false,
+                                compact = true,
+                                horizontalPadding = 12.dp,
                             ) { onDrillSubject(sa.subject, sa.weakChapterKeys) }
                         }
                     }
                 }
             }
 
-            // 4. Overall actionable insights ("How you're doing")
+            // 5. Actionable insights
             if (analytics.insights.isNotEmpty()) {
-                SectionCard(stringResource(R.string.mock_overall_insights)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MockSectionHeader(stringResource(R.string.mock_overall_insights))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (ins in analytics.insights) {
-                            val ic = when (ins.tone) {
-                                InsightTone.POSITIVE -> NtaGreen
-                                InsightTone.WARNING -> NtaAmber
-                                InsightTone.ACTION -> accent
-                                InsightTone.NEUTRAL -> dimCol
+                            val stripe = when (ins.tone) {
+                                InsightTone.POSITIVE -> c.positive
+                                InsightTone.WARNING -> c.warning
+                                InsightTone.ACTION -> c.accent
+                                InsightTone.NEUTRAL -> c.borderStrong
                             }
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ic.copy(alpha = if (es.isDark) 0.12f else 0.07f))
-                                    .border(1.dp, ic.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .padding(top = 5.dp)
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(ic),
-                                )
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(ins.title, color = textCol, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(ins.detail, color = dimCol, fontSize = 11.5.sp, lineHeight = 16.sp)
-                                }
+                            MockCallout(stripeColor = stripe) {
+                                Text(ins.title, color = c.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(ins.detail, color = c.inkMuted, fontSize = 12.sp, lineHeight = 17.sp)
                             }
                         }
                     }
                 }
             }
 
-            // 5. Comparison with previous mocks + visual trend chart
-            SectionCard(stringResource(R.string.mock_comparison_title, attempt.exam.label)) {
-                PreviousComparisonBody(
-                    exam = attempt.exam,
-                    comparison = comp,
-                    accent = accent,
-                )
+            // 6. Comparison with previous mocks + visual trend chart
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MockSectionHeader(stringResource(R.string.mock_comparison_title, attempt.exam.label))
+                MockCard {
+                    PreviousComparisonBody(
+                        exam = attempt.exam,
+                        comparison = comp,
+                    )
+                }
             }
 
-            // 6. Subject-wise analysis & adaptive study priorities
-            SectionCard(stringResource(R.string.mock_subject_priorities_title)) {
+            // 7. Subject-wise analysis & adaptive study priorities
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MockSectionHeader(stringResource(R.string.mock_subject_priorities_title))
                 SubjectPrioritiesBody(
                     subjects = analytics.subjects,
                     onDrillSubject = onDrillSubject,
                 )
             }
 
-            // 7. Section-wise breakdown
+            // 8. Section-wise breakdown
             if (report.bySection.size > 1) {
-                SectionCard(stringResource(R.string.mock_section_breakdown)) {
-                    BreakdownTable(rows = report.bySection)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MockSectionHeader(stringResource(R.string.mock_section_breakdown))
+                    MockCard(padding = 0.dp) {
+                        BreakdownTable(rows = report.bySection)
+                    }
                 }
             }
 
-            // 8. Chapter-wise breakdown (weakest first)
+            // 9. Chapter-wise breakdown (weakest first)
             val isRealChapterTest = attempt.questions.any { ':' !in it.id }
             if (isRealChapterTest && report.byChapter.isNotEmpty()) {
-                SectionCard(stringResource(R.string.mock_chapter_breakdown)) {
-                    val weakKeys = remember(report.byChapter, attempt.exam) {
-                        report.byChapter
-                            .filter { it.wrong > 0 || (it.attempted > 0 && it.marks < it.maxMarks) }
-                            .take(6)
-                            .map { "${attempt.exam.id}/${it.key}" }
-                            .filter { MockSyllabus.chapterByKey(it) != null }
-                            .toSet()
-                    }
-                    if (weakKeys.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
-                            PillButton(stringResource(R.string.mock_practice_weak, weakKeys.size), filled = false, color = accent) {
-                                onDrillChapters(weakKeys)
+                val weakKeys = remember(report.byChapter, attempt.exam) {
+                    report.byChapter
+                        .filter { it.wrong > 0 || (it.attempted > 0 && it.marks < it.maxMarks) }
+                        .take(6)
+                        .map { "${attempt.exam.id}/${it.key}" }
+                        .filter { MockSyllabus.chapterByKey(it) != null }
+                        .toSet()
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MockSectionHeader(
+                        title = stringResource(R.string.mock_chapter_breakdown),
+                        trailing = if (weakKeys.isNotEmpty()) {
+                            {
+                                Text(
+                                    stringResource(R.string.mock_practice_weak, weakKeys.size),
+                                    color = c.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clip(MaterialTheme.shapes.extraSmall)
+                                        .clickable { onDrillChapters(weakKeys) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
                             }
-                        }
+                        } else null,
+                    )
+                    MockCard(padding = 0.dp) {
+                        BreakdownTable(rows = report.byChapter)
                     }
-                    BreakdownTable(rows = report.byChapter)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InlineStat(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -452,17 +419,13 @@ internal fun MockAnalysisTab(
 internal fun PreviousComparisonBody(
     exam: JeeExam,
     comparison: PreviousComparison,
-    accent: Color,
 ) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
+    val c = mockColors()
 
     if (comparison.priorCount == 0) {
         Text(
             stringResource(R.string.mock_comparison_first_note, exam.label),
-            color = dimCol,
+            color = c.inkMuted,
             fontSize = 12.5.sp,
             lineHeight = 18.sp,
         )
@@ -470,123 +433,91 @@ internal fun PreviousComparisonBody(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Delta summary row
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val dp = comparison.deltaScorePctVsPrev ?: 0.0
-            StatBox(
-                label = stringResource(R.string.mock_vs_last),
-                value = MockExamAnalytics.formatSignedDelta(dp),
-                color = if (dp > 0.05) NtaGreen else if (dp < -0.05) NtaRed else dimCol,
-                modifier = Modifier.weight(1f),
-            )
-            val da = comparison.deltaScorePctVsAvg ?: 0.0
-            StatBox(
-                label = stringResource(R.string.mock_vs_avg),
-                value = MockExamAnalytics.formatSignedDelta(da),
-                color = if (da > 0.05) NtaGreen else if (da < -0.05) NtaRed else dimCol,
-                modifier = Modifier.weight(1f),
-            )
-            StatBox(
-                label = stringResource(R.string.mock_personal_best),
-                value = String.format(Locale.US, "%.1f%%", comparison.bestScorePct ?: 0.0),
-                color = NtaPurple,
-                modifier = Modifier.weight(1f),
-            )
-            StatBox(
-                label = stringResource(R.string.mock_avg_score),
-                value = String.format(Locale.US, "%.1f%%", comparison.averageScorePct ?: 0.0),
-                color = accent,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        val dp = comparison.deltaScorePctVsPrev ?: 0.0
+        val da = comparison.deltaScorePctVsAvg ?: 0.0
+        MockMetricStrip(
+            listOf(
+                Triple(stringResource(R.string.mock_vs_last), MockExamAnalytics.formatSignedDelta(dp), signedColor(dp, c)),
+                Triple(stringResource(R.string.mock_vs_avg), MockExamAnalytics.formatSignedDelta(da), signedColor(da, c)),
+                Triple(stringResource(R.string.mock_personal_best), String.format(Locale.US, "%.1f%%", comparison.bestScorePct ?: 0.0), null),
+                Triple(stringResource(R.string.mock_avg_score), String.format(Locale.US, "%.1f%%", comparison.averageScorePct ?: 0.0), null),
+            ),
+        )
 
-        // Visual score trend bars
         if (comparison.trend.size >= 2) {
-            ScoreTrendChart(points = comparison.trend, accent = accent)
+            ScoreTrendChart(points = comparison.trend)
         }
 
-        // Compact comparison table (last 5 mocks, newest first)
         val recent = comparison.trend.takeLast(5).reversed()
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth()) {
-                Text("Mock", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(2.1f))
-                Text("Score", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(1.0f))
-                Text("%", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(0.75f))
-                Text("Acc", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(0.75f))
-                Text("Δ", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
+        val tableShape = MaterialTheme.shapes.small
+        Column(Modifier.fillMaxWidth().clip(tableShape).border(1.dp, c.borderSubtle, tableShape)) {
+            Row(Modifier.fillMaxWidth().background(c.surfaceSubtle).padding(horizontal = 10.dp, vertical = 7.dp)) {
+                Text("Mock", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(2.1f))
+                Text("Score", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
+                Text("%", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                Text("Acc", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                Text("Δ", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
             }
-            HorizontalDivider(color = borderCol)
             for (pt in recent) {
-                val rowBg = if (pt.isCurrent) accent.copy(alpha = 0.09f) else Color.Transparent
+                HorizontalDivider(color = c.borderSubtle)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(rowBg)
-                        .padding(vertical = 5.dp, horizontal = 2.dp),
+                        .background(if (pt.isCurrent) c.rowTint else Color.Transparent)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (pt.isCurrent) "${pt.title} (current)" else pt.title,
-                        color = if (pt.isCurrent) accent else textCol,
+                        if (pt.isCurrent) "${pt.title} (this)" else pt.title,
+                        color = c.ink,
                         fontSize = 11.5.sp,
                         fontWeight = if (pt.isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(2.1f),
                     )
-                    Text("${pt.marks}/${pt.maxMarks}", color = textCol, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, modifier = Modifier.weight(1.0f))
-                    Text(String.format(Locale.US, "%.1f%%", pt.scorePct), color = textCol, fontSize = 11.5.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(0.75f))
-                    Text(pt.accuracyPct?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—", color = dimCol, fontSize = 11.5.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(0.75f))
+                    Text("${pt.marks}/${pt.maxMarks}", color = c.ink, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
+                    Text(String.format(Locale.US, "%.1f%%", pt.scorePct), color = c.inkMuted, fontSize = 11.5.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                    Text(pt.accuracyPct?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—", color = c.inkMuted, fontSize = 11.5.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
                     val dStr = pt.deltaPctFromPrior?.let { MockExamAnalytics.formatSignedDelta(it) } ?: "—"
-                    val dCol = when {
-                        pt.deltaPctFromPrior == null -> dimCol
-                        pt.deltaPctFromPrior > 0.05 -> NtaGreen
-                        pt.deltaPctFromPrior < -0.05 -> NtaRed
-                        else -> dimCol
-                    }
-                    Text(dStr, color = dCol, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
+                    Text(dStr, color = signedColor(pt.deltaPctFromPrior, c) ?: c.inkSubtle, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
                 }
-                HorizontalDivider(color = borderCol.copy(alpha = 0.35f))
             }
         }
     }
 }
 
 @Composable
-internal fun ScoreTrendChart(points: List<MockTrendPoint>, accent: Color) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
+internal fun ScoreTrendChart(points: List<MockTrendPoint>) {
+    val c = mockColors()
     val maxPct = maxOf(100.0, points.maxOfOrNull { it.scorePct } ?: 100.0)
+    val shape = MaterialTheme.shapes.small
 
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.menuBg.toComposeColor())
-            .border(1.dp, borderCol.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .clip(shape)
+            .background(c.surfaceSubtle)
+            .border(1.dp, c.border, shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             stringResource(R.string.mock_score_trend_label, points.size),
-            color = dimCol,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+            color = c.inkMuted,
+            fontSize = 11.5.sp,
         )
         Row(
-            Modifier.fillMaxWidth().height(110.dp),
+            Modifier.fillMaxWidth().height(104.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             for (pt in points) {
                 val frac = (pt.scorePct.coerceAtLeast(0.0) / maxPct).toFloat().coerceIn(0.06f, 1f)
                 val barColor = when {
-                    pt.isCurrent -> accent
-                    pt.scorePct < 0 -> NtaRed
-                    else -> accent.copy(alpha = 0.45f)
+                    pt.isCurrent -> c.accent
+                    pt.scorePct < 0 -> c.danger.copy(alpha = 0.7f)
+                    else -> c.accent.copy(alpha = 0.35f)
                 }
                 Column(
                     Modifier.weight(1f).fillMaxHeight(),
@@ -595,33 +526,28 @@ internal fun ScoreTrendChart(points: List<MockTrendPoint>, accent: Color) {
                 ) {
                     Text(
                         String.format(Locale.US, "%.0f%%", pt.scorePct),
-                        color = if (pt.isCurrent) accent else dimCol,
+                        color = if (pt.isCurrent) c.ink else c.inkMuted,
                         fontSize = 10.sp,
-                        fontWeight = if (pt.isCurrent) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (pt.isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                     )
                     Spacer(Modifier.height(3.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.BottomCenter,
-                    ) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.BottomCenter) {
                         Box(
                             Modifier
-                                .widthIn(max = 32.dp)
-                                .fillMaxWidth(0.72f)
+                                .widthIn(max = 28.dp)
+                                .fillMaxWidth(0.68f)
                                 .fillMaxHeight(frac)
-                                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                .clip(TrendBarShape)
                                 .background(barColor),
                         )
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         pt.shortLabel,
-                        color = if (pt.isCurrent) textCol else dimCol,
+                        color = if (pt.isCurrent) c.ink else c.inkSubtle,
                         fontSize = 10.sp,
-                        fontWeight = if (pt.isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (pt.isCurrent) FontWeight.Medium else FontWeight.Normal,
                         maxLines = 1,
                     )
                 }
@@ -636,157 +562,116 @@ private fun SubjectPrioritiesBody(
     subjects: List<SubjectAnalysis>,
     onDrillSubject: (JeeSubject, Set<String>) -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
-
+    val c = mockColors()
     if (subjects.isEmpty()) return
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Recommended study-time split bar
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (subjects.size > 1) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    stringResource(R.string.mock_study_split_caption),
-                    color = dimCol,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(CircleShape)
-                        .background(borderCol),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    for (sa in subjects) {
-                        val w = sa.studySharePct.coerceAtLeast(1).toFloat()
-                        Box(
-                            Modifier
-                                .weight(w)
-                                .fillMaxHeight()
-                                .background(subjectColor(sa.subject)),
-                        )
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (sa in subjects) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(subjectColor(sa.subject)))
-                            Text(
-                                "${sa.subject.shortLabel} ${sa.studySharePct}%",
-                                color = textCol,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
+            MockCard(padding = 14.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.mock_study_split_caption),
+                        color = c.inkMuted,
+                        fontSize = 12.sp,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.track),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        for (sa in subjects) {
+                            Box(
+                                Modifier
+                                    .weight(sa.studySharePct.coerceAtLeast(1).toFloat())
+                                    .fillMaxHeight()
+                                    .background(subjectSeriesColor(sa.subject, c)),
                             )
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (sa in subjects) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(subjectSeriesColor(sa.subject, c)))
+                                Text("${sa.subject.shortLabel} ${sa.studySharePct}%", color = c.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Individual subject cards (ordered highest priority first)
-        for ((idx, sa) in subjects.withIndex()) {
-            val sCol = subjectColor(sa.subject)
-            val pCol = priorityColor(sa.priority)
-            val cardBorder = if (sa.priorityShift == PriorityShift.INCREASED) NtaRed.copy(alpha = 0.55f) else borderCol
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.menuBg.toComposeColor())
-                    .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+        MockCard(padding = 0.dp) {
+            subjects.forEachIndexed { idx, sa ->
+                if (idx > 0) HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(horizontal = 16.dp))
+                val sCol = subjectSeriesColor(sa.subject, c)
+                val pCol = priorityColor(sa.priority, c)
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(sCol))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "#${idx + 1} ${sa.subject.label}",
-                            color = textCol,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            "${sa.statusLabel} · ${sa.studySharePct}% revision share",
-                            color = dimCol,
-                            fontSize = 11.sp,
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            "${sa.stats.marks}/${sa.stats.maxMarks} (${String.format(Locale.US, "%.1f%%", sa.scorePct)})",
-                            color = textCol,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        sa.deltaPctVsPrev?.let { dp ->
-                            val dc = if (dp > 0.05) NtaGreen else if (dp < -0.05) NtaRed else dimCol
-                            Text(
-                                "${MockExamAnalytics.formatSignedDelta(dp)} vs last",
-                                color = dc,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(sa.subject.label, color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        MockTag(sa.priority.label, pCol)
+                        if (sa.priorityShift == PriorityShift.INCREASED) {
+                            MockTag("↑ Raised", c.danger)
+                        } else if (sa.priorityShift == PriorityShift.DECREASED) {
+                            MockTag("↓ Eased", c.positive)
                         }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "${sa.stats.marks}/${sa.stats.maxMarks} (${String.format(Locale.US, "%.0f%%", sa.scorePct)})",
+                            color = c.ink,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
-                }
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MiniTag(sa.priority.label, pCol)
-                    if (sa.priorityShift == PriorityShift.INCREASED) {
-                        MiniTag("↑ Increased", NtaRed)
-                    } else if (sa.priorityShift == PriorityShift.DECREASED) {
-                        MiniTag("↓ Eased", NtaGreen)
-                    }
-                    val accText = sa.stats.accuracyPct?.let { String.format(Locale.US, "Acc %.0f%%", it) } ?: "Acc —"
-                    MiniTag(accText, if ((sa.stats.accuracyPct ?: 0.0) >= 75.0) NtaGreen else dimCol)
-                    MiniTag("✓${sa.stats.correct} P${sa.stats.partial} ✗${sa.stats.wrong} –${sa.stats.unattempted}", dimCol)
-                    if (sa.negativeMarksLost > 0) {
-                        MiniTag("−${sa.negativeMarksLost} neg", NtaRed)
-                    }
-                    if (sa.stats.attempted > 0) {
-                        MiniTag("${MockExamEngine.formatDurationShort(sa.avgSecondsPerAttempt)}/Q", sCol)
-                    }
-                }
-
-                LinearProgressIndicator(
-                    progress = { (sa.scorePct / 100.0).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                    color = sCol,
-                    trackColor = borderCol,
-                )
-
-                Text(sa.reason, color = dimCol, fontSize = 11.5.sp, lineHeight = 16.sp)
-
-                if (sa.weakChapters.isNotEmpty()) {
-                    Text(
-                        stringResource(
-                            R.string.mock_focus_chapters_fmt,
-                            sa.weakChapters.take(3).joinToString(", ") { it.label },
-                        ),
-                        color = textCol,
-                        fontSize = 11.5.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                    LinearProgressIndicator(
+                        progress = { (sa.scorePct / 100.0).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                        color = sCol,
+                        trackColor = c.track,
                     )
-                }
 
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    val btnLabel = if (sa.weakChapterKeys.isNotEmpty()) {
-                        stringResource(R.string.mock_drill_subject_ch_fmt, sa.subject.shortLabel, sa.weakChapterKeys.size)
-                    } else {
-                        stringResource(R.string.mock_drill_subject_fmt, sa.subject.shortLabel)
+                    val meta = buildList {
+                        add("${sa.statusLabel} · ${sa.studySharePct}% share")
+                        sa.stats.accuracyPct?.let { add(String.format(Locale.US, "Acc %.0f%%", it)) }
+                        add("${sa.stats.correct}C ${sa.stats.wrong}W ${sa.stats.unattempted}S")
+                        if (sa.negativeMarksLost > 0) add("−${sa.negativeMarksLost} neg")
+                        if (sa.stats.attempted > 0) add("${MockExamEngine.formatDurationShort(sa.avgSecondsPerAttempt)}/Q")
+                        sa.deltaPctVsPrev?.let { add("${MockExamAnalytics.formatSignedDelta(it)} vs last") }
                     }
-                    FilterChipPill(btnLabel, selected = sa.priority == PriorityLevel.HIGH, accent = pCol) {
-                        onDrillSubject(sa.subject, sa.weakChapterKeys)
+                    Text(meta.joinToString(" · "), color = c.inkMuted, fontSize = 11.5.sp, lineHeight = 16.sp)
+                    Text(sa.reason, color = c.inkMuted, fontSize = 12.sp, lineHeight = 17.sp)
+
+                    if (sa.weakChapters.isNotEmpty()) {
+                        Text(
+                            stringResource(
+                                R.string.mock_focus_chapters_fmt,
+                                sa.weakChapters.take(3).joinToString(", ") { it.label },
+                            ),
+                            color = c.inkSubtle,
+                            fontSize = 11.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        val btnLabel = if (sa.weakChapterKeys.isNotEmpty()) {
+                            stringResource(R.string.mock_drill_subject_ch_fmt, sa.subject.shortLabel, sa.weakChapterKeys.size)
+                        } else {
+                            stringResource(R.string.mock_drill_subject_fmt, sa.subject.shortLabel)
+                        }
+                        MockButton(
+                            btnLabel,
+                            primary = sa.priority == PriorityLevel.HIGH,
+                            compact = true,
+                            horizontalPadding = 12.dp,
+                        ) { onDrillSubject(sa.subject, sa.weakChapterKeys) }
                     }
                 }
             }
@@ -794,23 +679,15 @@ private fun SubjectPrioritiesBody(
     }
 }
 
-/**
- * Filterable Answer Key sheet listing every question with your response, official key, marks, and
- * time spent. Tapping any row jumps directly to its live ExamSIDE solution.
- */
+/** Filterable Answer Key sheet; tapping any row jumps directly to its ExamSIDE solution. */
 @Composable
 internal fun MockAnswerKeyTab(
     attempt: MockAttempt,
     report: AttemptReport,
     session: MockExamSession,
-    accent: Color,
     onOpenQuestion: (Int) -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
-
+    val c = mockColors()
     var subjFilter by remember(attempt.attemptId) { mutableStateOf<JeeSubject?>(null) }
     var outcomeFilter by remember(attempt.attemptId) { mutableStateOf<ReviewFilter>(ReviewFilter.ALL) }
 
@@ -824,90 +701,89 @@ internal fun MockAnswerKeyTab(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // Key status + Load all keys bar
+    Column(Modifier.fillMaxSize().background(c.canvas)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(palette.panel.toComposeColor())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .background(c.surface)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     stringResource(R.string.mock_keys_loaded_fmt, loadedCount, attempt.questions.size),
-                    color = textCol,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    color = c.ink,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                 )
                 Text(
                     stringResource(R.string.mock_answer_key_tap_hint),
-                    color = dimCol,
-                    fontSize = 11.sp,
+                    color = c.inkMuted,
+                    fontSize = 11.5.sp,
                 )
             }
             if (missingCount > 0) {
                 if (session.refreshingKeys) {
                     val prog = session.keysFetchProgress
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent)
                         Text(
                             if (prog != null) "${prog.first}/${prog.second}" else stringResource(R.string.mock_loading_keys),
-                            color = accent,
+                            color = c.inkMuted,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 } else {
-                    FilterChipPill(
+                    MockButton(
                         stringResource(R.string.mock_load_all_keys_fmt, missingCount),
-                        selected = true,
-                        accent = accent,
+                        primary = true,
+                        compact = true,
+                        horizontalPadding = 12.dp,
                     ) { session.refreshMissingKeys(includeUnattempted = true) }
                 }
             }
         }
-        HorizontalDivider(color = borderCol)
+        HorizontalDivider(color = c.border)
 
-        // Subject + outcome filter bar
         Row(
             Modifier
                 .fillMaxWidth()
+                .background(c.surfaceSubtle)
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (availableSubjects.size > 1) {
-                FilterChipPill(stringResource(R.string.mock_all_subjects), subjFilter == null, accent) { subjFilter = null }
+                MockChip(stringResource(R.string.mock_all_subjects), subjFilter == null) { subjFilter = null }
                 for (s in availableSubjects) {
-                    FilterChipPill(s.shortLabel, subjFilter == s, subjectColor(s)) { subjFilter = if (subjFilter == s) null else s }
+                    MockChip(s.shortLabel, subjFilter == s) { subjFilter = if (subjFilter == s) null else s }
                 }
                 Spacer(Modifier.width(4.dp))
             }
             for (f in listOf(ReviewFilter.ALL, ReviewFilter.WRONG, ReviewFilter.UNATTEMPTED, ReviewFilter.CORRECT, ReviewFilter.PARTIAL, ReviewFilter.PENDING)) {
                 val cnt = report.byQuestion.count { (subjFilter == null || it.question.subject == subjFilter) && matchesReviewFilter(it, f) }
                 if (f != ReviewFilter.ALL && cnt == 0) continue
-                FilterChipPill("${f.label} ($cnt)", outcomeFilter == f, accent) { outcomeFilter = f }
+                MockChip("${f.label} ($cnt)", outcomeFilter == f) { outcomeFilter = f }
             }
         }
 
-        // Table header
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(palette.menuBg.toComposeColor())
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .background(c.surface)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Q#", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
-            Text("Subj", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(46.dp))
-            Text("Yours", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            Text("Key", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            Text("Marks", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(50.dp))
-            Text("Time", color = dimCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(52.dp))
+            Text("Q#", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(40.dp))
+            Text("Subj", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(48.dp))
+            Text("Yours", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            Text("Key", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            Text("Marks", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(48.dp))
+            Text("Time", color = c.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(50.dp))
         }
-        HorizontalDivider(color = borderCol)
+        HorizontalDivider(color = c.border)
 
         Column(
             Modifier
@@ -917,64 +793,65 @@ internal fun MockAnswerKeyTab(
         ) {
             if (rows.isEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.mock_no_matching_questions), color = dimCol, fontSize = 12.5.sp)
+                    Text(stringResource(R.string.mock_no_matching_questions), color = c.inkMuted, fontSize = 13.sp)
                 }
             } else {
                 for (qs in rows) {
                     val q = qs.question
-                    val col = outcomeColor(qs.outcome, dimCol)
+                    val col = outcomeColor(qs.outcome, c)
                     val markStr = when {
                         qs.outcome == GradeOutcome.PENDING_KEY -> "?"
                         qs.marks > 0 -> "+${qs.marks}"
-                        else -> qs.marks.toString()
+                        qs.marks < 0 -> "−${-qs.marks}"
+                        else -> "0"
                     }
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 42.dp)
+                            .background(c.surface)
                             .clickable(role = Role.Button) { onOpenQuestion(qs.index) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(col.copy(alpha = 0.16f))
-                                .border(1.dp, col, RoundedCornerShape(7.dp)),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            Modifier.width(40.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(q.number.toString(), color = col, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(col))
+                            Text(q.number.toString(), color = c.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Spacer(Modifier.width(10.dp))
                         Text(
                             q.subject.shortLabel,
-                            color = subjectColor(q.subject),
+                            color = c.inkMuted,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.width(46.dp),
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.width(48.dp),
                         )
                         Text(
                             if (q.isAnswered) q.response.display(q.kind) else "—",
-                            color = if (q.isAnswered) col else dimCol,
+                            color = if (q.isAnswered) col else c.inkSubtle,
                             fontSize = 12.sp,
                             fontWeight = if (q.isAnswered) FontWeight.SemiBold else FontWeight.Normal,
+                            fontFamily = FontFamily.Monospace,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         val keyText = q.answerKey?.display() ?: when (q.manualOverride) {
-                            ManualOverride.CORRECT -> "Marked ✓"
-                            ManualOverride.WRONG -> "Marked ✗"
+                            ManualOverride.CORRECT -> "Right"
+                            ManualOverride.WRONG -> "Wrong"
                             ManualOverride.SKIP -> "Skipped"
-                            ManualOverride.NONE -> "Open →"
+                            ManualOverride.NONE -> "Open ›"
                         }
                         Text(
                             keyText,
-                            color = if (q.answerKey != null) NtaGreen else dimCol,
+                            color = if (q.answerKey != null) c.ink else c.inkSubtle,
                             fontSize = 12.sp,
-                            fontWeight = if (q.answerKey != null) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (q.answerKey != null) FontWeight.Medium else FontWeight.Normal,
+                            fontFamily = if (q.answerKey != null) FontFamily.Monospace else FontFamily.Default,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -984,19 +861,20 @@ internal fun MockAnswerKeyTab(
                             markStr,
                             color = col,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.width(50.dp),
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(48.dp),
                         )
                         Text(
                             if (q.spentSeconds > 0) MockExamEngine.formatDurationShort(q.spentSeconds) else "—",
-                            color = dimCol,
+                            color = c.inkSubtle,
                             fontSize = 11.sp,
                             textAlign = TextAlign.End,
-                            modifier = Modifier.width(52.dp),
+                            modifier = Modifier.width(50.dp),
                         )
                     }
-                    HorizontalDivider(color = borderCol.copy(alpha = 0.35f))
+                    HorizontalDivider(color = c.borderSubtle)
                 }
             }
         }
@@ -1008,62 +886,70 @@ internal fun MockAnswerKeyTab(
 @Composable
 internal fun PriorityPlanBanner(
     plan: StudyPriorityPlan,
-    accent: Color,
     onDrillTopPriority: () -> Unit,
     onDrillSubject: (JeeSubject, Set<String>) -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
+    val c = mockColors()
     val hasRaised = plan.raisedSubjects.isNotEmpty()
-    val tint = if (hasRaised) NtaRed else accent
+    val chipShape = MaterialTheme.shapes.small
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(tint.copy(alpha = if (palette.isDark) 0.14f else 0.08f))
-            .border(1.dp, tint.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    MockCallout(stripeColor = if (hasRaised) c.warning else c.accent) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     if (hasRaised) stringResource(R.string.mock_plan_raised_header, plan.exam.label)
                     else stringResource(R.string.mock_plan_header, plan.exam.label),
-                    color = if (hasRaised) NtaRed else textCol,
+                    color = c.ink,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                 )
                 Text(
                     stringResource(R.string.mock_plan_sub_fmt, plan.basedOnTitle, plan.mockCount),
-                    color = dimCol,
-                    fontSize = 11.sp,
+                    color = c.inkMuted,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             if (plan.subjects.isNotEmpty()) {
-                FilterChipPill(stringResource(R.string.mock_practice_priority), selected = true, accent = tint, onClick = onDrillTopPriority)
+                MockButton(
+                    stringResource(R.string.mock_practice_priority),
+                    primary = false,
+                    compact = true,
+                    horizontalPadding = 12.dp,
+                    onClick = onDrillTopPriority,
+                )
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (sa in plan.subjects) {
                 val arrow = when (sa.priorityShift) {
-                    PriorityShift.INCREASED -> "↑ "
-                    PriorityShift.DECREASED -> "↓ "
+                    PriorityShift.INCREASED -> " ↑"
+                    PriorityShift.DECREASED -> " ↓"
                     else -> ""
                 }
-                FilterChipPill(
-                    "$arrow${sa.subject.shortLabel}: ${sa.priority.shortLabel} (${sa.studySharePct}%)",
-                    selected = sa.priority == PriorityLevel.HIGH,
-                    accent = priorityColor(sa.priority),
-                ) { onDrillSubject(sa.subject, sa.weakChapterKeys) }
+                Row(
+                    Modifier
+                        .clip(chipShape)
+                        .background(c.surfaceSubtle)
+                        .border(1.dp, c.border, chipShape)
+                        .clickable { onDrillSubject(sa.subject, sa.weakChapterKeys) }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(priorityColor(sa.priority, c)))
+                    Text(
+                        "${sa.subject.shortLabel}: ${sa.priority.shortLabel} (${sa.studySharePct}%)$arrow",
+                        color = c.ink,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
     }

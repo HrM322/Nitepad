@@ -526,18 +526,25 @@ object MockExamEngine {
         for (entry in eligible) {
             byChapter.getOrPut(entry.second.key) { ArrayList() }.add(entry)
         }
-        // Sort each chapter's bucket with mild stochastic recency preference so recent PYQs lead.
+        // Precompute each question's recency-weighted random key once so sorting obeys a strict
+        // weak ordering (calling rng inside sortByDescending violates TimSort's contract when a
+        // chapter bucket reaches >= 32 elements and throws IllegalArgumentException).
         for (bucket in byChapter.values) {
-            bucket.sortByDescending { (pyq, _) ->
+            if (bucket.size <= 1) continue
+            val keyed = bucket.map { entry ->
+                val year = entry.first.year
                 val recency = when {
-                    pyq.year >= 2025 -> 1.8
-                    pyq.year >= 2023 -> 1.4
-                    pyq.year >= 2020 -> 1.0
-                    pyq.year >= 2015 -> 0.65
+                    year >= 2025 -> 1.8
+                    year >= 2023 -> 1.4
+                    year >= 2020 -> 1.0
+                    year >= 2015 -> 0.65
                     else -> 0.35
                 }
-                recency * (0.4 + rng.nextDouble())
-            }
+                val score = recency * (0.4 + rng.nextDouble())
+                entry to if (score.isFinite()) score else 0.0
+            }.sortedByDescending { it.second }
+            bucket.clear()
+            for ((entry, _) in keyed) bucket.add(entry)
         }
 
         val picked = ArrayList<Pair<IndexedPyq, SyllabusChapter>>(count)
@@ -569,14 +576,19 @@ object MockExamEngine {
                     base / (1.0 + already * 0.85)
                 }
                 val sum = weights.sum()
-                var r = rng.nextDouble() * sum
-                var chosenIdx = activeKeys.lastIndex
-                for (i in weights.indices) {
-                    r -= weights[i]
-                    if (r <= 0.0) {
-                        chosenIdx = i
-                        break
+                val chosenIdx = if (!sum.isFinite() || sum <= 0.0) {
+                    rng.nextInt(activeKeys.size)
+                } else {
+                    var r = rng.nextDouble() * sum
+                    var idx = activeKeys.lastIndex
+                    for (i in weights.indices) {
+                        r -= weights[i]
+                        if (r <= 0.0) {
+                            idx = i
+                            break
+                        }
                     }
+                    idx
                 }
                 val (k, bucket) = activeKeys[chosenIdx]
                 picked.add(bucket.removeAt(0))

@@ -747,5 +747,53 @@ class MockExamTest {
         assertFalse("https://questions.examside.com/past-years/jee/question/q1" in text)
         assertFalse("https://questions.examside.com/past-years/jee/question/q3" in text)
     }
+
+    @Test
+    fun assembleFullSyllabusWithLargeBucketsNeverViolatesSortContract() {
+        // TimSort switches to merge runs at >= 32 items; previously sorting buckets with
+        // rng.nextDouble() inside sortByDescending threw IllegalArgumentException
+        // ("Comparison method violates its general contract!") on full-syllabus mocks.
+        for (exam in JeeExam.entries) {
+            val catalog = MockSyllabus.chaptersFor(exam, includeOutOfSyllabus = false)
+            val selected = MockSyllabus.chooseChaptersToFetch(catalog, 10, SamplingMode.WEIGHTED, Random(7))
+            val kinds = if (exam == JeeExam.MAIN) {
+                listOf(QuestionKind.SINGLE_MCQ, QuestionKind.SINGLE_MCQ, QuestionKind.SINGLE_MCQ, QuestionKind.NUMERICAL)
+            } else {
+                listOf(QuestionKind.SINGLE_MCQ, QuestionKind.MULTI_MCQ, QuestionKind.NUMERICAL, QuestionKind.MATCH_LIST)
+            }
+            val pool = selected.associate { ch ->
+                ch.key to (1..120).map { i ->
+                    IndexedPyq(
+                        id = "${ch.subject.shortLabel}_${ch.slug}_$i",
+                        url = "https://questions.examside.com/past-years/jee/question/${ch.slug}-$i-abcdefghij",
+                        kind = kinds[i % kinds.size],
+                        subject = ch.subject,
+                        chapterSlug = ch.slug,
+                        chapterTitle = ch.title,
+                        examLabel = "${exam.label} ${2020 + (i % 7)}",
+                        year = 2020 + (i % 7),
+                        difficultyTier = (i % 3) + 1,
+                    )
+                }
+            }
+            val pattern = ExamPatterns.defaultFor(exam)
+            for (seed in 0 until 15) {
+                for (sampling in SamplingMode.entries) {
+                    val difficulty = DifficultyLevel.entries[(seed + sampling.ordinal) % DifficultyLevel.entries.size]
+                    val cfg = MockConfig(
+                        exam = exam,
+                        pattern = pattern,
+                        mode = MockSourceMode.FULL_SYLLABUS,
+                        yearFilter = YearFilter.ALL,
+                        samplingMode = sampling,
+                        difficulty = difficulty,
+                    )
+                    val (questions, _) = MockExamEngine.assembleCustomPaper(cfg, selected, pool, emptySet(), Random(seed))
+                    assertEquals(pattern.totalQuestions, questions.size)
+                    assertEquals(questions.size, questions.map { it.id }.toSet().size)
+                }
+            }
+        }
+    }
 }
 

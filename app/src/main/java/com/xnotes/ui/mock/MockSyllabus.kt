@@ -330,14 +330,19 @@ object MockSyllabus {
                 else (ch.weight2026 + 1.25).coerceAtLeast(1.0)
             }
             val total = weights.sum()
-            var r = rng.nextDouble() * total
-            var idx = remaining.lastIndex
-            for (i in weights.indices) {
-                r -= weights[i]
-                if (r <= 0.0) {
-                    idx = i
-                    break
+            val idx = if (!total.isFinite() || total <= 0.0) {
+                rng.nextInt(remaining.size)
+            } else {
+                var r = rng.nextDouble() * total
+                var chosen = remaining.lastIndex
+                for (i in weights.indices) {
+                    r -= weights[i]
+                    if (r <= 0.0) {
+                        chosen = i
+                        break
+                    }
                 }
+                chosen
             }
             picked.add(remaining.removeAt(idx))
         }
