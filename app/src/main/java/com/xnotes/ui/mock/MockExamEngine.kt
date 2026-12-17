@@ -297,7 +297,6 @@ object MockExamEngine {
         val result = ArrayList<MockQuestion>()
         val warnings = ArrayList<String>()
         var relaxedYears = false
-        var relaxedYears = false
         var relaxedDifficulty = false
         var reusedSeen = false
         var qNum = 1

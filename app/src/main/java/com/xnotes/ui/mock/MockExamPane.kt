@@ -280,7 +280,7 @@ private fun MockHubScreen(
                     tab = HubTab.BUILDER
                 },
                 onDrillTopPriority = { plan ->
-                    val top = plan.entries.firstOrNull() ?: return@MockHistoryTab
+                    val top = plan.subjects.firstOrNull() ?: return@MockHistoryTab
                     if (plan.recommendedChapterKeys.isNotEmpty()) {
                         session.focusWeakChapters(plan.exam, plan.recommendedChapterKeys)
                     } else {
@@ -336,6 +336,7 @@ private fun MockBuilderTab(
         ) {
             val wide = maxWidth >= 620.dp
             val medium = maxWidth >= 420.dp
+            val fourCols = maxWidth >= 780.dp
             Column(
                 Modifier.fillMaxWidth().widthIn(max = 920.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -425,7 +426,7 @@ private fun MockBuilderTab(
                         plan = priorityPlan,
                         accent = accent,
                         onDrillTopPriority = {
-                            val top = priorityPlan.entries.firstOrNull() ?: return@PriorityPlanBanner
+                            val top = priorityPlan.subjects.firstOrNull() ?: return@PriorityPlanBanner
                             if (priorityPlan.recommendedChapterKeys.isNotEmpty()) {
                                 session.focusWeakChapters(priorityPlan.exam, priorityPlan.recommendedChapterKeys)
                             } else {
@@ -471,7 +472,7 @@ private fun MockBuilderTab(
                         selected = cfg.difficulty,
                         exam = cfg.exam,
                         twoColumns = medium,
-                        fourColumns = maxWidth >= 780.dp,
+                        fourColumns = fourCols,
                         onSelect = { lvl -> session.updateConfig { it.copy(difficulty = lvl) } },
                     )
                 }
@@ -526,7 +527,7 @@ private fun MockBuilderTab(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                "${p.totalQuestions} Q · ${p.maxMarks} M · ${p.durationMinutes}m",
+                                                "${p.totalQuestions} Q · ${p.totalMarks} M · ${p.durationMinutes}m",
                                                 color = es.inkMuted,
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.Medium,
@@ -1242,11 +1243,11 @@ private fun ChapterPickerCard(session: MockExamSession, twoColumns: Boolean, acc
                 session.updateConfig { it.copy(selectedChapterKeys = it.selectedChapterKeys + keys) }
             }
             FilterChipPill("Class 11", false, accent) {
-                val keys = forSubject.filter { it.classYear == 11 && it.status != SyllabusStatus.OUT_OF_SYLLABUS }.map { it.key }.toSet()
+                val keys = forSubject.filter { it.classLevel == 11 && it.status != SyllabusStatus.OUT_OF_SYLLABUS }.map { it.key }.toSet()
                 session.updateConfig { it.copy(selectedChapterKeys = it.selectedChapterKeys + keys) }
             }
             FilterChipPill("Class 12", false, accent) {
-                val keys = forSubject.filter { it.classYear == 12 && it.status != SyllabusStatus.OUT_OF_SYLLABUS }.map { it.key }.toSet()
+                val keys = forSubject.filter { it.classLevel == 12 && it.status != SyllabusStatus.OUT_OF_SYLLABUS }.map { it.key }.toSet()
                 session.updateConfig { it.copy(selectedChapterKeys = it.selectedChapterKeys + keys) }
             }
             if (cfg.exam == JeeExam.MAIN && forSubject.any { it.status == SyllabusStatus.OUT_OF_SYLLABUS }) {
@@ -1332,13 +1333,13 @@ private fun ChapterPickerCard(session: MockExamSession, twoColumns: Boolean, acc
                                             when (ch.status) {
                                                 SyllabusStatus.REDUCED -> MiniTag("Reduced", NtaAmber)
                                                 SyllabusStatus.OUT_OF_SYLLABUS -> MiniTag("Deleted", NtaRed)
-                                                SyllabusStatus.IN_SYLLABUS -> Unit
+                                                SyllabusStatus.ACTIVE -> Unit
                                             }
                                         }
                                         val meta = if (ch.count2026 > 0 || ch.weight2026 > 0f) {
-                                            "2026 · ${ch.count2026} Q · ${String.format(Locale.US, "%.1f%%", ch.weight2026)} weightage · Cl.${ch.classYear}"
+                                            "2026 · ${ch.count2026} Q · ${String.format(Locale.US, "%.1f%%", ch.weight2026)} weightage · Cl.${ch.classLevel}"
                                         } else {
-                                            "Class ${ch.classYear}"
+                                            "Class ${ch.classLevel}"
                                         }
                                         Text(meta, color = es.inkSubtle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
@@ -1467,7 +1468,7 @@ private fun MockHistoryTab(
     onRetake: (MockAttempt) -> Unit,
     onDelete: (MockAttempt) -> Unit,
     onDrillSubject: (JeeExam, JeeSubject, Set<String>) -> Unit,
-    onDrillTopPriority: (SubjectPriorityPlan) -> Unit,
+    onDrillTopPriority: (StudyPriorityPlan) -> Unit,
     onStartNew: () -> Unit,
 ) {
     val es = examSideColors()

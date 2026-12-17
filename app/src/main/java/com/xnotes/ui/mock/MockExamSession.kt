@@ -1368,7 +1368,7 @@ class MockExamSession(context: Context) {
                 ExamSideUrl.isBrowseHost(host)
             },
             onReady = { payload -> handleQuestionReady(payload) },
-            onHtmlCaptured = { token, html -> handleLoaderHtml(token, html) },
+            onHtmlCaptured = { token, html -> handleLoaderPayload(token, html) },
         )
         wv.addJavascriptInterface(bridge, BRIDGE_NAME)
         wv.webViewClient = object : WebViewClient() {
