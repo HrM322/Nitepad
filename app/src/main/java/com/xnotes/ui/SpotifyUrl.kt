@@ -2,6 +2,7 @@ package com.xnotes.ui
 
 import java.net.URI
 import java.util.Locale
+import kotlin.math.abs
 
 /** Routing outcome for a URL encountered inside the embedded Spotify WebView or its auth popup. */
 internal sealed class SpotifyNavigation {
@@ -247,6 +248,139 @@ internal object SpotifyUrl {
             initialScale = scale,
             minScale = minOf(scale, DESKTOP_FIT_MIN_SCALE),
         )
+    }
+
+    /** Structured track metadata reported to Android's `MediaSession` and media notification. */
+    data class TrackMetadata(
+        val title: String,
+        val artist: String,
+        val album: String,
+        val hasTrack: Boolean,
+    )
+
+    /** Snapshot of embedded Spotify Web Player playback state and metadata. */
+    data class MediaSnapshot(
+        val playing: Boolean,
+        val metadata: TrackMetadata,
+        val positionMs: Long = -1L,
+        val durationMs: Long = 0L,
+        val canPrev: Boolean = true,
+        val canNext: Boolean = true,
+    )
+
+    const val MAX_META_LEN = 200
+    const val SEEK_DRIFT_MS = 2_500L
+
+    private fun cleanMeta(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val sb = StringBuilder(minOf(raw.length, MAX_META_LEN))
+        var prevSpace = false
+        for (ch in raw.trim()) {
+            val mapped = if (ch.isISOControl() || ch == '\u00A0') ' ' else ch
+            if (mapped == ' ') {
+                if (!prevSpace && sb.isNotEmpty()) sb.append(' ')
+                prevSpace = true
+            } else {
+                sb.append(mapped)
+                prevSpace = false
+            }
+            if (sb.length >= MAX_META_LEN) break
+        }
+        return sb.toString().trim()
+    }
+
+    /**
+     * Resolves display metadata for `MediaSession` and `MediaStyle` notifications, preferring
+     * structured `navigator.mediaSession` / DOM fields over Spotify's `"Track • Artist"` page title.
+     */
+    fun parseTrackMetadata(
+        rawTitle: String?,
+        metaTitle: String?,
+        metaArtist: String?,
+        metaAlbum: String?,
+        fallbackTitle: String,
+        fallbackArtist: String,
+    ): TrackMetadata {
+        val structuredTitle = cleanMeta(metaTitle)
+        val structuredArtist = cleanMeta(metaArtist)
+        val album = cleanMeta(metaAlbum)
+        if (structuredTitle.isNotEmpty()) {
+            return TrackMetadata(
+                title = structuredTitle,
+                artist = structuredArtist.ifEmpty { fallbackArtist },
+                album = album,
+                hasTrack = true,
+            )
+        }
+        if (hasTrackTitle(rawTitle)) {
+            val trimmed = cleanMeta(rawTitle)
+            val sep = when {
+                " • " in trimmed -> " • "
+                " · " in trimmed -> " · "
+                else -> null
+            }
+            if (sep != null) {
+                val parsedTitle = trimmed.substringBefore(sep).trim()
+                val parsedArtist = trimmed.substringAfter(sep).trim()
+                if (parsedTitle.isNotEmpty()) {
+                    return TrackMetadata(
+                        title = parsedTitle,
+                        artist = structuredArtist.ifEmpty { parsedArtist.ifEmpty { fallbackArtist } },
+                        album = album,
+                        hasTrack = true,
+                    )
+                }
+            }
+            if (trimmed.isNotEmpty()) {
+                return TrackMetadata(
+                    title = trimmed,
+                    artist = structuredArtist.ifEmpty { fallbackArtist },
+                    album = album,
+                    hasTrack = true,
+                )
+            }
+        }
+        return TrackMetadata(
+            title = fallbackTitle,
+            artist = fallbackArtist,
+            album = "",
+            hasTrack = false,
+        )
+    }
+
+    /** True when the foreground notification should be rebuilt/re-posted (ignores pure position ticks). */
+    fun shouldUpdateNotification(prev: MediaSnapshot?, next: MediaSnapshot): Boolean {
+        if (prev == null) return true
+        return prev.playing != next.playing ||
+            prev.metadata.title != next.metadata.title ||
+            prev.metadata.artist != next.metadata.artist ||
+            prev.metadata.hasTrack != next.metadata.hasTrack ||
+            prev.canPrev != next.canPrev ||
+            prev.canNext != next.canNext
+    }
+
+    /**
+     * True when `MediaSession` metadata or playback state should be pushed. Normal 1× playback
+     * progression is extrapolated by Android from `playbackSpeed = 1f`, so only state/metadata
+     * transitions or seeks exceeding [SEEK_DRIFT_MS] trigger an update.
+     */
+    fun shouldPushMediaSessionUpdate(
+        prev: MediaSnapshot?,
+        prevElapsedMs: Long,
+        next: MediaSnapshot,
+        nowElapsedMs: Long,
+    ): Boolean {
+        if (prev == null) return true
+        if (shouldUpdateNotification(prev, next)) return true
+        if (prev.metadata.album != next.metadata.album) return true
+        if (prev.durationMs != next.durationMs) return true
+        if (next.positionMs >= 0L) {
+            if (prev.positionMs < 0L) return true
+            val dt = if (prev.playing) (nowElapsedMs - prevElapsedMs).coerceAtLeast(0L) else 0L
+            val expected = prev.positionMs + dt
+            if (abs(next.positionMs - expected) > SEEK_DRIFT_MS) return true
+        }
+        return false
     }
 
     /** Formats Spotify's page `<title>` (typically `"Track • Artist"` while playing) for the media notification. */

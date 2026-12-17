@@ -1339,6 +1339,10 @@
     <string name="spotify_bg_off">Background playback: Off</string>
     <string name="spotify_notification_channel">Spotify playback</string>
     <string name="spotify_notification_subtitle">Playing in background · tap to open</string>
+    <string name="spotify_notification_paused">Paused · tap to open</string>
+    <string name="spotify_action_previous">Previous</string>
+    <string name="spotify_action_play">Play</string>
+    <string name="spotify_action_pause">Pause</string>
     <string name="spotify_action_play_pause">Play / Pause</string>
     <string name="spotify_action_next">Next</string>
     <string name="spotify_stop_close">Stop &amp; close</string>
