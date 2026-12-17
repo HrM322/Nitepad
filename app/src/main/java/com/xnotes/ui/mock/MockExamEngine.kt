@@ -15,9 +15,15 @@ object MockExamEngine {
     /**
      * Resolves the active sections per subject for [config], preserving the chosen JEE Main or
      * JEE Advanced marking scheme when the user customizes per-section question counts.
+     *
+     * Full-syllabus and past-paper modes always follow the official [MockConfig.pattern] sections
+     * (e.g. 20 Single Correct MCQ + 5 Numerical per subject = 75 Q for JEE Main 2025–2026) even
+     * if [MockConfig.useCustomCounts] was left enabled from an earlier custom-chapter drill.
      */
     fun resolveSections(config: MockConfig): List<SectionTemplate> {
-        if (!config.useCustomCounts) return config.pattern.sectionsPerSubject
+        if (config.mode != MockSourceMode.CUSTOM_CHAPTERS || !config.useCustomCounts) {
+            return config.pattern.sectionsPerSubject
+        }
         val base = config.pattern
         val isAdv = config.exam == JeeExam.ADVANCED
         val multiMarking = base.sectionsPerSubject
@@ -92,6 +98,19 @@ object MockExamEngine {
         val minPerQ = if (exam == JeeExam.MAIN) 2.4 else 3.5
         val raw = ceil(totalQuestions * minPerQ / 5.0).toInt() * 5
         return raw.coerceIn(10, 240)
+    }
+
+    /**
+     * Resolves the exam timer in minutes for [config]. Full-syllabus and past-paper modes always
+     * use the official pattern duration (e.g. 180 min for JEE Main & Advanced).
+     */
+    fun resolveDurationMinutes(config: MockConfig, totalQuestions: Int): Int = when (config.mode) {
+        MockSourceMode.FULL_SYLLABUS, MockSourceMode.PAST_PAPER -> config.pattern.durationMinutes
+        MockSourceMode.CUSTOM_CHAPTERS -> if (config.useCustomCounts) {
+            config.customDurationMinutes.coerceIn(10, 240)
+        } else {
+            recommendedDurationMinutes(config.exam, totalQuestions.coerceAtLeast(1))
+        }
     }
 
     /** Returns the target chapters implied by [config] (empty only for [MockSourceMode.PAST_PAPER]). */
@@ -319,6 +338,9 @@ object MockExamEngine {
 
                 fun compatibleKinds(strict: Boolean): Set<QuestionKind> = when {
                     sec.kind == QuestionKind.MATCH_LIST && !strict -> setOf(QuestionKind.MATCH_LIST, QuestionKind.SINGLE_MCQ)
+                    // JEE Main lists "Match List I with List II" items inside Section A as standard
+                    // 4-option single-correct MCQs rather than a separate Match List section.
+                    sec.kind == QuestionKind.SINGLE_MCQ && config.exam == JeeExam.MAIN -> setOf(QuestionKind.SINGLE_MCQ, QuestionKind.MATCH_LIST)
                     else -> setOf(sec.kind)
                 }
 

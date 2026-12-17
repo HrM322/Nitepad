@@ -3,7 +3,7 @@
   <h1>Nitepad</h1>
 </p>
 
-An open-source, local-first handwriting notes and study app for Android (8.0+, API 26–36), maintained by **Hridwik Mohan** and based on [xnotes-android](https://github.com/shardulvs/xnotes-android).
+An open-source, local-first handwriting notes and study app for Android (8.0+, API 26–36), based on [xnotes-android](https://github.com/shardulvs/xnotes-android).
 
 [![Latest Release](https://img.shields.io/github/v/release/HrM322/Nitepad)](https://github.com/HrM322/Nitepad/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/HrM322/Nitepad/android-release.yml?label=build)](https://github.com/HrM322/Nitepad/actions/workflows/android-release.yml)
@@ -135,7 +135,7 @@ More documentation: [docs/README.md](docs/README.md) · [CHANGELOG.md](CHANGELOG
 
 ## Credits & license
 
-- **Author & maintainer:** **Hridwik Mohan** ([@HrM322](https://github.com/HrM322)).
+- **Maintainer:** [@HrM322](https://github.com/HrM322).
 - **Upstream project:** Built on [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh.
 - **ExamSIDE & ExamGOAL:** Full credit to [ExamSIDE Questions](https://questions.examside.com/) (powered by ExamGOAL) for the free previous-year question archive, worked solutions, and paper PDFs accessed inside the ExamSIDE browser and JEE Mock Tests.
 - **Spotify:** Full credit to [Spotify](https://open.spotify.com/) (Spotify AB) for the Spotify Web Player and music streaming service embedded in the **With Spotify** edition, as well as the official Spotify logo.

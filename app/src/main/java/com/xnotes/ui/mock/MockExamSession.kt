@@ -70,6 +70,7 @@ private const val MAX_CACHE_FILE_BYTES = 2L * 1024L * 1024L
 private const val MAX_BRIDGE_PAYLOAD_CHARS = 262_144
 private const val MAX_REDIRECTS = 4
 private const val FULL_SYLLABUS_CHAPTERS_PER_SUBJECT = 10
+private const val FULL_SYLLABUS_RESERVE_PER_SUBJECT = 6
 private const val FULL_SYLLABUS_MIN_CHAPTERS_BEFORE_EARLY_STOP = 5
 private const val FULL_SYLLABUS_WEBVIEW_CAP_PER_SUBJECT = 4
 private const val MAX_CONCURRENT_FETCHES = 2
@@ -294,6 +295,9 @@ class MockExamSession(context: Context) {
             selectedChapterKeys = if (sameExam) config.selectedChapterKeys else emptySet(),
             selectedPaper = if (sameExam) config.selectedPaper else null,
             includeOutOfSyllabus = if (sameExam) config.includeOutOfSyllabus else false,
+            // Custom counts/timer apply only inside Custom Chapters; never leak a shorter drill
+            // (e.g. 45 Q / 110 min) back into Full Syllabus or across exams.
+            useCustomCounts = if (sameExam && mode == MockSourceMode.CUSTOM_CHAPTERS) config.useCustomCounts else false,
             customSinglePerSubject = if (sameExam) config.customSinglePerSubject else if (exam == JeeExam.MAIN) 10 else 4,
             customMultiPerSubject = if (sameExam) config.customMultiPerSubject else if (exam == JeeExam.MAIN) 0 else 4,
             customNumericalPerSubject = if (sameExam) config.customNumericalPerSubject else if (exam == JeeExam.MAIN) 5 else 4,
@@ -570,6 +574,21 @@ class MockExamSession(context: Context) {
             collectedCount = collectedTotal.get(),
         )
 
+        fun matchesSection(pyq: IndexedPyq, sec: SectionTemplate): Boolean =
+            pyq.kind == sec.kind ||
+                (sec.kind == QuestionKind.MATCH_LIST && pyq.kind == QuestionKind.SINGLE_MCQ) ||
+                (sec.kind == QuestionKind.SINGLE_MCQ && snap.exam == JeeExam.MAIN && pyq.kind == QuestionKind.MATCH_LIST)
+
+        fun subjectHasMinimum(subject: JeeSubject, chapters: List<SyllabusChapter>): Boolean {
+            val subjItems = chapters.asSequence()
+                .filter { it.subject == subject }
+                .flatMap { pool[it.key].orEmpty().asSequence() }
+                .toList()
+            return sections.all { sec ->
+                sec.count <= 0 || subjItems.count { matchesSection(it, sec) } >= sec.count
+            }
+        }
+
         fun subjectHasEnough(subject: JeeSubject): Boolean {
             if (snap.mode != MockSourceMode.FULL_SYLLABUS) return false
             val cap = if (useWebViewFallback.get()) FULL_SYLLABUS_WEBVIEW_CAP_PER_SUBJECT else FULL_SYLLABUS_CHAPTERS_PER_SUBJECT
@@ -582,11 +601,7 @@ class MockExamSession(context: Context) {
                 .filter { snap.yearFilter.minYear == 0 || it.year >= snap.yearFilter.minYear }
                 .toList()
             return sections.all { sec ->
-                if (sec.count <= 0) true
-                else {
-                    val avail = subjItems.count { it.kind == sec.kind || (sec.kind == QuestionKind.MATCH_LIST && it.kind == QuestionKind.SINGLE_MCQ) }
-                    avail >= sec.count * 2
-                }
+                sec.count <= 0 || subjItems.count { matchesSection(it, sec) } >= sec.count * 2
             }
         }
 
@@ -732,6 +747,46 @@ class MockExamSession(context: Context) {
             }
         }
 
+        // Step 4: If a full-syllabus subject is still strictly short of any section's target count
+        // (e.g. a few chapters failed or lacked numericals), pull extra unfetched chapters so the
+        // mock still fills every section (such as 20 MCQ + 5 Numerical per subject = 75 Q).
+        val allChapters = rawSelected.toMutableList()
+        if (snap.mode == MockSourceMode.FULL_SYLLABUS && !abortChallenge.get() && !useWebViewFallback.get()) {
+            val shortSubjects = JeeSubject.entries.filter { s ->
+                targetChapters.any { it.subject == s } && !subjectHasMinimum(s, allChapters)
+            }
+            if (shortSubjects.isNotEmpty()) {
+                val chosenKeys = allChapters.mapTo(HashSet()) { it.key }
+                val reserveCandidates = targetChapters.filter { it.subject in shortSubjects && it.key !in chosenKeys }
+                val reserve = interleaveBySubject(
+                    MockSyllabus.chooseChaptersToFetch(reserveCandidates, FULL_SYLLABUS_RESERVE_PER_SUBJECT, snap.samplingMode),
+                )
+                for (ch in reserve) {
+                    if (abortChallenge.get() || useWebViewFallback.get()) break
+                    if (subjectHasMinimum(ch.subject, allChapters)) continue
+                    val cached = readCachedChapterIndex(ch.key)
+                    val items = if (!cached.isNullOrEmpty()) {
+                        cached
+                    } else {
+                        delay(FETCH_PACE_MS)
+                        try {
+                            fetchOneChapter(ch)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            Log.w(LOG_TAG, "Skipping reserve chapter ${ch.key} after error", t)
+                            null
+                        }
+                    }
+                    if (!items.isNullOrEmpty()) {
+                        pool[ch.key] = items
+                        allChapters.add(ch)
+                        collectedTotal.addAndGet(items.size)
+                    }
+                }
+            }
+        }
+
         val totalFound = collectedTotal.get()
         if (totalFound == 0) {
             val challenge = anyChallenge.get()
@@ -754,7 +809,7 @@ class MockExamSession(context: Context) {
             collectedCount = totalFound,
         )
         val (questions, baseWarnings) = withContext(Dispatchers.Default) {
-            MockExamEngine.assembleCustomPaper(snap, rawSelected, pool, seenIds)
+            MockExamEngine.assembleCustomPaper(snap, allChapters, pool, seenIds)
         }
         if (questions.isEmpty()) {
             buildError = appContext.getString(R.string.mock_err_no_questions)
@@ -770,11 +825,7 @@ class MockExamSession(context: Context) {
             warnings.add("Loaded a compact high-weightage chapter set while ExamSIDE requested browser verification.")
         }
 
-        val durationMin = when {
-            snap.useCustomCounts -> snap.customDurationMinutes.coerceIn(10, 240)
-            snap.mode == MockSourceMode.FULL_SYLLABUS -> snap.pattern.durationMinutes
-            else -> MockExamEngine.recommendedDurationMinutes(snap.exam, questions.size)
-        }
+        val durationMin = MockExamEngine.resolveDurationMinutes(snap, questions.size)
         val durationSec = durationMin * 60
         openFreshAttempt(
             MockAttempt(

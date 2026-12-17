@@ -166,13 +166,6 @@ fun AboutPane() {
             }
 
             Spacer(Modifier.height(14.dp))
-            Text(
-                stringResource(R.string.about_author),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 11.5.sp,
-                modifier = Modifier.clickable { open(REPO_URL) },
-            )
-            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.mit_license), color = palette.textDim.toComposeColor(), fontSize = 11.sp, modifier = Modifier.clickable { open(LICENSE_URL) })
                 Text("   ·   ", color = palette.textDim.toComposeColor(), fontSize = 11.sp)

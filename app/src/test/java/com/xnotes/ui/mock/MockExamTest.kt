@@ -795,5 +795,69 @@ class MockExamTest {
             }
         }
     }
+
+    @Test
+    fun fullSyllabusIgnoresStaleCustomCountsAndMatchesJeeMain20Plus5Pattern() {
+        val chapters = MockSyllabus.chaptersFor(JeeExam.MAIN, includeOutOfSyllabus = false)
+        val chosen = MockSyllabus.chooseChaptersToFetch(chapters, 4, SamplingMode.WEIGHTED, Random(7))
+        // 4 single + 2 match per chapter = 16 single + 8 match per subject, so filling 20 MCQs
+        // strictly verifies JEE Main Sec A accepts MATCH_LIST PYQs as single-correct MCQs.
+        val pool = chosen.associate { ch ->
+            ch.key to (1..10).map { i ->
+                val kind = when {
+                    i <= 4 -> QuestionKind.SINGLE_MCQ
+                    i <= 6 -> QuestionKind.MATCH_LIST
+                    else -> QuestionKind.NUMERICAL
+                }
+                IndexedPyq(
+                    id = "${ch.slug}_$i",
+                    url = "https://questions.examside.com/past-years/jee/question/${ch.slug}-$i",
+                    kind = kind,
+                    exam = JeeExam.MAIN,
+                    subject = ch.subject,
+                    chapterSlug = ch.slug,
+                    chapterTitle = ch.title,
+                    examLabel = "JEE Main 2025",
+                    year = 2025,
+                    difficultyTier = (i % 3) + 1,
+                )
+            }
+        }
+
+        // Simulate stale custom-drill config (10 MCQ + 5 Numerical per subject = 45 Q, 110 min).
+        val staleFullCfg = MockConfig(
+            exam = JeeExam.MAIN,
+            pattern = ExamPatterns.JEE_MAIN_2026,
+            mode = MockSourceMode.FULL_SYLLABUS,
+            useCustomCounts = true,
+            customSinglePerSubject = 10,
+            customNumericalPerSubject = 5,
+            customDurationMinutes = 110,
+        )
+        val sections = MockExamEngine.resolveSections(staleFullCfg)
+        assertEquals(2, sections.size)
+        assertEquals(20, sections[0].count)
+        assertEquals(QuestionKind.SINGLE_MCQ, sections[0].kind)
+        assertEquals(5, sections[1].count)
+        assertEquals(QuestionKind.NUMERICAL, sections[1].kind)
+        assertEquals(180, MockExamEngine.resolveDurationMinutes(staleFullCfg, 75))
+
+        val (questions, warnings) = MockExamEngine.assembleCustomPaper(staleFullCfg, chosen, pool, emptySet(), Random(7))
+        assertEquals(75, questions.size)
+        assertTrue(warnings.isEmpty())
+        for (subj in JeeSubject.entries) {
+            val subjQs = questions.filter { it.subject == subj }
+            assertEquals(25, subjQs.size)
+            assertEquals(20, subjQs.count { it.kind == QuestionKind.SINGLE_MCQ })
+            assertEquals(5, subjQs.count { it.kind == QuestionKind.NUMERICAL })
+        }
+
+        // Custom-chapter mode continues to honor custom counts and duration.
+        val customCfg = staleFullCfg.copy(mode = MockSourceMode.CUSTOM_CHAPTERS)
+        val customSections = MockExamEngine.resolveSections(customCfg)
+        assertEquals(10, customSections[0].count)
+        assertEquals(5, customSections[1].count)
+        assertEquals(110, MockExamEngine.resolveDurationMinutes(customCfg, 45))
+    }
 }
 

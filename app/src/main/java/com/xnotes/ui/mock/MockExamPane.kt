@@ -305,11 +305,7 @@ private fun MockBuilderTab(
     val sections = remember(cfg) { MockExamEngine.resolveSections(cfg) }
     val plannedQuestions = sections.sumOf { it.count } * activeSubjects
     val plannedMaxMarks = sections.sumOf { it.maxAttempt * it.marking.full } * activeSubjects
-    val plannedDuration = when {
-        cfg.useCustomCounts -> cfg.customDurationMinutes
-        cfg.mode == MockSourceMode.FULL_SYLLABUS -> cfg.pattern.durationMinutes
-        else -> MockExamEngine.recommendedDurationMinutes(cfg.exam, plannedQuestions.coerceAtLeast(1))
-    }
+    val plannedDuration = MockExamEngine.resolveDurationMinutes(cfg, plannedQuestions)
 
     val canGenerate = session.buildProgress == null && when (cfg.mode) {
         MockSourceMode.PAST_PAPER -> cfg.selectedPaper != null
@@ -474,7 +470,7 @@ private fun MockBuilderTab(
                             patterns.forEachIndexed { idx, p ->
                                 if (idx > 0) HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(horizontal = 16.dp))
                                 val sel = cfg.pattern.id == p.id
-                                val sectionLine = p.sectionsPerSubject.joinToString("  ·  ") { s ->
+                                val sectionLine = "Per subject · " + p.sectionsPerSubject.joinToString("  ·  ") { s ->
                                     val cap = if (s.maxAttempt < s.count) " (any ${s.maxAttempt})" else ""
                                     "${s.code}: ${s.count} ${s.kind.shortLabel}$cap (${s.marking.compactSummary()})"
                                 }
@@ -518,7 +514,7 @@ private fun MockBuilderTab(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                "${p.totalQuestions} Q · ${p.totalMarks} M",
+                                                "${p.totalQuestions} Q · ${p.totalMarks} M · ${p.durationMinutes} min",
                                                 color = c.inkMuted,
                                                 fontSize = 12.sp,
                                             )
@@ -761,7 +757,7 @@ private fun ExamSwitcher(
         for (exam in JeeExam.entries) {
             val active = exam == selected
             val isMain = exam == JeeExam.MAIN
-            val meta = if (isMain) "75 Q · 300 marks" else "48 Q · 180 marks"
+            val meta = if (isMain) "75 Q · 300 M · 180 min" else "48 Q · 180 M · 180 min"
             Column(
                 modifier = Modifier
                     .weight(1f)

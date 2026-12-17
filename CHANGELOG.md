@@ -22,7 +22,7 @@ All notable changes to **Nitepad** are documented in this file.
 
 ### Changed
 - **Spotify menu & icon cleanup:** Removed the `"Music"` badge from the Spotify sidebar item and replaced the headphones icon with the Spotify logo across the sidebar, rail, welcome chip, explorer header, editor toolbars, Spotify pane, and background-playback notification.
-- **About & repository credits:** Updated the About pane to show the installed edition (`With Spotify` / `No Spotify`) and credit **Hridwik Mohan** alongside upstream `xnotes-android`. Removed fabricated preview/banner images from the repository, kept the real app icon and screenshots, added clean Spotify and ExamSIDE logos, and tightened the documentation.
+- **About & repository credits:** Updated the About pane to show the installed edition (`With Spotify` / `No Spotify`) alongside upstream `xnotes-android`. Removed fabricated preview/banner images from the repository, kept the real app icon and screenshots, added clean Spotify and ExamSIDE logos, and tightened the documentation.
 
 ## [1.2.0] - 2026-12-17 (yanked — replaced by 1.2.1)
 

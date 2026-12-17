@@ -1,4 +1,4 @@
-Nitepad is an open-source, local-first handwriting note-taking and study app for Android, maintained by Hridwik Mohan.
+Nitepad is an open-source, local-first handwriting note-taking and study app for Android.
 
 Write with OpenGL ES 3.0 vector ink, annotate PDFs with PDFium, practice ExamSIDE past-year questions and JEE mock tests side by side with rough work, and optionally play Spotify in the background (or choose the separate No Spotify edition).
 

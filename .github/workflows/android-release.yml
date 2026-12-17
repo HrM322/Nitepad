@@ -168,7 +168,7 @@ jobs:
   build-apk:
     name: Build & verify release APKs (${{ matrix.edition }})
     needs: test
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     strategy:
@@ -313,7 +313,7 @@ jobs:
   publish:
     name: Package & publish release
     needs: [test, build-apk]
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -406,7 +406,7 @@ jobs:
             - **ExamSIDE text size & saved preferences:** Adjust text size (70%–150%) from ExamSIDE's \`⋮\` menu; both text size and invert-page-colours are now remembered across restarts.
             - **Spotify menu & icon cleanup:** Removed the "Music" badge from the sidebar item and replaced the headphones icon with the Spotify logo (including in the playback notification).
             - **Spotify media controls:** Framework \`MediaSession\` and \`MediaStyle\` notification so earbuds, headphones, lock-screen controls, and wearables can play/pause and skip tracks.
-            - **About screen:** Shows the installed edition (\`With Spotify\` / \`No Spotify\`) and credits Hridwik Mohan alongside upstream xnotes.
+            - **About screen:** Shows the installed edition (\`With Spotify\` / \`No Spotify\`) and credits upstream xnotes.
 
           Full details are in [\`CHANGELOG.md\`](https://github.com/HrM322/Nitepad/blob/main/CHANGELOG.md).
           EOF

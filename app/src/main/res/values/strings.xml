@@ -919,7 +919,6 @@
     <string name="app_tagline_nospotify">Handwriting notes, PDFs, and ExamSIDE for Android</string>
     <string name="edition_spotify">With Spotify</string>
     <string name="edition_nospotify">No Spotify</string>
-    <string name="about_author">By Hridwik Mohan</string>
     <string name="copy_version">Copy version</string>
     <string name="help_make_better">Help make Nitepad better</string>
     <string name="report_bug">Report a bug</string>
