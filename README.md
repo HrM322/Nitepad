@@ -120,7 +120,7 @@ More documentation: [docs/README.md](docs/README.md) · [CHANGELOG.md](CHANGELOG
 
 ## Author & license
 
-- Created and maintained by **Hridwik Mohan** ([@HrM322](https://github.com/HrM322)).
+- Created and maintained by  ([@HrM322](https://github.com/HrM322)).
 - Built on [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh.
 - Unaffiliated with ExamSIDE / ExamGOAL or Spotify AB.
 - Licensed under the [MIT License](LICENSE).
