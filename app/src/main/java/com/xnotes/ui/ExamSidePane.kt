@@ -223,6 +223,14 @@ class ExamSideSession(context: Context) {
         webView?.loadUrl(EXAMSIDE_HOME_URL)
     }
 
+    fun openUrl(url: String) {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        if (!parsed.scheme.equals("https", ignoreCase = true) || !ExamSideUrl.isBrowseHost(parsed.host)) return
+        errorText = null
+        currentUrl = url
+        webView?.loadUrl(url)
+    }
+
     fun toggleNightInvert() {
         nightInvert = !nightInvert
         webView?.let { wv ->

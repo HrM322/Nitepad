@@ -123,7 +123,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Which companion web pane is currently docked beside the open note. */
-private enum class CompanionPane { EXAMSIDE, SPOTIFY }
+private enum class CompanionPane { EXAMSIDE, MOCK_TEST, SPOTIFY }
 
 /** Held outside [CompanionSplitLayout] so ratio/side persist across Home switches while being read only in layout/gesture phases. */
 @Stable
@@ -544,8 +544,20 @@ private fun EditorScreen(
     DisposableEffect(examSideSession) { onDispose { examSideSession.destroy() } }
     val spotifySession = remember(context) { com.xnotes.ui.SpotifySession(context) }
     DisposableEffect(spotifySession) { onDispose { spotifySession.destroy() } }
+    val mockExamSession = remember(context) { com.xnotes.ui.mock.MockExamSession(context) }
+    DisposableEffect(mockExamSession) { onDispose { mockExamSession.destroy() } }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(mockExamSession, lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) mockExamSession.onAppPause()
+            else if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) mockExamSession.onAppResume()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var activeCompanion by remember { mutableStateOf<CompanionPane?>(null) }
     val examSideOpen = activeCompanion == CompanionPane.EXAMSIDE
+    val mockTestOpen = activeCompanion == CompanionPane.MOCK_TEST
     val spotifyOpen = activeCompanion == CompanionPane.SPOTIFY
     val sidePaneState = remember { CompanionSplitState() }
     var showShareChooser by remember { mutableStateOf(false) }
@@ -1371,6 +1383,11 @@ private fun EditorScreen(
         }
         val spotifyVisiblyMounted = (!editorVisible && backstageView == com.xnotes.ui.BackstageView.SPOTIFY) ||
             (editorVisible && spotifyOpen)
+        LaunchedEffect(editorVisible, activeCompanion, backstageView) {
+            val mockVisible = (!editorVisible && backstageView == com.xnotes.ui.BackstageView.MOCK_TESTS) ||
+                (editorVisible && activeCompanion == CompanionPane.MOCK_TEST)
+            if (!mockVisible) mockExamSession.pauseExam()
+        }
         Box(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
             com.xnotes.ui.SpotifyKeepAliveHost(
                 session = spotifySession,
@@ -1451,6 +1468,13 @@ private fun EditorScreen(
                 spotify = spotifySession,
                 spotifyMounted = !editorVisible,
                 onListenWithNote = { openNoteWith(CompanionPane.SPOTIFY) },
+                mockExam = mockExamSession,
+                mockExamMounted = !editorVisible,
+                onMockRoughSheet = { openNoteWith(CompanionPane.MOCK_TEST) },
+                onOpenExamSideUrl = { url ->
+                    examSideSession.openUrl(url)
+                    backstageView = com.xnotes.ui.BackstageView.EXAMSIDE
+                },
             )
             }
 
@@ -1474,6 +1498,11 @@ private fun EditorScreen(
                 // While ExamSIDE is docked beside the note, Back steps through its history first, then closes the pane.
                 BackHandler(enabled = examSideOpen && focused.editingField == null && !focused.flowEditingActive) {
                     if (examSideSession.canGoBack) examSideSession.goBack() else activeCompanion = null
+                }
+                // While a mock test is docked beside the rough sheet, Back pauses the clock and returns to the note.
+                BackHandler(enabled = mockTestOpen && focused.editingField == null && !focused.flowEditingActive) {
+                    mockExamSession.pauseExam()
+                    activeCompanion = null
                 }
                 // While Spotify is docked beside the note, Back steps through its popup/history first, then hides the pane.
                 BackHandler(enabled = spotifyOpen && focused.editingField == null && !focused.flowEditingActive) {
@@ -1617,6 +1646,28 @@ private fun EditorScreen(
                                         },
                                         onClose = { activeCompanion = null },
                                         onImportPdf = ::importExamSidePdf,
+                                        onMessage = { editor.say(it) },
+                                        mounted = true,
+                                        handleBack = false,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    CompanionPane.MOCK_TEST -> com.xnotes.ui.mock.MockExamPane(
+                                        session = mockExamSession,
+                                        compactPane = true,
+                                        onSwapSides = { sidePaneState.leading = !sidePaneState.leading },
+                                        onExpand = {
+                                            activeCompanion = null
+                                            backstageView = com.xnotes.ui.BackstageView.MOCK_TESTS
+                                            goHome()
+                                        },
+                                        onClose = {
+                                            mockExamSession.pauseExam()
+                                            activeCompanion = null
+                                        },
+                                        onOpenExamSideUrl = { url ->
+                                            examSideSession.openUrl(url)
+                                            activeCompanion = CompanionPane.EXAMSIDE
+                                        },
                                         onMessage = { editor.say(it) },
                                         mounted = true,
                                         handleBack = false,

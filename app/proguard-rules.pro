@@ -27,9 +27,12 @@
 # pdf_jni.cpp reads CancelToken.isCancelled by name while a render runs.
 -keepclassmembers class com.xnotes.platform.CancelToken { boolean isCancelled; }
 
-# --- WebView JavaScript bridge (Spotify playback metadata/state observer) -----------------------
+# --- WebView JavaScript bridges (Spotify observer & JEE Mock Exam reader) -----------------------
 -keepattributes JavascriptInterface,*Annotation*
 -keepclassmembers class com.xnotes.ui.SpotifyMediaBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class com.xnotes.ui.mock.MockExamBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 

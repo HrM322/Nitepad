@@ -62,3 +62,5 @@ After building an APK on Android Studio or a device, verify the runtime paths be
 - [ ] On a phone (`< 680 dp`), navigate two pages deep in ExamSIDE, open the drawer, and press **Back** — confirm the drawer closes before `WebView` history pops.
 - [ ] Tap a paper PDF (light or dark, e.g. `en-dark.pdf` on `pdf.questions.examgoal.com`); verify the **Downloading PDF…** snackbar, redirect handling, readable default name in the import dialog, and successful annotation after importing.
 - [ ] Tap an external link (e.g. a privacy policy link) and confirm it opens in the external browser.
+
+See also [JEE Mock Tests](mock-tests.md) for the timed, ExamSIDE-powered JEE Main & JEE Advanced CBT simulator built on top of `ExamSideUrl`.

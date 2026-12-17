@@ -159,7 +159,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.math.roundToInt
 
 /** Which pane the backstage shows on the right. */
-enum class BackstageView { HOME, EXAMSIDE, SPOTIFY, PREFERENCES, ABOUT, TRASH }
+enum class BackstageView { HOME, EXAMSIDE, MOCK_TESTS, SPOTIFY, PREFERENCES, ABOUT, TRASH }
 
 /** Whether the Home explorer is awaiting a new file/folder name. */
 private enum class CreateMode { NONE, FILE, CANVAS, FOLDER }
@@ -221,6 +221,14 @@ fun Backstage(
     spotifyMounted: Boolean = true,
     /** Open a note beside Spotify in split mode. */
     onListenWithNote: () -> Unit = {},
+    /** Shared JEE Mock Tests session so full-screen testing and split-screen rough sheets stay continuous. */
+    mockExam: com.xnotes.ui.mock.MockExamSession? = null,
+    /** False while the editor sits above backstage, so the split pane can claim [mockExam]'s WebView cleanly. */
+    mockExamMounted: Boolean = true,
+    /** Open a note beside the mock test as a split-screen rough sheet. */
+    onMockRoughSheet: () -> Unit = {},
+    /** Jump directly to a question URL inside the embedded ExamSIDE browser. */
+    onOpenExamSideUrl: (String) -> Unit = {},
 ) {
     // Below this width the sidebar becomes a slide-over drawer instead of a persistent pane.
     val compact = LocalConfiguration.current.screenWidthDp < COMPACT_WIDTH_DP
@@ -245,6 +253,7 @@ fun Backstage(
         editor, compact, view, onSelectView, calls, onExitApp, onImportCodeTheme, onImportFont, onBackup,
         examSide, examSideMounted, onSolveWithNote, onImportExamSidePdf,
         spotify, spotifyMounted, onListenWithNote,
+        mockExam, mockExamMounted, onMockRoughSheet, onOpenExamSideUrl,
     )
 }
 
@@ -288,6 +297,10 @@ private fun BackstageContent(
     spotify: SpotifySession?,
     spotifyMounted: Boolean,
     onListenWithNote: () -> Unit,
+    mockExam: com.xnotes.ui.mock.MockExamSession?,
+    mockExamMounted: Boolean,
+    onMockRoughSheet: () -> Unit,
+    onOpenExamSideUrl: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
     var createMode by remember { mutableStateOf(CreateMode.NONE) }
@@ -302,6 +315,7 @@ private fun BackstageContent(
 
     val selectView: (BackstageView) -> Unit = { v ->
         if (v == BackstageView.HOME) createMode = CreateMode.NONE
+        if (view == BackstageView.MOCK_TESTS && v != BackstageView.MOCK_TESTS) mockExam?.pauseExam()
         onSelectView(v)
         animateClose = false
         drawerOpen = false
@@ -386,9 +400,10 @@ private fun BackstageContent(
                 Modifier.fillMaxSize(), editor, view, compact, drawerOpen, { animateClose = true; drawerOpen = true }, { selectView(BackstageView.HOME) },
                 calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
                 { selectView(BackstageView.PREFERENCES) },
-                { selectView(BackstageView.EXAMSIDE) }, { selectView(BackstageView.SPOTIFY) },
+                { selectView(BackstageView.EXAMSIDE) }, { selectView(BackstageView.MOCK_TESTS) }, { selectView(BackstageView.SPOTIFY) },
                 examSide, examSideMounted, onSolveWithNote, onImportExamSidePdf,
                 spotify, spotifyMounted, onListenWithNote,
+                mockExam, mockExamMounted, onMockRoughSheet, onOpenExamSideUrl,
             )
             AnimatedVisibility(
                 visible = drawerOpen,
@@ -428,9 +443,10 @@ private fun BackstageContent(
                 editor, view, compact, true, { setRailed(false) }, { selectView(BackstageView.HOME) },
                 calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
                 { selectView(BackstageView.PREFERENCES) },
-                { selectView(BackstageView.EXAMSIDE) }, { selectView(BackstageView.SPOTIFY) },
+                { selectView(BackstageView.EXAMSIDE) }, { selectView(BackstageView.MOCK_TESTS) }, { selectView(BackstageView.SPOTIFY) },
                 examSide, examSideMounted, onSolveWithNote, onImportExamSidePdf,
                 spotify, spotifyMounted, onListenWithNote,
+                mockExam, mockExamMounted, onMockRoughSheet, onOpenExamSideUrl,
             )
             // Both stay composed so a fold never pays to build one; only the current one is measured and placed.
             Layout(
@@ -518,6 +534,12 @@ private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, onCollapse: ()
                 badge = stringResource(R.string.examside_badge),
             ) { nav.onSelectView(BackstageView.EXAMSIDE) }
             Command(
+                XnotesIcons.clipboardCheck,
+                stringResource(R.string.mock_tests),
+                selected = nav.view == BackstageView.MOCK_TESTS,
+                badge = stringResource(R.string.mock_tests_badge),
+            ) { nav.onSelectView(BackstageView.MOCK_TESTS) }
+            Command(
                 XnotesIcons.headphones,
                 stringResource(R.string.spotify),
                 selected = nav.view == BackstageView.SPOTIFY,
@@ -573,6 +595,7 @@ private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> U
             nav.recent?.let { on -> RailItem(XnotesIcons.clock, stringResource(R.string.recent), selected = on) { nav.onRecent() } }
             RailDivider()
             RailItem(XnotesIcons.graduationCap, stringResource(R.string.examside), selected = nav.view == BackstageView.EXAMSIDE) { nav.onSelectView(BackstageView.EXAMSIDE) }
+            RailItem(XnotesIcons.clipboardCheck, stringResource(R.string.mock_tests), selected = nav.view == BackstageView.MOCK_TESTS) { nav.onSelectView(BackstageView.MOCK_TESTS) }
             RailItem(XnotesIcons.headphones, stringResource(R.string.spotify), selected = nav.view == BackstageView.SPOTIFY) { nav.onSelectView(BackstageView.SPOTIFY) }
             if (nav.pins.isNotEmpty()) Spacer(Modifier.height(8.dp))
             nav.pins.forEachIndexed { i, pin ->
@@ -612,6 +635,7 @@ private fun BackstageMain(
     link: ExplorerLink,
     onOpenPreferences: () -> Unit,
     onOpenExamSide: () -> Unit,
+    onOpenMockTests: () -> Unit,
     onOpenSpotify: () -> Unit,
     examSide: ExamSideSession?,
     examSideMounted: Boolean,
@@ -620,6 +644,10 @@ private fun BackstageMain(
     spotify: SpotifySession?,
     spotifyMounted: Boolean,
     onListenWithNote: () -> Unit,
+    mockExam: com.xnotes.ui.mock.MockExamSession?,
+    mockExamMounted: Boolean,
+    onMockRoughSheet: () -> Unit,
+    onOpenExamSideUrl: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
     Column(modifier) {
@@ -645,12 +673,12 @@ private fun BackstageMain(
                 }
             }
         }
-        val isWebPane = view == BackstageView.EXAMSIDE || view == BackstageView.SPOTIFY
+        val isWebPane = view == BackstageView.EXAMSIDE || view == BackstageView.MOCK_TESTS || view == BackstageView.SPOTIFY
         val sidePad = if (isWebPane && compact) 8.dp else PANE_GUTTER
         val bottomPad = if (isWebPane) 8.dp else 12.dp
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = sidePad, end = sidePad, top = 4.dp, bottom = bottomPad)) {
             when (view) {
-                BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link, onOpenExamSide, onOpenSpotify)
+                BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link, onOpenExamSide, onOpenMockTests, onOpenSpotify)
                 BackstageView.EXAMSIDE -> if (examSide != null) {
                     ExamSidePane(
                         session = examSide,
@@ -662,6 +690,19 @@ private fun BackstageMain(
                         onMessage = { editor.say(it) },
                         mounted = examSideMounted,
                         // On phones, yield Back to Backstage while the overlay drawer is open.
+                        handleBack = !(compact && sidebarOpen),
+                    )
+                }
+                BackstageView.MOCK_TESTS -> if (mockExam != null) {
+                    com.xnotes.ui.mock.MockExamPane(
+                        session = mockExam,
+                        compactPane = false,
+                        sidebarOpen = sidebarOpen,
+                        onShowSidebar = onShowSidebar,
+                        onOpenRoughSheet = onMockRoughSheet,
+                        onOpenExamSideUrl = onOpenExamSideUrl,
+                        onMessage = { editor.say(it) },
+                        mounted = mockExamMounted,
                         handleBack = !(compact && sidebarOpen),
                     )
                 }
@@ -994,13 +1035,14 @@ private fun HomePane(
     onShowSidebar: () -> Unit,
     link: ExplorerLink,
     onOpenExamSide: () -> Unit,
+    onOpenMockTests: () -> Unit,
     onOpenSpotify: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
     // A tap on empty space anywhere in the pane drops focus from the search field, dismissing it
     // (children like tiles and buttons consume their own taps, so this only fires "outside").
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }) {
-        ExplorerSection(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link, onOpenExamSide, onOpenSpotify)
+        ExplorerSection(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link, onOpenExamSide, onOpenMockTests, onOpenSpotify)
     }
 }
 
@@ -1050,6 +1092,7 @@ private fun ExplorerSection(
     onShowSidebar: () -> Unit,
     link: ExplorerLink,
     onOpenExamSide: () -> Unit,
+    onOpenMockTests: () -> Unit,
     onOpenSpotify: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1139,6 +1182,26 @@ private fun ExplorerSection(
                             Icon(XnotesIcons.graduationCap, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
                             Text(
                                 stringResource(R.string.examside_browse_cta),
+                                color = palette.text.toComposeColor(),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        val mockTint = com.xnotes.ui.mock.mockAccent(palette.isDark)
+                        Row(
+                            Modifier
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .background(mockTint.copy(alpha = 0.12f))
+                                .border(1.dp, mockTint.copy(alpha = 0.30f), CircleShape)
+                                .clickable(role = Role.Button, onClick = onOpenMockTests)
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(XnotesIcons.clipboardCheck, null, tint = mockTint, modifier = Modifier.size(18.dp))
+                            Text(
+                                stringResource(R.string.mock_tests_browse_cta),
                                 color = palette.text.toComposeColor(),
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1858,6 +1921,7 @@ private fun ExplorerSection(
                         PrimaryButton(XnotesIcons.canvas, stringResource(R.string.new_canvas_menu)) { onCreateMode(CreateMode.CANVAS) }
                         PrimaryButton(XnotesIcons.importDoc, stringResource(R.string.import_pdf), onClick = calls.importPdf)
                         PrimaryButton(XnotesIcons.graduationCap, stringResource(R.string.examside), onClick = onOpenExamSide)
+                        PrimaryButton(XnotesIcons.clipboardCheck, stringResource(R.string.mock_tests), onClick = onOpenMockTests)
                     } })
                 }
                 layout == ExplorerLayout.GRID -> GridBody(body, gridState, gridColumns(screenWidthDp, view.tileSize), chipRow, gridTop, Modifier.fillMaxSize())
@@ -1998,6 +2062,10 @@ private fun ExplorerSection(
                         Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
                             ExplorerIcon(XnotesIcons.graduationCap, stringResource(R.string.examside), palette.accent.toComposeColor(), onClick = onOpenExamSide)
                         }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
+                        ExplorerIcon(XnotesIcons.clipboardCheck, stringResource(R.string.mock_tests_open_hint), com.xnotes.ui.mock.mockAccent(palette.isDark), onClick = onOpenMockTests)
                     }
                     Spacer(Modifier.width(4.dp))
                     Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {

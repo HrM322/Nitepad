@@ -441,4 +441,11 @@ object XnotesIcons {
         roundRect(5.0, 2.0, 14.0, 20.0, 2.0),
         "M12 18h0.01",
     )
+
+    // JEE Mock Tests icon (Lucide "clipboard-check").
+    val clipboardCheck = icon(
+        roundRect(8.0, 2.0, 8.0, 4.0, 1.0),
+        "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H6a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2h2",
+        "M9 14l2 2 4 -4",
+    )
 }
