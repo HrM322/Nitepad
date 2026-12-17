@@ -8,27 +8,35 @@
 
 ## Build commands
 
-Nitepad defines one Gradle flavor dimension (`edition`) with two flavors: **`spotify`** (default, includes the built-in Spotify Web Player) and **`nospotify`** (strips Spotify UI, `SpotifyPlaybackService`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and `WAKE_LOCK`). Both share `applicationId = "com.nitepad"`.
+Nitepad defines two Gradle flavor dimensions producing four variants:
+
+- **`brand`:** **`nitepad`** (default, `com.nitepad`, label `Nitepad`) and **`notepad`** (`com.nitepad.notepad`, label `Notepad`, golden-yellow adaptive notepad default launcher icon — installable side by side with Nitepad).
+- **`edition`:** **`spotify`** (default, includes the built-in Spotify Web Player) and **`nospotify`** (strips Spotify UI, `SpotifyPlaybackService`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and `WAKE_LOCK`). Within each brand, both editions share that brand's `applicationId`.
 
 ```bash
-# 1. Run JVM unit tests & compile Release Kotlin for both editions
-./gradlew :app:testSpotifyDebugUnitTest :app:compileSpotifyReleaseKotlin :app:compileNospotifyReleaseKotlin
+# 1. Run JVM unit tests & compile Release Kotlin for all 4 variants
+./gradlew :app:testNitepadSpotifyDebugUnitTest \
+  :app:compileNitepadSpotifyReleaseKotlin :app:compileNitepadNospotifyReleaseKotlin \
+  :app:compileNotepadSpotifyReleaseKotlin :app:compileNotepadNospotifyReleaseKotlin
 
-# 2. Build ready-to-install per-ABI + universal release APKs (with Spotify)
-./gradlew :app:assembleSpotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
+# 2. Build ready-to-install per-ABI + universal release APKs (Nitepad)
+./gradlew :app:assembleNitepadSpotifyRelease :app:assembleNitepadNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
-# 3. Build ready-to-install per-ABI + universal release APKs (without Spotify)
-./gradlew :app:assembleNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
+# 3. Build ready-to-install per-ABI + universal release APKs (Notepad)
+./gradlew :app:assembleNotepadSpotifyRelease :app:assembleNotepadNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
 # 4. Build single reproducible unsigned universal release APK (matches F-Droid)
-./gradlew :app:assembleNospotifyRelease
+./gradlew :app:assembleNitepadNospotifyRelease
 
-# 5. Build per-ABI + universal release APKs with your private keystore.properties
-./gradlew :app:assembleSpotifyRelease :app:assembleNospotifyRelease -PsplitApks=true -PincludeArtProfile=true
+# 5. Build all 4 release variants with your private keystore.properties
+./gradlew :app:assembleNitepadSpotifyRelease :app:assembleNitepadNospotifyRelease \
+  :app:assembleNotepadSpotifyRelease :app:assembleNotepadNospotifyRelease -PsplitApks=true -PincludeArtProfile=true
 
-# 6. Build debug APKs (com.nitepad.debug)
-./gradlew :app:assembleSpotifyDebug
-./gradlew :app:assembleNospotifyDebug
+# 6. Build debug APKs (com.nitepad.debug / com.nitepad.notepad.debug)
+./gradlew :app:assembleNitepadSpotifyDebug
+./gradlew :app:assembleNitepadNospotifyDebug
+./gradlew :app:assembleNotepadSpotifyDebug
+./gradlew :app:assembleNotepadNospotifyDebug
 ```
 
 ### Optional Gradle properties

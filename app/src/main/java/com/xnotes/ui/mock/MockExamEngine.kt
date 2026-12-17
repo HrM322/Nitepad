@@ -15,9 +15,15 @@ object MockExamEngine {
     /**
      * Resolves the active sections per subject for [config], preserving the chosen JEE Main or
      * JEE Advanced marking scheme when the user customizes per-section question counts.
+     *
+     * Full-syllabus and past-paper modes always follow the official [MockConfig.pattern] sections
+     * (e.g. 20 Single Correct MCQ + 5 Numerical per subject = 75 Q for JEE Main 2025–2026) even
+     * if [MockConfig.useCustomCounts] was left enabled from an earlier custom-chapter drill.
      */
     fun resolveSections(config: MockConfig): List<SectionTemplate> {
-        if (!config.useCustomCounts) return config.pattern.sectionsPerSubject
+        if (config.mode != MockSourceMode.CUSTOM_CHAPTERS || !config.useCustomCounts) {
+            return config.pattern.sectionsPerSubject
+        }
         val base = config.pattern
         val isAdv = config.exam == JeeExam.ADVANCED
         val multiMarking = base.sectionsPerSubject
@@ -92,6 +98,19 @@ object MockExamEngine {
         val minPerQ = if (exam == JeeExam.MAIN) 2.4 else 3.5
         val raw = ceil(totalQuestions * minPerQ / 5.0).toInt() * 5
         return raw.coerceIn(10, 240)
+    }
+
+    /**
+     * Resolves the exam timer in minutes for [config]. Full-syllabus and past-paper modes always
+     * use the official pattern duration (e.g. 180 min for JEE Main & Advanced).
+     */
+    fun resolveDurationMinutes(config: MockConfig, totalQuestions: Int): Int = when (config.mode) {
+        MockSourceMode.FULL_SYLLABUS, MockSourceMode.PAST_PAPER -> config.pattern.durationMinutes
+        MockSourceMode.CUSTOM_CHAPTERS -> if (config.useCustomCounts) {
+            config.customDurationMinutes.coerceIn(10, 240)
+        } else {
+            recommendedDurationMinutes(config.exam, totalQuestions.coerceAtLeast(1))
+        }
     }
 
     /** Returns the target chapters implied by [config] (empty only for [MockSourceMode.PAST_PAPER]). */
@@ -319,6 +338,9 @@ object MockExamEngine {
 
                 fun compatibleKinds(strict: Boolean): Set<QuestionKind> = when {
                     sec.kind == QuestionKind.MATCH_LIST && !strict -> setOf(QuestionKind.MATCH_LIST, QuestionKind.SINGLE_MCQ)
+                    // JEE Main lists "Match List I with List II" items inside Section A as standard
+                    // 4-option single-correct MCQs rather than a separate Match List section.
+                    sec.kind == QuestionKind.SINGLE_MCQ && config.exam == JeeExam.MAIN -> setOf(QuestionKind.SINGLE_MCQ, QuestionKind.MATCH_LIST)
                     else -> setOf(sec.kind)
                 }
 
@@ -526,18 +548,25 @@ object MockExamEngine {
         for (entry in eligible) {
             byChapter.getOrPut(entry.second.key) { ArrayList() }.add(entry)
         }
-        // Sort each chapter's bucket with mild stochastic recency preference so recent PYQs lead.
+        // Precompute each question's recency-weighted random key once so sorting obeys a strict
+        // weak ordering (calling rng inside sortByDescending violates TimSort's contract when a
+        // chapter bucket reaches >= 32 elements and throws IllegalArgumentException).
         for (bucket in byChapter.values) {
-            bucket.sortByDescending { (pyq, _) ->
+            if (bucket.size <= 1) continue
+            val keyed = bucket.map { entry ->
+                val year = entry.first.year
                 val recency = when {
-                    pyq.year >= 2025 -> 1.8
-                    pyq.year >= 2023 -> 1.4
-                    pyq.year >= 2020 -> 1.0
-                    pyq.year >= 2015 -> 0.65
+                    year >= 2025 -> 1.8
+                    year >= 2023 -> 1.4
+                    year >= 2020 -> 1.0
+                    year >= 2015 -> 0.65
                     else -> 0.35
                 }
-                recency * (0.4 + rng.nextDouble())
-            }
+                val score = recency * (0.4 + rng.nextDouble())
+                entry to if (score.isFinite()) score else 0.0
+            }.sortedByDescending { it.second }
+            bucket.clear()
+            for ((entry, _) in keyed) bucket.add(entry)
         }
 
         val picked = ArrayList<Pair<IndexedPyq, SyllabusChapter>>(count)
@@ -569,14 +598,19 @@ object MockExamEngine {
                     base / (1.0 + already * 0.85)
                 }
                 val sum = weights.sum()
-                var r = rng.nextDouble() * sum
-                var chosenIdx = activeKeys.lastIndex
-                for (i in weights.indices) {
-                    r -= weights[i]
-                    if (r <= 0.0) {
-                        chosenIdx = i
-                        break
+                val chosenIdx = if (!sum.isFinite() || sum <= 0.0) {
+                    rng.nextInt(activeKeys.size)
+                } else {
+                    var r = rng.nextDouble() * sum
+                    var idx = activeKeys.lastIndex
+                    for (i in weights.indices) {
+                        r -= weights[i]
+                        if (r <= 0.0) {
+                            idx = i
+                            break
+                        }
                     }
+                    idx
                 }
                 val (k, bucket) = activeKeys[chosenIdx]
                 picked.add(bucket.removeAt(0))

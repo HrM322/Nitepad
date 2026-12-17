@@ -2,6 +2,16 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.2.2] - Unreleased
+
+### Added
+- **Four build variants (`Nitepad` & `Notepad` × With / Without Spotify):** Added a Gradle `brand` flavor dimension (`nitepad` default + `notepad`) alongside `edition` (`spotify` + `nospotify`). The `notepad` variants use the **Notepad** app name, `applicationId = "com.nitepad.notepad"` (installable side by side with `com.nitepad`), and an original golden-yellow adaptive notepad default launcher icon (with monochrome themed layer). Both `spotify` and `nospotify` within each brand share that brand's package ID so switching editions keeps notes intact.
+- **Quick Search on selected text (note & canvas):** Added a one-tap **Quick search** action across typed note flow text (double-tap, long-press, drag-handle menu, and active format bar), selected text boxes and labeled shapes/connectors on both paged notes and infinite canvases, highlighted text inside the in-place text editor bar, and PDF text selections. Launches the user's default browser directly (preferring its own `ACTION_WEB_SEARCH` with fallback to an HTTPS search URL inside that browser).
+
+### Changed
+- **Mock Tests ring-free selection styling:** Replaced harsh `selBorder` outline rings and hollow radio/checkbox rings across Light, Dark, and OLED themes with borderless tonal/accent fills, a smoothly gliding pill in `MockSegmented`, leading accent bars with checkmarks on exam/pattern/chapter selectors, solid accent MCQ pills, and a clean bottom indicator bar under the active question palette tile.
+- **Mock Tests navigation & cleanup:** Wired `mock_mode_chapters` (`Chapter-wise`) into the builder mode switcher, added a **Night invert** toggle inside the question header on narrow screens, matched `INSTRUCTIONS` system Back to `discardResumable()`, highlighted active custom-count presets, automatically opened the drilled subject tab from subject-priority actions, ensured high-contrast text on tinted `MockButton`s (such as `Mark right` in dark mode), disabled `Prev` on single-question tests and showed `Save` on the last question, guarded `PastPaperPickerSection` empty state and unit `Select all` counts when deleted chapters are shown, removed unused `mock_*` strings and dead `goNextWithoutSaving()`, and updated `docs/mock-tests.md` chapter-fetch limits.
+
 ## [1.2.1] - 2026-12-17
 
 ### Fixed
@@ -22,7 +32,7 @@ All notable changes to **Nitepad** are documented in this file.
 
 ### Changed
 - **Spotify menu & icon cleanup:** Removed the `"Music"` badge from the Spotify sidebar item and replaced the headphones icon with the Spotify logo across the sidebar, rail, welcome chip, explorer header, editor toolbars, Spotify pane, and background-playback notification.
-- **About & repository credits:** Updated the About pane to show the installed edition (`With Spotify` / `No Spotify`) and credit **Hridwik Mohan** alongside upstream `xnotes-android`. Removed fabricated preview/banner images from the repository, kept the real app icon and screenshots, added clean Spotify and ExamSIDE logos, and tightened the documentation.
+- **About & repository credits:** Updated the About pane to show the installed edition (`With Spotify` / `No Spotify`) alongside upstream `xnotes-android`. Removed fabricated preview/banner images from the repository, kept the real app icon and screenshots, added clean Spotify and ExamSIDE logos, and tightened the documentation.
 
 ## [1.2.0] - 2026-12-17 (yanked — replaced by 1.2.1)
 

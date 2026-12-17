@@ -1194,7 +1194,7 @@ private fun ExplorerSection(
                                 fontWeight = FontWeight.Medium,
                             )
                         }
-                        val mockTint = com.xnotes.ui.mock.mockAccent(palette.isDark)
+                        val mockTint = palette.accent.toComposeColor()
                         Row(
                             Modifier
                                 .height(40.dp)
@@ -2075,7 +2075,7 @@ private fun ExplorerSection(
                     }
                     Spacer(Modifier.width(4.dp))
                     Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
-                        ExplorerIcon(XnotesIcons.clipboardCheck, stringResource(R.string.mock_tests_open_hint), com.xnotes.ui.mock.mockAccent(palette.isDark), onClick = onOpenMockTests)
+                        ExplorerIcon(XnotesIcons.clipboardCheck, stringResource(R.string.mock_tests_open_hint), palette.accent.toComposeColor(), onClick = onOpenMockTests)
                     }
                     if (onOpenSpotify != null) {
                         Spacer(Modifier.width(4.dp))

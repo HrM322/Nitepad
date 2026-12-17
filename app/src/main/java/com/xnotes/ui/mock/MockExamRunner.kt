@@ -2,12 +2,15 @@ package com.xnotes.ui.mock
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -61,11 +65,11 @@ import com.xnotes.ui.ExplorerIcon
 import com.xnotes.ui.SheetDialog
 import com.xnotes.ui.Tooltip
 import com.xnotes.ui.icons.XnotesIcons
-import com.xnotes.ui.theme.LocalPalette
-import com.xnotes.ui.theme.toComposeColor
 import java.util.Locale
 
 private val OPTION_LETTERS = listOf("A", "B", "C", "D")
+private val NtaAnsweredShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+private val NtaNotAnsweredShape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
 
 /** Live NTA JEE Main / IIT JEE Advanced CBT exam screen. */
 @Composable
@@ -80,12 +84,12 @@ internal fun MockRunnerScreen(
     onExpand: (() -> Unit)?,
     onClose: (() -> Unit)?,
 ) {
-    val es = examSideColors()
-    val accent = es.brandBlue
-    val textCol = es.ink
-    val dimCol = es.inkSubtle
-    val borderCol = es.border
-    val headerBg = es.surface
+    val c = mockColors()
+    val accent = c.accent
+    val textCol = c.ink
+    val dimCol = c.inkMuted
+    val borderCol = c.border
+    val headerBg = if (compactPane) c.headerCompact else c.header
 
     var paletteDrawerOpen by remember { mutableStateOf(false) }
     var showSubmitDialog by remember { mutableStateOf(false) }
@@ -117,15 +121,18 @@ internal fun MockRunnerScreen(
 
         Column(Modifier.fillMaxSize()) {
             // --- Top CBT status & timer bar ---
+            val timerUrgent = attempt.remainingSeconds <= 300
+            val timerWarn = !timerUrgent && attempt.remainingSeconds <= 900
             val timerColor = when {
-                attempt.remainingSeconds <= 300 -> NtaRed
-                attempt.remainingSeconds <= 900 -> NtaAmber
-                else -> accent
+                timerUrgent -> c.danger
+                timerWarn -> c.warning
+                else -> textCol
             }
+            val barShape = MaterialTheme.shapes.small
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = if (compactPane) 46.dp else 52.dp)
                     .background(headerBg)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -139,7 +146,7 @@ internal fun MockRunnerScreen(
                         Text(
                             attempt.title,
                             color = textCol,
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -147,7 +154,7 @@ internal fun MockRunnerScreen(
                         Text(
                             attempt.patternTitle,
                             color = dimCol,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -156,22 +163,22 @@ internal fun MockRunnerScreen(
                     Spacer(Modifier.weight(1f))
                 }
 
-                // Live countdown pill
+                // Live countdown chip
                 Row(
                     Modifier
-                        .clip(CircleShape)
-                        .background(timerColor.copy(alpha = 0.14f))
-                        .border(1.dp, timerColor.copy(alpha = 0.45f), CircleShape)
+                        .clip(barShape)
+                        .background(if (timerUrgent) c.danger.copy(alpha = 0.12f) else c.surfaceSubtle)
+                        .border(1.dp, if (timerUrgent) c.danger.copy(alpha = 0.50f) else borderCol, barShape)
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(XnotesIcons.clock, null, tint = timerColor, modifier = Modifier.size(14.dp))
+                    Icon(XnotesIcons.clock, null, tint = if (timerUrgent || timerWarn) timerColor else dimCol, modifier = Modifier.size(13.5.dp))
                     Text(
                         MockExamEngine.formatClock(attempt.remainingSeconds),
                         color = timerColor,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace,
                     )
                 }
@@ -188,17 +195,17 @@ internal fun MockRunnerScreen(
                         Row(
                             Modifier
                                 .height(32.dp)
-                                .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.12f))
-                                .border(1.dp, accent.copy(alpha = 0.3f), CircleShape)
+                                .clip(barShape)
+                                .background(c.surfaceSubtle)
+                                .border(1.dp, borderCol, barShape)
                                 .clickable(role = Role.Button, onClick = onOpenRoughSheet)
                                 .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Icon(XnotesIcons.split, null, tint = accent, modifier = Modifier.size(14.dp))
+                            Icon(XnotesIcons.split, null, tint = textCol, modifier = Modifier.size(14.dp))
                             if (!narrow) {
-                                Text(stringResource(R.string.mock_rough_sheet), color = textCol, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.mock_rough_sheet), color = textCol, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -208,7 +215,7 @@ internal fun MockRunnerScreen(
                     ExplorerIcon(
                         XnotesIcons.contrast,
                         stringResource(R.string.mock_night_invert),
-                        tint = if (session.nightInvert) accent else textCol,
+                        tint = if (session.nightInvert) accent else null,
                     ) { session.toggleNightInvert() }
                     ExplorerIcon(XnotesIcons.info, stringResource(R.string.mock_instructions_title)) {
                         showInfoDialog = true
@@ -220,16 +227,16 @@ internal fun MockRunnerScreen(
                     Row(
                         Modifier
                             .height(32.dp)
-                            .clip(CircleShape)
-                            .background(es.surfaceMuted)
-                            .border(1.dp, borderCol, CircleShape)
+                            .clip(barShape)
+                            .background(c.surfaceSubtle)
+                            .border(1.dp, borderCol, barShape)
                             .clickable(role = Role.Button) { paletteDrawerOpen = true }
                             .padding(horizontal = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(XnotesIcons.list, null, tint = textCol, modifier = Modifier.size(14.dp))
-                        Text("$answered/${attempt.questions.size}", color = textCol, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("$answered/${attempt.questions.size}", color = textCol, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -238,7 +245,7 @@ internal fun MockRunnerScreen(
                     if (onExpand != null) ExplorerIcon(XnotesIcons.fullscreen, stringResource(R.string.examside_expand), onClick = onExpand)
                     if (onClose != null) ExplorerIcon(XnotesIcons.close, stringResource(R.string.mock_close_pane), onClick = onClose)
                 } else {
-                    PillButton(stringResource(R.string.mock_submit), filled = true, color = NtaGreen) {
+                    MockButton(stringResource(R.string.mock_submit), primary = true, compact = true, horizontalPadding = 14.dp) {
                         showSubmitDialog = true
                     }
                 }
@@ -249,7 +256,7 @@ internal fun MockRunnerScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(es.surfaceMuted)
+                    .background(c.surface)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -259,10 +266,9 @@ internal fun MockRunnerScreen(
                     val subjQs = attempt.questions.filter { it.subject == subj }
                     val ans = subjQs.count { it.isAnswered }
                     val active = q.subject == subj
-                    FilterChipPill(
+                    MockChip(
                         label = "${if (narrow) subj.shortLabel else subj.label} $ans/${subjQs.size}",
                         selected = active,
-                        accent = accent,
                     ) { session.jumpToSubject(subj) }
                 }
                 val sections = attempt.questions
@@ -278,15 +284,14 @@ internal fun MockRunnerScreen(
                             val used = attempt.answeredCountInSection(sec.sectionKey)
                             " ($used/${sec.maxAttemptInSection})"
                         } else ""
-                        FilterChipPill(
+                        MockChip(
                             label = "${sec.sectionCode} · ${sec.kind.shortLabel}$capHint",
                             selected = active,
-                            accent = NtaPurple,
                         ) { session.jumpToSection(q.subject, sec.sectionIndex) }
                     }
                 }
             }
-            HorizontalDivider(color = borderCol.copy(alpha = 0.7f))
+            HorizontalDivider(color = c.borderSubtle)
 
             // --- Body: Question Pane (+ optional pinned right Palette) ---
             Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -295,24 +300,31 @@ internal fun MockRunnerScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(es.surface)
+                            .background(c.surfaceSubtle)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "Q ${q.number}",
+                            "Q${q.number}",
                             color = textCol,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
-                        MiniTag("${q.sectionCode} · ${q.kind.label}", accent)
-                        MiniTag(difficultyTierLabel(q.difficultyTier), difficultyTierColor(q.difficultyTier, es))
+                        Text(
+                            "${q.sectionCode} · ${q.kind.label}",
+                            color = dimCol,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!narrow) {
+                            MockTag(difficultyTierLabel(q.difficultyTier))
+                        }
                         Text(
                             q.marking.compactSummary(),
-                            color = NtaGreen,
+                            color = dimCol,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                         )
                         Spacer(Modifier.weight(1f))
@@ -328,15 +340,22 @@ internal fun MockRunnerScreen(
                         }
                         Text(
                             MockExamEngine.formatClock(q.spentSeconds),
-                            color = dimCol,
+                            color = c.inkSubtle,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                         )
+                        if (narrow) {
+                            ExplorerIcon(
+                                XnotesIcons.contrast,
+                                stringResource(R.string.mock_night_invert),
+                                tint = if (session.nightInvert) accent else null,
+                            ) { session.toggleNightInvert() }
+                        }
                         ExplorerIcon(XnotesIcons.rotateRight, stringResource(R.string.examside_retry)) {
                             session.reloadCurrentQuestion()
                         }
                     }
-                    HorizontalDivider(color = borderCol.copy(alpha = 0.5f))
+                    HorizontalDivider(color = c.borderSubtle)
 
                     // Live spoiler-free ExamSIDE WebView
                     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -349,7 +368,7 @@ internal fun MockRunnerScreen(
                             Box(
                                 Modifier
                                     .fillMaxSize()
-                                    .background(es.canvas.copy(alpha = 0.98f))
+                                    .background(c.canvas.copy(alpha = 0.98f))
                                     .clickable(enabled = false) {},
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -358,15 +377,15 @@ internal fun MockRunnerScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.padding(24.dp),
                                 ) {
-                                    Icon(XnotesIcons.pause, null, tint = accent, modifier = Modifier.size(40.dp))
-                                    Text(stringResource(R.string.mock_paused_title), color = textCol, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                    Text(stringResource(R.string.mock_paused_body), color = dimCol, fontSize = 13.sp, textAlign = TextAlign.Center)
+                                    Icon(XnotesIcons.pause, null, tint = accent, modifier = Modifier.size(36.dp))
+                                    Text(stringResource(R.string.mock_paused_title), color = textCol, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(stringResource(R.string.mock_paused_body), color = dimCol, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
                                     Spacer(Modifier.height(4.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        PillButton(stringResource(R.string.mock_save_exit), filled = false, color = dimCol) {
+                                        MockButton(stringResource(R.string.mock_save_exit), primary = false) {
                                             session.saveAndPauseToHub()
                                         }
-                                        PillButton(stringResource(R.string.mock_resume), filled = true, color = accent) {
+                                        MockButton(stringResource(R.string.mock_resume), primary = true) {
                                             session.resumeExam()
                                         }
                                     }
@@ -380,7 +399,6 @@ internal fun MockRunnerScreen(
                     ResponseInputBar(
                         question = q,
                         draft = session.draftResponse,
-                        accent = accent,
                         onToggleOption = session::toggleOption,
                         onAppendNumeric = session::appendNumericChar,
                         onBackspaceNumeric = session::backspaceNumeric,
@@ -397,25 +415,35 @@ internal fun MockRunnerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        PillButton(if (narrow) "Prev" else stringResource(R.string.mock_prev), filled = false, color = dimCol) {
-                            session.goPrevious()
-                        }
-                        PillButton(
+                        val isLast = attempt.currentIndex >= attempt.questions.lastIndex
+                        MockButton(
+                            if (narrow) "Prev" else stringResource(R.string.mock_prev),
+                            primary = false,
+                            enabled = attempt.questions.size > 1,
+                            compact = true,
+                            horizontalPadding = if (narrow) 10.dp else 14.dp,
+                        ) { session.goPrevious() }
+                        MockButton(
                             label = if (narrow) "Clear" else stringResource(R.string.mock_clear_response),
-                            filled = false,
-                            color = NtaRed,
+                            primary = false,
+                            tint = c.danger,
                             enabled = !session.draftResponse.isBlank || q.isAnswered,
+                            compact = true,
+                            horizontalPadding = if (narrow) 10.dp else 14.dp,
                         ) { session.clearResponse() }
                         Spacer(Modifier.weight(1f))
-                        PillButton(
+                        MockButton(
                             label = if (narrow) "Mark" else stringResource(R.string.mock_mark_next),
-                            filled = false,
-                            color = NtaPurple,
+                            primary = false,
+                            tint = if (q.markedForReview) c.review else null,
+                            compact = true,
+                            horizontalPadding = if (narrow) 10.dp else 14.dp,
                         ) { session.markForReviewAndNext() }
-                        PillButton(
-                            label = if (narrow) "Save ›" else stringResource(R.string.mock_save_next),
-                            filled = true,
-                            color = NtaGreen,
+                        MockButton(
+                            label = if (narrow || isLast) "Save" else stringResource(R.string.mock_save_next),
+                            primary = true,
+                            compact = true,
+                            horizontalPadding = if (narrow) 14.dp else 16.dp,
                         ) { session.saveAndNext() }
                     }
                 }
@@ -483,12 +511,12 @@ internal fun MockRunnerScreen(
             text = stringResource(R.string.mock_exit_dialog_body),
             width = 360.dp,
             action = {
-                PillButton(stringResource(R.string.mock_discard), filled = false, color = NtaRed) {
+                MockButton(stringResource(R.string.mock_discard), primary = false, tint = c.danger, compact = true) {
                     showExitDialog = false
                     session.discardResumable()
                 }
                 Spacer(Modifier.width(6.dp))
-                PillButton(stringResource(R.string.mock_save_pause), filled = true, color = accent) {
+                MockButton(stringResource(R.string.mock_save_pause), primary = true, compact = true) {
                     showExitDialog = false
                     session.saveAndPauseToHub()
                 }
@@ -502,7 +530,7 @@ internal fun MockRunnerScreen(
             onDismiss = { showInfoDialog = false },
             width = 400.dp,
             action = {
-                PillButton(stringResource(R.string.mock_close), filled = true, color = accent) { showInfoDialog = false }
+                MockButton(stringResource(R.string.mock_close), primary = true, compact = true) { showInfoDialog = false }
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -527,21 +555,21 @@ internal fun MockRunnerScreen(
 private fun ResponseInputBar(
     question: MockQuestion,
     draft: UserResponse,
-    accent: Color,
     onToggleOption: (String) -> Unit,
     onAppendNumeric: (Char) -> Unit,
     onBackspaceNumeric: () -> Unit,
     onClearNumeric: () -> Unit,
 ) {
-    val es = examSideColors()
-    val textCol = es.ink
-    val dimCol = es.inkSubtle
-    val borderCol = es.border
+    val c = mockColors()
+    val textCol = c.ink
+    val dimCol = c.inkMuted
+    val borderCol = c.border
+    val controlShape = MaterialTheme.shapes.small
 
     Column(
         Modifier
             .fillMaxWidth()
-            .background(es.surface)
+            .background(c.surface)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -557,28 +585,29 @@ private fun ResponseInputBar(
                     Modifier
                         .weight(1f)
                         .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(es.surfaceMuted)
-                        .border(1.5.dp, if (draft.numericalText.isNotEmpty()) accent else borderCol, RoundedCornerShape(10.dp))
+                        .clip(controlShape)
+                        .background(c.surfaceSubtle)
+                        .border(if (draft.numericalText.isNotEmpty()) 1.5.dp else 1.dp, if (draft.numericalText.isNotEmpty()) c.accent else borderCol, controlShape)
                         .clickable { keypadExpanded = !keypadExpanded }
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
                         draft.numericalText.ifEmpty { stringResource(R.string.mock_numeric_placeholder) },
-                        color = if (draft.numericalText.isEmpty()) dimCol.copy(alpha = 0.6f) else textCol,
+                        color = if (draft.numericalText.isEmpty()) c.inkSubtle else textCol,
                         fontSize = 15.sp,
-                        fontWeight = if (draft.numericalText.isEmpty()) FontWeight.Normal else FontWeight.Bold,
+                        fontWeight = if (draft.numericalText.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace,
                     )
                 }
-                FilterChipPill(if (keypadExpanded) "Hide pad" else "Keypad", keypadExpanded, accent) {
+                MockChip(if (keypadExpanded) "Hide pad" else "Keypad", keypadExpanded) {
                     keypadExpanded = !keypadExpanded
                 }
             }
             if (keypadExpanded) {
                 val row1 = listOf("7", "8", "9", "4", "5", "6", "⌫")
                 val row2 = listOf("1", "2", "3", "0", ".", "−", "C")
+                val keyShape = MaterialTheme.shapes.small
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     for (row in listOf(row1, row2)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -588,9 +617,9 @@ private fun ResponseInputBar(
                                     Modifier
                                         .weight(1f)
                                         .height(36.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isAction) NtaRed.copy(alpha = 0.12f) else es.surfaceMuted)
-                                        .border(1.dp, if (isAction) NtaRed.copy(alpha = 0.4f) else borderCol, RoundedCornerShape(8.dp))
+                                        .clip(keyShape)
+                                        .background(if (isAction) c.danger.copy(alpha = 0.10f) else c.surfaceSubtle)
+                                        .border(1.dp, if (isAction) c.danger.copy(alpha = 0.35f) else borderCol, keyShape)
                                         .clickable(role = Role.Button) {
                                             when (keyLabel) {
                                                 "⌫" -> onBackspaceNumeric()
@@ -603,9 +632,9 @@ private fun ResponseInputBar(
                                 ) {
                                     Text(
                                         keyLabel,
-                                        color = if (isAction) NtaRed else textCol,
+                                        color = if (isAction) c.danger else textCol,
                                         fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Medium,
                                     )
                                 }
                             }
@@ -629,7 +658,7 @@ private fun ResponseInputBar(
                 if (!draft.isBlank) {
                     Text(
                         "Selected: ${draft.display(question.kind)}",
-                        color = accent,
+                        color = c.accent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -638,29 +667,50 @@ private fun ResponseInputBar(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (letter in OPTION_LETTERS) {
                     val checked = letter in draft.selectedOptions
-                    val shape = if (isMulti) RoundedCornerShape(10.dp) else CircleShape
+                    val optBg by animateColorAsState(
+                        targetValue = if (checked) c.accent else c.surfaceSubtle,
+                        animationSpec = tween(140),
+                        label = "optBg",
+                    )
+                    val optFg by animateColorAsState(
+                        targetValue = if (checked) c.onAccent else textCol,
+                        animationSpec = tween(140),
+                        label = "optFg",
+                    )
                     Row(
                         Modifier
                             .weight(1f)
-                            .height(42.dp)
-                            .clip(shape)
-                            .background(if (checked) es.primary else es.surfaceMuted)
-                            .border(if (checked) 1.5.dp else 1.dp, if (checked) es.primary else es.borderStrong, shape)
-                            .clickable(role = if (isMulti) Role.Checkbox else Role.RadioButton) {
+                            .height(40.dp)
+                            .clip(controlShape)
+                            .background(optBg)
+                            .then(if (!checked) Modifier.border(1.dp, c.borderSubtle, controlShape) else Modifier)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = if (isMulti) Role.Checkbox else Role.RadioButton,
+                            ) {
                                 onToggleOption(letter)
                             },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        if (isMulti && checked) {
-                            Icon(XnotesIcons.check, null, tint = es.onPrimary, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
+                        if (checked) {
+                            Icon(XnotesIcons.check, null, tint = optFg, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                        } else if (isMulti) {
+                            Box(
+                                Modifier
+                                    .size(13.dp)
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(c.track),
+                            )
+                            Spacer(Modifier.width(6.dp))
                         }
                         Text(
-                            if (isMulti) letter else "($letter)",
-                            color = if (checked) es.onPrimary else textCol,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
+                            letter,
+                            color = optFg,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -679,15 +729,14 @@ private fun QuestionPalettePanel(
     onClose: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val es = examSideColors()
-    val accent = es.brandBlue
-    val textCol = es.ink
-    val dimCol = es.inkSubtle
-    val borderCol = es.border
+    val c = mockColors()
+    val textCol = c.ink
+    val dimCol = c.inkMuted
+    val borderCol = c.border
     var showAllSubjects by remember { mutableStateOf(false) }
     val counts = remember(attempt.questions) { attempt.countByState() }
 
-    Column(modifier.background(es.surface)) {
+    Column(modifier.background(c.surface)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -700,7 +749,7 @@ private fun QuestionPalettePanel(
                 modifier = Modifier.weight(1f),
             )
             if (attempt.subjects.size > 1) {
-                FilterChipPill(if (showAllSubjects) "All" else activeSubject.shortLabel, showAllSubjects, accent) {
+                MockChip(if (showAllSubjects) "All" else activeSubject.shortLabel, showAllSubjects) {
                     showAllSubjects = !showAllSubjects
                 }
             }
@@ -720,7 +769,7 @@ private fun QuestionPalettePanel(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PaletteLegendRows(counts = counts, verbose = false)
-            HorizontalDivider(color = borderCol.copy(alpha = 0.6f))
+            HorizontalDivider(color = c.borderSubtle)
 
             val subjectsToShow = if (showAllSubjects) attempt.subjects else listOf(activeSubject)
             for (subj in subjectsToShow) {
@@ -731,8 +780,8 @@ private fun QuestionPalettePanel(
                     Text(
                         if (showAllSubjects) "${subj.shortLabel} · ${sample.sectionCode}" else "${sample.sectionCode} — ${sample.kind.shortLabel}",
                         color = dimCol,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -743,7 +792,7 @@ private fun QuestionPalettePanel(
                                 state = q.paletteState,
                                 label = q.number.toString(),
                                 active = idx == attempt.currentIndex,
-                                size = 38.dp,
+                                size = 36.dp,
                                 onClick = { onJump(idx) },
                             )
                         }
@@ -754,21 +803,25 @@ private fun QuestionPalettePanel(
 
         HorizontalDivider(color = borderCol)
         Box(Modifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.Center) {
-            PillButton(stringResource(R.string.mock_submit_test), filled = true, color = NtaGreen, onClick = onSubmit)
+            MockButton(
+                stringResource(R.string.mock_submit_test),
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onSubmit,
+            )
         }
     }
 }
 
 @Composable
 internal fun PaletteLegendRows(counts: Map<PaletteState, Int>?, verbose: Boolean) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
+    val c = mockColors()
     val entries = listOf(
         Triple(PaletteState.ANSWERED, "Answered", "You have answered the question."),
-        Triple(PaletteState.NOT_ANSWERED, "Not Answered", "Visited, no answer saved yet."),
-        Triple(PaletteState.NOT_VISITED, "Not Visited", "Not opened yet."),
+        Triple(PaletteState.NOT_ANSWERED, "Not answered", "Visited, no answer saved yet."),
+        Triple(PaletteState.NOT_VISITED, "Not visited", "Not opened yet."),
         Triple(PaletteState.MARKED, "Marked", "Marked for review (no answer saved)."),
-        Triple(PaletteState.ANSWERED_AND_MARKED, "Ans & Marked", "Answered & marked for review — evaluated on submit."),
+        Triple(PaletteState.ANSWERED_AND_MARKED, "Ans & marked", "Answered & marked for review — evaluated on submit."),
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((state, shortLabel, longLabel) in entries) {
@@ -782,9 +835,9 @@ internal fun PaletteLegendRows(counts: Map<PaletteState, Int>?, verbose: Boolean
                 )
                 Text(
                     if (verbose) "$shortLabel — $longLabel" else shortLabel,
-                    color = textCol,
+                    color = if (verbose) c.ink else c.inkMuted,
                     fontSize = if (verbose) 12.sp else 11.5.sp,
-                    lineHeight = 15.sp,
+                    lineHeight = 16.sp,
                 )
             }
         }
@@ -799,48 +852,66 @@ private fun PaletteBadgeTile(
     size: Dp,
     onClick: (() -> Unit)?,
 ) {
-    val palette = LocalPalette.current
-    val accent = mockAccent(palette.isDark)
+    val c = mockColors()
     val bg = when (state) {
-        PaletteState.NOT_VISITED -> palette.panel.toComposeColor()
-        PaletteState.NOT_ANSWERED -> NtaRed
-        PaletteState.ANSWERED -> NtaGreen
-        PaletteState.MARKED -> NtaPurple
-        PaletteState.ANSWERED_AND_MARKED -> NtaPurple
+        PaletteState.NOT_VISITED -> c.surfaceSubtle
+        PaletteState.NOT_ANSWERED -> c.badgeUnanswered
+        PaletteState.ANSWERED -> c.badgeAnswered
+        PaletteState.MARKED, PaletteState.ANSWERED_AND_MARKED -> c.badgeMarked
     }
-    val fg = if (state == PaletteState.NOT_VISITED) palette.text.toComposeColor() else Color.White
+    val fg = if (state == PaletteState.NOT_VISITED) c.ink else Color.White
     val shape = when (state) {
         PaletteState.MARKED, PaletteState.ANSWERED_AND_MARKED -> CircleShape
-        PaletteState.ANSWERED -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
-        PaletteState.NOT_ANSWERED -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
-        PaletteState.NOT_VISITED -> RoundedCornerShape(6.dp)
+        PaletteState.ANSWERED -> NtaAnsweredShape
+        PaletteState.NOT_ANSWERED -> NtaNotAnsweredShape
+        PaletteState.NOT_VISITED -> MaterialTheme.shapes.extraSmall
     }
-    val borderColor = when {
-        active -> accent
-        state == PaletteState.NOT_VISITED -> palette.border.toComposeColor()
-        else -> bg
+    val borderColor = if (state == PaletteState.NOT_VISITED) c.border else Color.Transparent
+    val tile: @Composable () -> Unit = {
+        Box(
+            Modifier
+                .size(size)
+                .clip(shape)
+                .background(if (active && state == PaletteState.NOT_VISITED) c.selBg else bg)
+                .then(if (!active && borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, shape) else Modifier)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                color = if (active && state == PaletteState.NOT_VISITED) c.selFg else fg,
+                fontSize = if (size >= 34.dp) 12.5.sp else 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (state == PaletteState.ANSWERED_AND_MARKED) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .size(if (size >= 34.dp) 9.dp else 7.dp)
+                        .clip(CircleShape)
+                        .background(c.badgeMarkedDot)
+                        .border(1.dp, c.badgeMarked, CircleShape),
+                )
+            }
+        }
     }
-    Box(
-        Modifier
-            .size(size)
-            .clip(shape)
-            .background(bg)
-            .border(if (active) 2.5.dp else 1.dp, borderColor, shape)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = fg, fontSize = if (size >= 34.dp) 12.5.sp else 10.5.sp, fontWeight = FontWeight.Bold)
-        if (state == PaletteState.ANSWERED_AND_MARKED) {
+    if (onClick != null) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            tile()
             Box(
                 Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(2.dp)
-                    .size(if (size >= 34.dp) 9.dp else 7.dp)
+                    .width(if (active) 16.dp else 0.dp)
+                    .height(3.dp)
                     .clip(CircleShape)
-                    .background(NtaPurpleDot)
-                    .border(1.dp, Color.White, CircleShape),
+                    .background(if (active) c.accent else Color.Transparent),
             )
         }
+    } else {
+        tile()
     }
 }
 
@@ -850,10 +921,10 @@ private fun SubmitConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
+    val c = mockColors()
+    val textCol = c.ink
+    val dimCol = c.inkMuted
+    val borderCol = c.border
 
     SheetDialog(
         title = stringResource(R.string.mock_submit_dialog_title),
@@ -861,17 +932,17 @@ private fun SubmitConfirmDialog(
         width = 460.dp,
         text = stringResource(R.string.mock_submit_dialog_body, MockExamEngine.formatClock(attempt.remainingSeconds)),
         action = {
-            PillButton(stringResource(R.string.mock_keep_going), filled = false, color = dimCol, onClick = onDismiss)
+            MockButton(stringResource(R.string.mock_keep_going), primary = false, compact = true, onClick = onDismiss)
             Spacer(Modifier.width(8.dp))
-            PillButton(stringResource(R.string.mock_submit_confirm), filled = true, color = NtaGreen, onClick = onConfirm)
+            MockButton(stringResource(R.string.mock_submit_confirm), primary = true, compact = true, onClick = onConfirm)
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth()) {
                 TableCell("Subject", Modifier.weight(1.4f), bold = true, color = dimCol, align = TextAlign.Start)
-                TableCell("Ans", Modifier.weight(0.7f), bold = true, color = NtaGreen)
-                TableCell("Unans", Modifier.weight(0.8f), bold = true, color = NtaRed)
-                TableCell("Mark", Modifier.weight(0.7f), bold = true, color = NtaPurple)
+                TableCell("Ans", Modifier.weight(0.7f), bold = true, color = c.positive)
+                TableCell("Unans", Modifier.weight(0.8f), bold = true, color = c.danger)
+                TableCell("Mark", Modifier.weight(0.7f), bold = true, color = c.review)
                 TableCell("Left", Modifier.weight(0.7f), bold = true, color = dimCol)
             }
             HorizontalDivider(color = borderCol)
@@ -883,9 +954,9 @@ private fun SubmitConfirmDialog(
                 val notVis = list.count { it.paletteState == PaletteState.NOT_VISITED }
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                     TableCell(subj.shortLabel, Modifier.weight(1.4f), color = textCol, align = TextAlign.Start)
-                    TableCell(ans.toString(), Modifier.weight(0.7f), color = NtaGreen, bold = true)
+                    TableCell(ans.toString(), Modifier.weight(0.7f), color = textCol, bold = true)
                     TableCell(unans.toString(), Modifier.weight(0.8f), color = textCol)
-                    TableCell(marked.toString(), Modifier.weight(0.7f), color = NtaPurple)
+                    TableCell(marked.toString(), Modifier.weight(0.7f), color = textCol)
                     TableCell(notVis.toString(), Modifier.weight(0.7f), color = dimCol)
                 }
             }
@@ -938,11 +1009,12 @@ internal fun MockReviewScreen(
     onExpand: (() -> Unit)?,
     onClose: (() -> Unit)?,
 ) {
-    val es = examSideColors()
-    val accent = es.brandBlue
-    val textCol = es.ink
-    val dimCol = es.inkSubtle
-    val borderCol = es.border
+    val c = mockColors()
+    val accent = c.accent
+    val textCol = c.ink
+    val dimCol = c.inkMuted
+    val borderCol = c.border
+    val headerBg = if (compactPane) c.headerCompact else c.header
 
     val report = remember(attempt.questions) { MockExamEngine.evaluate(attempt) }
     val analytics = remember(attempt, session.history, report) {
@@ -961,12 +1033,12 @@ internal fun MockReviewScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(es.canvas)) {
+    Column(Modifier.fillMaxSize().background(c.canvas)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .background(es.surface)
+                .heightIn(min = if (compactPane) 48.dp else 54.dp)
+                .background(headerBg)
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1012,11 +1084,11 @@ internal fun MockReviewScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(es.surface)
+                .background(headerBg)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.Center,
         ) {
-            SegmentedRow(
+            MockSegmented(
                 options = listOf(
                     ReviewTab.ANALYSIS to stringResource(R.string.mock_review_summary),
                     ReviewTab.ANSWER_KEY to stringResource(R.string.mock_review_answer_key),
@@ -1024,7 +1096,8 @@ internal fun MockReviewScreen(
                 ),
                 selected = tab,
                 onSelect = { tab = it },
-                accent = accent,
+                fillWidth = true,
+                modifier = Modifier.widthIn(max = 520.dp),
             )
         }
         HorizontalDivider(color = borderCol)
@@ -1036,7 +1109,6 @@ internal fun MockReviewScreen(
                         analytics = analytics,
                         session = session,
                         compactPane = compactPane,
-                        accent = accent,
                         onOpenAnswerKey = { tab = ReviewTab.ANSWER_KEY },
                         onReviewPending = {
                             filter = ReviewFilter.PENDING
@@ -1064,7 +1136,6 @@ internal fun MockReviewScreen(
                         attempt = attempt,
                         report = report,
                         session = session,
-                        accent = accent,
                         onOpenQuestion = { idx ->
                             filter = ReviewFilter.ALL
                             reviewIndex = idx
@@ -1084,6 +1155,7 @@ internal fun MockReviewScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .background(c.surfaceSubtle)
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1091,7 +1163,7 @@ internal fun MockReviewScreen(
                     for (f in ReviewFilter.entries) {
                         val cnt = report.byQuestion.count { matchesReviewFilter(it, f) }
                         if (f != ReviewFilter.ALL && cnt == 0) continue
-                        FilterChipPill("${f.label} ($cnt)", filter == f, accent) {
+                        MockChip("${f.label} ($cnt)", filter == f) {
                             filter = f
                             val first = report.byQuestion.firstOrNull { matchesReviewFilter(it, f) }
                             if (first != null) reviewIndex = first.index
@@ -1101,27 +1173,32 @@ internal fun MockReviewScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .background(c.surface)
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    val numShape = MaterialTheme.shapes.extraSmall
                     for (qs in filtered) {
-                        val col = outcomeColor(qs.outcome, dimCol)
+                        val col = outcomeColor(qs.outcome, c)
                         val active = qs.index == reviewIndex
                         Box(
                             Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) col else col.copy(alpha = 0.16f))
-                                .border(if (active) 2.dp else 1.dp, col, RoundedCornerShape(8.dp))
-                                .clickable { reviewIndex = qs.index },
+                                .size(32.dp)
+                                .clip(numShape)
+                                .background(if (active) c.accent else col.copy(alpha = if (c.isDark) 0.16f else 0.10f))
+                                .then(if (!active) Modifier.border(1.dp, col.copy(alpha = 0.32f), numShape) else Modifier)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { reviewIndex = qs.index },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 qs.question.number.toString(),
-                                color = if (active) Color.White else col,
+                                color = if (active) c.onAccent else col,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
@@ -1130,11 +1207,11 @@ internal fun MockReviewScreen(
 
                 if (selectedScore != null) {
                     val q = selectedScore.question
-                    val col = outcomeColor(selectedScore.outcome, dimCol)
+                    val col = outcomeColor(selectedScore.outcome, c)
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .background(es.surface)
+                            .background(c.surfaceSubtle)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -1144,14 +1221,14 @@ internal fun MockReviewScreen(
                                     reviewIndex = filtered[filteredPos - 1].index
                                 }
                             }
-                            Text("Q ${q.number}", color = textCol, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Q${q.number}", color = textCol, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             if (filteredPos in 0 until filtered.lastIndex) {
                                 ExplorerIcon(XnotesIcons.next, stringResource(R.string.mock_next)) {
                                     reviewIndex = filtered[filteredPos + 1].index
                                 }
                             }
                             val markStr = if (selectedScore.marks > 0) "+${selectedScore.marks}" else selectedScore.marks.toString()
-                            MiniTag("${selectedScore.outcome.name.replace('_', ' ')} ($markStr)", col)
+                            MockTag("${outcomeLabel(selectedScore.outcome)} ($markStr)", col)
                             Spacer(Modifier.weight(1f))
                             Text(
                                 "${q.subject.shortLabel} · ${MockExamEngine.formatDurationShort(q.spentSeconds)}",
@@ -1161,7 +1238,7 @@ internal fun MockReviewScreen(
                             ExplorerIcon(
                                 XnotesIcons.contrast,
                                 stringResource(R.string.mock_night_invert),
-                                tint = if (session.nightInvert) accent else textCol,
+                                tint = if (session.nightInvert) accent else null,
                             ) { session.toggleNightInvert() }
                             if (onOpenExamSideUrl != null) {
                                 ExplorerIcon(XnotesIcons.externalLink, stringResource(R.string.mock_open_examside)) {
@@ -1178,21 +1255,42 @@ internal fun MockReviewScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                "Yours: ${q.response.display(q.kind)}   Key: ${q.answerKey?.display() ?: "See solution"}",
+                                "Yours: ${q.response.display(q.kind)} · Key: ${q.answerKey?.display() ?: "See solution"}",
                                 color = textCol,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                             )
-                            FilterChipPill("✓ Mark right", q.manualOverride == ManualOverride.CORRECT, NtaGreen) {
+                            MockButton(
+                                label = "Mark right",
+                                primary = q.manualOverride == ManualOverride.CORRECT,
+                                tint = c.positive,
+                                compact = true,
+                                horizontalPadding = 10.dp,
+                            ) {
                                 session.setManualOverride(selectedScore.index, if (q.manualOverride == ManualOverride.CORRECT) ManualOverride.NONE else ManualOverride.CORRECT)
                             }
-                            FilterChipPill("✗ Mark wrong", q.manualOverride == ManualOverride.WRONG, NtaRed) {
+                            MockButton(
+                                label = "Mark wrong",
+                                primary = q.manualOverride == ManualOverride.WRONG,
+                                tint = c.danger,
+                                compact = true,
+                                horizontalPadding = 10.dp,
+                            ) {
                                 session.setManualOverride(selectedScore.index, if (q.manualOverride == ManualOverride.WRONG) ManualOverride.NONE else ManualOverride.WRONG)
                             }
                             if (q.manualOverride != ManualOverride.NONE) {
-                                FilterChipPill("Auto", false, dimCol) {
+                                MockButton(
+                                    label = "Auto",
+                                    primary = false,
+                                    compact = true,
+                                    horizontalPadding = 10.dp,
+                                ) {
                                     session.setManualOverride(selectedScore.index, ManualOverride.NONE)
                                 }
                             }
@@ -1213,30 +1311,33 @@ internal fun MockReviewScreen(
 
 @Composable
 internal fun BreakdownTable(rows: List<BucketStats>) {
-    val palette = LocalPalette.current
-    val textCol = palette.text.toComposeColor()
-    val dimCol = palette.textDim.toComposeColor()
-    val borderCol = palette.border.toComposeColor()
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(Modifier.fillMaxWidth()) {
+    val c = mockColors()
+    val textCol = c.ink
+    val dimCol = c.inkMuted
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Row(
+            Modifier.fillMaxWidth().background(c.surfaceSubtle).padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
             TableCell("Name", Modifier.weight(2.0f), bold = true, color = dimCol, align = TextAlign.Start)
-            TableCell("Score", Modifier.weight(0.95f), bold = true, color = dimCol)
-            TableCell("✓/P/✗", Modifier.weight(1.0f), bold = true, color = dimCol)
-            TableCell("Acc", Modifier.weight(0.75f), bold = true, color = dimCol)
-            TableCell("Time", Modifier.weight(0.85f), bold = true, color = dimCol)
+            TableCell("Score", Modifier.weight(0.95f), bold = true, color = dimCol, align = TextAlign.End)
+            TableCell("C/P/W", Modifier.weight(0.95f), bold = true, color = dimCol, align = TextAlign.End)
+            TableCell("Acc", Modifier.weight(0.7f), bold = true, color = dimCol, align = TextAlign.End)
+            TableCell("Time", Modifier.weight(0.8f), bold = true, color = dimCol, align = TextAlign.End)
         }
-        HorizontalDivider(color = borderCol)
         for (r in rows) {
+            HorizontalDivider(color = c.borderSubtle)
             val acc = r.accuracyPct?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—"
-            val cpx = if (r.partial > 0) "${r.correct}/${r.partial}/${r.wrong}" else "${r.correct}/0/${r.wrong}"
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            val cpx = "${r.correct}/${r.partial}/${r.wrong}"
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 TableCell(r.label, Modifier.weight(2.0f), color = textCol, align = TextAlign.Start)
-                TableCell("${r.marks}/${r.maxMarks}", Modifier.weight(0.95f), color = textCol, bold = true)
-                TableCell(cpx, Modifier.weight(1.0f), color = if (r.wrong > r.correct) NtaRed else NtaGreen)
-                TableCell(acc, Modifier.weight(0.75f), color = dimCol)
-                TableCell(MockExamEngine.formatDurationShort(r.spentSeconds), Modifier.weight(0.85f), color = dimCol)
+                TableCell("${r.marks}/${r.maxMarks}", Modifier.weight(0.95f), color = textCol, bold = true, align = TextAlign.End)
+                TableCell(cpx, Modifier.weight(0.95f), color = dimCol, align = TextAlign.End)
+                TableCell(acc, Modifier.weight(0.7f), color = dimCol, align = TextAlign.End)
+                TableCell(MockExamEngine.formatDurationShort(r.spentSeconds), Modifier.weight(0.8f), color = c.inkSubtle, align = TextAlign.End)
             }
-            HorizontalDivider(color = borderCol.copy(alpha = 0.35f))
         }
     }
 }
@@ -1252,7 +1353,7 @@ private fun TableCell(
     Text(
         text = text,
         color = color,
-        fontSize = 11.5.sp,
+        fontSize = 12.sp,
         fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
         textAlign = align,
         maxLines = 2,
@@ -1261,12 +1362,20 @@ private fun TableCell(
     )
 }
 
-internal fun outcomeColor(outcome: GradeOutcome, neutral: Color): Color = when (outcome) {
-    GradeOutcome.CORRECT -> NtaGreen
-    GradeOutcome.PARTIAL -> NtaAmber
-    GradeOutcome.WRONG -> NtaRed
-    GradeOutcome.PENDING_KEY -> NtaPurple
-    GradeOutcome.UNATTEMPTED -> neutral
+internal fun outcomeColor(outcome: GradeOutcome, c: MockPalette): Color = when (outcome) {
+    GradeOutcome.CORRECT -> c.positive
+    GradeOutcome.PARTIAL -> c.warning
+    GradeOutcome.WRONG -> c.danger
+    GradeOutcome.PENDING_KEY -> c.review
+    GradeOutcome.UNATTEMPTED -> c.inkMuted
+}
+
+internal fun outcomeLabel(outcome: GradeOutcome): String = when (outcome) {
+    GradeOutcome.CORRECT -> "Correct"
+    GradeOutcome.PARTIAL -> "Partial"
+    GradeOutcome.WRONG -> "Wrong"
+    GradeOutcome.PENDING_KEY -> "Needs key"
+    GradeOutcome.UNATTEMPTED -> "Skipped"
 }
 
 @Composable
@@ -1275,9 +1384,8 @@ internal fun MockQuestionWebView(
     mounted: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val es = examSideColors()
-    val accent = es.brandBlue
-    Box(modifier.background(es.surface)) {
+    val c = mockColors()
+    Box(modifier.background(c.canvas)) {
         if (mounted && (session.webViewAlive || session.questionError == null)) {
             key(session.viewGeneration) {
                 val tokenHolder = remember { intArrayOf(0) }
@@ -1299,15 +1407,15 @@ internal fun MockQuestionWebView(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(XnotesIcons.graduationCap, null, tint = NtaRed, modifier = Modifier.size(36.dp))
+                Icon(XnotesIcons.graduationCap, null, tint = c.danger, modifier = Modifier.size(34.dp))
                 Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.mock_question_load_error), color = es.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.mock_question_load_error), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 if (err.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
-                    Text(err, color = es.inkSubtle, fontSize = 12.sp, textAlign = TextAlign.Center)
+                    Text(err, color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.height(12.dp))
-                PillButton(stringResource(R.string.examside_retry), filled = true, color = es.primary, contentColor = es.onPrimary) {
+                MockButton(stringResource(R.string.examside_retry), primary = true) {
                     session.reloadCurrentQuestion()
                 }
             }
@@ -1317,11 +1425,11 @@ internal fun MockQuestionWebView(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp, color = accent)
+                CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp, color = c.accent)
                 Spacer(Modifier.height(10.dp))
                 Text(
                     stringResource(R.string.mock_loading_question),
-                    color = es.inkSubtle,
+                    color = c.inkMuted,
                     fontSize = 12.5.sp,
                 )
             }

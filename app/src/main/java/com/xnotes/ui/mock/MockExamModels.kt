@@ -479,7 +479,7 @@ data class MockConfig(
     val customMultiPerSubject: Int = 4,
     val customNumericalPerSubject: Int = 5,
     val customMatchPerSubject: Int = 0,
-    val customDurationMinutes: Int = 60,
+    val customDurationMinutes: Int = 180,
     val selectedPaper: PastPaperRef? = null,
     val customTitle: String = "",
 )

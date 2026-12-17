@@ -4,7 +4,7 @@
 
 If you discover a security issue in Nitepad (for example, in URL routing, WebView permission grants, cookie isolation, or PDF download handling), please **do not** open a public issue with exploit details.
 
-Instead, use GitHub's **Security → Report a vulnerability** tab (if enabled on the repository) or contact the maintainer, Hridwik Mohan (`@HrM322`), directly with:
+Instead, use GitHub's **Security → Report a vulnerability** tab (if enabled on the repository) or contact the maintainer (`@HrM322`) directly with:
 - A concise description of the issue and affected version/ABI
 - Minimal steps to reproduce
 - Any suggested fix or mitigation

@@ -398,6 +398,7 @@ class FlowTextController(
                     selection = wordRangeAt(surface.flow, hit.pos)
                     imeSync()
                     requestRender()
+                    if (!selection.collapsed) onContextMenu(viewport)
                 }
             }
             FlowHit.BeyondEnd -> {
