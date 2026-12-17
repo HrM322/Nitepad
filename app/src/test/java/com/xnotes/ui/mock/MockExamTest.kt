@@ -296,7 +296,7 @@ class MockExamTest {
         spent: Int = 60,
         chapterSlug: String = "units-and-measurements",
         chapterTitle: String = "Units and Measurements",
-        marking: MarkingScheme = MarkingScheme(4, -1, 0),
+        marking: MarkingScheme = MarkingScheme(4, -1),
         kind: QuestionKind = QuestionKind.SINGLE_MCQ,
         id: String = "q${subject.id}$num",
     ): MockQuestion {
@@ -484,7 +484,7 @@ class MockExamTest {
             sectionTitle = "Multi",
             kind = QuestionKind.MULTI_MCQ,
             maxAttemptInSection = 4,
-            marking = MarkingScheme(4, -1, 0, partial = true),
+            marking = MarkingScheme(full = 4, wrong = -1, partial3 = 3, partial2 = 2, partial1 = 1),
             id = "pm1",
             url = "https://questions.examside.com/past-years/jee/question/pm1",
             chapterSlug = "rotational-motion",
@@ -510,15 +510,15 @@ class MockExamTest {
         // Expanded answer-key phrasing & zero-attempt safety.
         assertEquals(
             AnswerKey.Options(setOf("B")),
-            MockExamParser.parseAnswerKey("Hence, (B) is correct.", QuestionKind.SINGLE_MCQ),
+            MockExamParser.parseAnswerKey(QuestionKind.SINGLE_MCQ, emptyList(), "", "Hence, (B) is correct."),
         )
         assertEquals(
             AnswerKey.Options(setOf("A", "C")),
-            MockExamParser.parseAnswerKey("Therefore, (A) and (C) are the correct options.", QuestionKind.MULTI_MCQ),
+            MockExamParser.parseAnswerKey(QuestionKind.MULTI_MCQ, emptyList(), "", "Therefore, (A) and (C) are the correct options."),
         )
         assertEquals(
             AnswerKey.Options(setOf("D")),
-            MockExamParser.parseAnswerKey("Option (D) is the correct option.", QuestionKind.SINGLE_MCQ),
+            MockExamParser.parseAnswerKey(QuestionKind.SINGLE_MCQ, emptyList(), "", "Option (D) is the correct option."),
         )
         // Running attempt serialized & decoded must remain structurally valid and keep timing.
         val running = att.copy(phase = AttemptPhase.RUNNING, submittedAtMs = null)
