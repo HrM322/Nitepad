@@ -813,7 +813,6 @@ class MockExamTest {
                     id = "${ch.slug}_$i",
                     url = "https://questions.examside.com/past-years/jee/question/${ch.slug}-$i",
                     kind = kind,
-                    exam = JeeExam.MAIN,
                     subject = ch.subject,
                     chapterSlug = ch.slug,
                     chapterTitle = ch.title,
