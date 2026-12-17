@@ -499,7 +499,11 @@ object MockExamEngine {
                 val it = keys.iterator()
                 while (it.hasNext() && picked.size < count) {
                     val k = it.next()
-                    val bucket = byChapter[k]!!
+                    val bucket = byChapter[k]
+                    if (bucket.isNullOrEmpty()) {
+                        it.remove()
+                        continue
+                    }
                     picked.add(bucket.removeAt(0))
                     if (bucket.isEmpty()) it.remove()
                 }

@@ -32,7 +32,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -901,8 +900,8 @@ private fun SubmitConfirmDialog(
     }
 }
 
-private enum class ReviewTab { SUMMARY, SOLUTIONS }
-private enum class ReviewFilter(val label: String) {
+private enum class ReviewTab { ANALYSIS, ANSWER_KEY, SOLUTIONS }
+internal enum class ReviewFilter(val label: String) {
     ALL("All"),
     WRONG("Wrong"),
     UNATTEMPTED("Skipped"),
@@ -910,6 +909,16 @@ private enum class ReviewFilter(val label: String) {
     CORRECT("Correct"),
     MARKED("Marked"),
     PENDING("Needs key"),
+}
+
+internal fun matchesReviewFilter(qs: QuestionScore, filter: ReviewFilter): Boolean = when (filter) {
+    ReviewFilter.ALL -> true
+    ReviewFilter.WRONG -> qs.outcome == GradeOutcome.WRONG
+    ReviewFilter.UNATTEMPTED -> qs.outcome == GradeOutcome.UNATTEMPTED
+    ReviewFilter.PARTIAL -> qs.outcome == GradeOutcome.PARTIAL
+    ReviewFilter.CORRECT -> qs.outcome == GradeOutcome.CORRECT
+    ReviewFilter.MARKED -> qs.question.markedForReview
+    ReviewFilter.PENDING -> qs.outcome == GradeOutcome.PENDING_KEY
 }
 
 /** Post-submission scorecard and live ExamSIDE solution review screen. */
@@ -935,7 +944,10 @@ internal fun MockReviewScreen(
     val borderCol = palette.border.toComposeColor()
 
     val report = remember(attempt.questions) { MockExamEngine.evaluate(attempt) }
-    var tab by remember(attempt.attemptId) { mutableStateOf(ReviewTab.SUMMARY) }
+    val analytics = remember(attempt, session.history, report) {
+        MockExamAnalytics.analyze(attempt, session.history, precomputedReport = report)
+    }
+    var tab by remember(attempt.attemptId) { mutableStateOf(ReviewTab.ANALYSIS) }
     var filter by remember(attempt.attemptId) { mutableStateOf(ReviewFilter.ALL) }
     var reviewIndex by remember(attempt.attemptId) { mutableIntStateOf(0) }
 
@@ -949,7 +961,7 @@ internal fun MockReviewScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
+                .heightIn(min = 50.dp)
                 .background((if (compactPane) palette.panel else palette.menuBg).toComposeColor())
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -958,17 +970,9 @@ internal fun MockReviewScreen(
             ExplorerIcon(XnotesIcons.prev, stringResource(R.string.back), onClick = onBack)
             Column(Modifier.weight(1f)) {
                 Text(attempt.title, color = textCol, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${report.totalMarks} / ${report.maxMarks} · ${attempt.exam.label}", color = dimCol, fontSize = 11.sp, maxLines = 1)
+                val deltaSuffix = analytics.comparison.deltaMarksVsPrev?.let { " (${MockExamAnalytics.formatSignedInt(it)})" } ?: ""
+                Text("${report.totalMarks}/${report.maxMarks}$deltaSuffix · ${attempt.exam.label}", color = dimCol, fontSize = 11.sp, maxLines = 1)
             }
-            SegmentedRow(
-                options = listOf(
-                    ReviewTab.SUMMARY to stringResource(R.string.mock_review_summary),
-                    ReviewTab.SOLUTIONS to stringResource(R.string.mock_review_solutions),
-                ),
-                selected = tab,
-                onSelect = { tab = it },
-                accent = accent,
-            )
             ExplorerIcon(XnotesIcons.rotateRight, stringResource(R.string.mock_retake), onClick = onRetake)
             if (!compactPane && onOpenRoughSheet != null) {
                 ExplorerIcon(XnotesIcons.split, stringResource(R.string.mock_rough_sheet_hint), onClick = onOpenRoughSheet)
@@ -979,147 +983,77 @@ internal fun MockReviewScreen(
                 if (onClose != null) ExplorerIcon(XnotesIcons.close, stringResource(R.string.mock_close_pane), onClick = onClose)
             }
         }
+        // Dedicated 3-tab switcher so titles never truncate on narrow phones or split screen.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background((if (compactPane) palette.panel else palette.menuBg).toComposeColor())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            SegmentedRow(
+                options = listOf(
+                    ReviewTab.ANALYSIS to stringResource(R.string.mock_review_summary),
+                    ReviewTab.ANSWER_KEY to stringResource(R.string.mock_review_answer_key),
+                    ReviewTab.SOLUTIONS to stringResource(R.string.mock_review_solutions),
+                ),
+                selected = tab,
+                onSelect = { tab = it },
+                accent = accent,
+            )
+        }
         HorizontalDivider(color = borderCol)
 
-        if (tab == ReviewTab.SUMMARY) {
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Column(Modifier.fillMaxWidth().widthIn(max = 920.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // Hero score card
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(palette.panel.toComposeColor())
-                            .border(1.dp, borderCol, RoundedCornerShape(16.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column {
-                                Text(stringResource(R.string.mock_total_score), color = dimCol, fontSize = 12.sp)
-                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(report.totalMarks.toString(), color = accent, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                                    Text("/ ${report.maxMarks}", color = dimCol, fontSize = 16.sp, modifier = Modifier.padding(bottom = 5.dp))
-                                }
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    String.format(Locale.US, "%.1f%%", report.scorePct),
-                                    color = textCol,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                val acc = report.accuracyPct?.let { String.format(Locale.US, "Accuracy %.1f%%", it) } ?: "No graded attempts"
-                                Text(acc, color = NtaGreen, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            }
-                        }
-                        LinearProgressIndicator(
-                            progress = { (report.scorePct / 100.0).toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                            color = accent,
-                            trackColor = borderCol,
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MiniTag("Correct ${report.correct}", NtaGreen)
-                            if (report.partial > 0) MiniTag("Partial ${report.partial}", NtaAmber)
-                            MiniTag("Wrong ${report.wrong}", NtaRed)
-                            MiniTag("Skipped ${report.unattempted}", dimCol)
-                            if (report.pendingKey > 0) MiniTag("Needs key ${report.pendingKey}", NtaPurple)
-                            MiniTag("Time ${MockExamEngine.formatDurationShort(report.totalSpentSeconds)}", accent)
-                        }
-                    }
-
-                    if (report.pendingKey > 0) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(NtaPurple.copy(alpha = 0.12f))
-                                .border(1.dp, NtaPurple.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.mock_pending_keys_banner, report.pendingKey),
-                                color = textCol,
-                                fontSize = 12.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (session.refreshingKeys) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = NtaPurple)
-                            } else {
-                                FilterChipPill(stringResource(R.string.mock_fetch_keys), false, NtaPurple) {
-                                    session.refreshMissingKeys()
-                                }
-                            }
-                            FilterChipPill(stringResource(R.string.mock_review_now), true, NtaPurple) {
-                                filter = ReviewFilter.PENDING
-                                reviewIndex = report.byQuestion.firstOrNull { it.outcome == GradeOutcome.PENDING_KEY }?.index ?: 0
-                                tab = ReviewTab.SOLUTIONS
-                            }
-                        }
-                    }
-
-                    // Subject-wise breakdown
-                    SectionCard(stringResource(R.string.mock_subject_breakdown)) {
-                        BreakdownTable(rows = report.bySubject)
-                    }
-
-                    // Section-wise breakdown
-                    if (report.bySection.size > 1) {
-                        SectionCard(stringResource(R.string.mock_section_breakdown)) {
-                            BreakdownTable(rows = report.bySection)
-                        }
-                    }
-
-                    // Chapter-wise breakdown (weakest first)
-                    val isRealChapterTest = attempt.questions.any { ':' !in it.id }
-                    if (isRealChapterTest && report.byChapter.isNotEmpty()) {
-                        SectionCard(stringResource(R.string.mock_chapter_breakdown)) {
-                            val weakKeys = remember(report.byChapter, attempt.exam) {
-                                report.byChapter
-                                    .filter { it.wrong > 0 || (it.attempted > 0 && it.marks < it.maxMarks) }
-                                    .take(6)
-                                    .map { "${attempt.exam.id}/${it.key}" }
-                                    .filter { MockSyllabus.chapterByKey(it) != null }
-                                    .toSet()
-                            }
-                            if (weakKeys.isNotEmpty()) {
-                                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
-                                    PillButton(stringResource(R.string.mock_practice_weak, weakKeys.size), filled = false, color = accent) {
-                                        session.focusWeakChapters(attempt.exam, weakKeys)
-                                    }
-                                }
-                            }
-                            BreakdownTable(rows = report.byChapter)
-                        }
-                    }
+        when (tab) {
+            ReviewTab.ANALYSIS -> {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    MockAnalysisTab(
+                        analytics = analytics,
+                        session = session,
+                        compactPane = compactPane,
+                        accent = accent,
+                        onOpenAnswerKey = { tab = ReviewTab.ANSWER_KEY },
+                        onReviewPending = {
+                            filter = ReviewFilter.PENDING
+                            reviewIndex = report.byQuestion.firstOrNull { it.outcome == GradeOutcome.PENDING_KEY }?.index ?: 0
+                            tab = ReviewTab.SOLUTIONS
+                        },
+                        onReviewWrong = {
+                            filter = ReviewFilter.WRONG
+                            reviewIndex = report.byQuestion.firstOrNull { it.outcome == GradeOutcome.WRONG }?.index ?: 0
+                            tab = ReviewTab.SOLUTIONS
+                        },
+                        onOpenSolutions = {
+                            filter = ReviewFilter.ALL
+                            tab = ReviewTab.SOLUTIONS
+                        },
+                        onDrillSubject = { subj, keys -> session.focusSubjectPriority(attempt.exam, subj, keys) },
+                        onDrillChapters = { keys -> session.focusWeakChapters(attempt.exam, keys) },
+                    )
                 }
             }
-        } else {
+            ReviewTab.ANSWER_KEY -> {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    MockAnswerKeyTab(
+                        attempt = attempt,
+                        report = report,
+                        session = session,
+                        accent = accent,
+                        onOpenQuestion = { idx ->
+                            filter = ReviewFilter.ALL
+                            reviewIndex = idx
+                            tab = ReviewTab.SOLUTIONS
+                        },
+                    )
+                }
+            }
+            ReviewTab.SOLUTIONS -> {
             // Solutions review tab
             val filtered = remember(report.byQuestion, filter) {
-                report.byQuestion.filter { qs ->
-                    when (filter) {
-                        ReviewFilter.ALL -> true
-                        ReviewFilter.WRONG -> qs.outcome == GradeOutcome.WRONG
-                        ReviewFilter.UNATTEMPTED -> qs.outcome == GradeOutcome.UNATTEMPTED
-                        ReviewFilter.PARTIAL -> qs.outcome == GradeOutcome.PARTIAL
-                        ReviewFilter.CORRECT -> qs.outcome == GradeOutcome.CORRECT
-                        ReviewFilter.MARKED -> qs.question.markedForReview
-                        ReviewFilter.PENDING -> qs.outcome == GradeOutcome.PENDING_KEY
-                    }
-                }
+                report.byQuestion.filter { matchesReviewFilter(it, filter) }
             }
             val selectedScore = report.byQuestion.getOrNull(reviewIndex)
+            val filteredPos = filtered.indexOfFirst { it.index == reviewIndex }
             Column(Modifier.weight(1f).fillMaxWidth()) {
                 Row(
                     Modifier
@@ -1129,31 +1063,11 @@ internal fun MockReviewScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (f in ReviewFilter.entries) {
-                        val cnt = report.byQuestion.count { qs ->
-                            when (f) {
-                                ReviewFilter.ALL -> true
-                                ReviewFilter.WRONG -> qs.outcome == GradeOutcome.WRONG
-                                ReviewFilter.UNATTEMPTED -> qs.outcome == GradeOutcome.UNATTEMPTED
-                                ReviewFilter.PARTIAL -> qs.outcome == GradeOutcome.PARTIAL
-                                ReviewFilter.CORRECT -> qs.outcome == GradeOutcome.CORRECT
-                                ReviewFilter.MARKED -> qs.question.markedForReview
-                                ReviewFilter.PENDING -> qs.outcome == GradeOutcome.PENDING_KEY
-                            }
-                        }
+                        val cnt = report.byQuestion.count { matchesReviewFilter(it, f) }
                         if (f != ReviewFilter.ALL && cnt == 0) continue
                         FilterChipPill("${f.label} ($cnt)", filter == f, accent) {
                             filter = f
-                            val first = report.byQuestion.firstOrNull { qs ->
-                                when (f) {
-                                    ReviewFilter.ALL -> true
-                                    ReviewFilter.WRONG -> qs.outcome == GradeOutcome.WRONG
-                                    ReviewFilter.UNATTEMPTED -> qs.outcome == GradeOutcome.UNATTEMPTED
-                                    ReviewFilter.PARTIAL -> qs.outcome == GradeOutcome.PARTIAL
-                                    ReviewFilter.CORRECT -> qs.outcome == GradeOutcome.CORRECT
-                                    ReviewFilter.MARKED -> qs.question.markedForReview
-                                    ReviewFilter.PENDING -> qs.outcome == GradeOutcome.PENDING_KEY
-                                }
-                            }
+                            val first = report.byQuestion.firstOrNull { matchesReviewFilter(it, f) }
                             if (first != null) reviewIndex = first.index
                         }
                     }
@@ -1198,8 +1112,18 @@ internal fun MockReviewScreen(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (filteredPos > 0) {
+                                ExplorerIcon(XnotesIcons.prev, stringResource(R.string.mock_prev)) {
+                                    reviewIndex = filtered[filteredPos - 1].index
+                                }
+                            }
                             Text("Q ${q.number}", color = textCol, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            if (filteredPos in 0 until filtered.lastIndex) {
+                                ExplorerIcon(XnotesIcons.next, stringResource(R.string.mock_next)) {
+                                    reviewIndex = filtered[filteredPos + 1].index
+                                }
+                            }
                             val markStr = if (selectedScore.marks > 0) "+${selectedScore.marks}" else selectedScore.marks.toString()
                             MiniTag("${selectedScore.outcome.name.replace('_', ' ')} ($markStr)", col)
                             Spacer(Modifier.weight(1f))
@@ -1256,12 +1180,13 @@ internal fun MockReviewScreen(
                     )
                 }
             }
+            }
         }
     }
 }
 
 @Composable
-private fun BreakdownTable(rows: List<BucketStats>) {
+internal fun BreakdownTable(rows: List<BucketStats>) {
     val palette = LocalPalette.current
     val textCol = palette.text.toComposeColor()
     val dimCol = palette.textDim.toComposeColor()
@@ -1310,7 +1235,7 @@ private fun TableCell(
     )
 }
 
-private fun outcomeColor(outcome: GradeOutcome, neutral: Color): Color = when (outcome) {
+internal fun outcomeColor(outcome: GradeOutcome, neutral: Color): Color = when (outcome) {
     GradeOutcome.CORRECT -> NtaGreen
     GradeOutcome.PARTIAL -> NtaAmber
     GradeOutcome.WRONG -> NtaRed

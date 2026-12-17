@@ -137,6 +137,8 @@ class MockExamSession(context: Context) {
         private set
     var refreshingKeys by mutableStateOf(false)
         private set
+    var keysFetchProgress by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
 
     /** Draft selection while viewing the current question (commits on Save & Next / Mark / Nav). */
     var draftResponse by mutableStateOf(UserResponse())
@@ -172,6 +174,7 @@ class MockExamSession(context: Context) {
 
     private var timerJob: Job? = null
     private var buildJob: Job? = null
+    private var refreshKeysJob: Job? = null
     private var revealJob: Job? = null
     private var persistTickCounter = 0
 
@@ -283,6 +286,23 @@ class MockExamSession(context: Context) {
             customDurationMinutes = MockExamEngine.recommendedDurationMinutes(exam, totalQ),
         )
         closeCurrentAttemptToHub()
+    }
+
+    /**
+     * Opens the Builder pre-loaded with a focused drill for [subject] (using [weakChapterKeys]
+     * from a chapter mock, or falling back to top-weightage in-syllabus chapters for past papers).
+     */
+    fun focusSubjectPriority(exam: JeeExam, subject: JeeSubject, weakChapterKeys: Set<String>) {
+        val valid = weakChapterKeys.filter { MockSyllabus.chapterByKey(it) != null }.toSet()
+        val chosen = valid.ifEmpty {
+            MockSyllabus.chaptersFor(exam)
+                .filter { it.subject == subject && it.status != SyllabusStatus.OUT_OF_SYLLABUS }
+                .sortedByDescending { it.weight2026 }
+                .take(5)
+                .map { it.key }
+                .toSet()
+        }
+        focusWeakChapters(exam, chosen)
     }
 
     fun cancelBuild() {
@@ -742,8 +762,12 @@ class MockExamSession(context: Context) {
             updated[targetIndex] = updated[targetIndex].copy(visited = true)
         }
         val next = base.copy(currentIndex = targetIndex, questions = updated)
-        commitAttempt(next)
-        if (!reveal) draftResponse = updated[targetIndex].response
+        if (reveal) {
+            currentAttempt = next
+        } else {
+            commitAttempt(next)
+            draftResponse = updated[targetIndex].response
+        }
         ensureQuestionLoaded(next, targetIndex, reveal = reveal)
     }
 
@@ -800,16 +824,20 @@ class MockExamSession(context: Context) {
         commitAttempt(next)
     }
 
-    fun refreshMissingKeys() {
+    fun refreshMissingKeys(includeUnattempted: Boolean = false) {
         val a = currentAttempt ?: return
         if (a.phase != AttemptPhase.SUBMITTED || refreshingKeys) return
         val targets = a.questions.mapIndexedNotNull { i, q ->
-            if (q.isAnswered && q.answerKey == null && q.manualOverride == ManualOverride.NONE) i to q else null
+            val eligible = if (includeUnattempted) true else q.isAnswered
+            if (eligible && q.answerKey == null && q.manualOverride == ManualOverride.NONE) i to q else null
         }
         if (targets.isEmpty()) return
         refreshingKeys = true
+        keysFetchProgress = 0 to targets.size
         val targetAttemptId = a.attemptId
-        scope.launch {
+        val done = AtomicInteger(0)
+        refreshKeysJob?.cancel()
+        refreshKeysJob = scope.launch {
             try {
                 val sem = Semaphore(MAX_CONCURRENT_FETCHES)
                 val found = coroutineScope {
@@ -821,13 +849,15 @@ class MockExamSession(context: Context) {
                                 val meta = html?.let {
                                     withContext(Dispatchers.Default) { MockExamParser.extractFirstQuestionFromHtml(it, q.kind) }
                                 }
+                                keysFetchProgress = done.incrementAndGet() to targets.size
                                 idx to meta
                             }
                         }
                     }.awaitAll()
                 }
-                val live = currentAttempt
-                if (live != null && live.attemptId == targetAttemptId) {
+                val live = currentAttempt?.takeIf { it.attemptId == targetAttemptId }
+                    ?: history.firstOrNull { it.attemptId == targetAttemptId }
+                if (live != null) {
                     val updated = live.questions.toMutableList()
                     var count = 0
                     for ((idx, meta) in found) {
@@ -838,11 +868,20 @@ class MockExamSession(context: Context) {
                         }
                     }
                     if (count > 0) {
-                        commitAttempt(live.copy(questions = updated))
+                        val merged = live.copy(questions = updated)
+                        if (currentAttempt?.attemptId == targetAttemptId) {
+                            commitAttempt(merged)
+                        } else {
+                            val nextHistory = history.map { if (it.attemptId == targetAttemptId) merged else it }
+                            history = nextHistory
+                            persistHistoryAsync(nextHistory)
+                        }
                     }
                 }
             } finally {
                 refreshingKeys = false
+                keysFetchProgress = null
+                refreshKeysJob = null
             }
         }
     }
@@ -948,11 +987,20 @@ class MockExamSession(context: Context) {
         } ?: return 0 to View(context)
         (wv.parent as? ViewGroup)?.removeView(wv)
         wv.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        wv.visibility = View.VISIBLE
+        wv.translationX = 0f
+        wv.translationY = 0f
+        wv.scaleX = 1f
+        wv.scaleY = 1f
+        wv.alpha = if (questionReady && questionError == null) 1f else 0f
         wv.onResume()
         val token = ++hostToken
-        currentAttempt?.let { a ->
-            if (a.phase == AttemptPhase.RUNNING || a.phase == AttemptPhase.SUBMITTED) {
-                ensureQuestionLoaded(a, a.currentIndex.coerceIn(0, (a.questions.size - 1).coerceAtLeast(0)), reveal = a.phase == AttemptPhase.SUBMITTED)
+        main.post {
+            if (hostToken != token || webView !== wv) return@post
+            currentAttempt?.let { a ->
+                if ((a.phase == AttemptPhase.RUNNING || a.phase == AttemptPhase.SUBMITTED) && a.questions.isNotEmpty()) {
+                    ensureQuestionLoaded(a, a.currentIndex.coerceIn(0, a.questions.lastIndex), reveal = a.phase == AttemptPhase.SUBMITTED)
+                }
             }
         }
         return token to wv
@@ -976,6 +1024,8 @@ class MockExamSession(context: Context) {
                 loadedHideMeta = hideMeta
                 loadedQuestionId = q.id
                 injectExamMode(wv, reveal, hideMeta)
+            } else if (questionReady) {
+                wv.alpha = 1f
             }
             return
         }
@@ -1030,8 +1080,13 @@ class MockExamSession(context: Context) {
                 val url = request?.url?.toString() ?: return true
                 if (request.isForMainFrame) {
                     val norm = MockExamParser.normalizeExamSideUrl(url)
+                    if (norm != null && norm == loadedUrl) return false
+                    if (norm != null && request.isRedirect) {
+                        loadedUrl = norm
+                        return false
+                    }
                     // During a live mock, keep navigation locked to the active question URL so accidental taps can't browse away.
-                    return norm == null || norm != loadedUrl
+                    return true
                 }
                 return false
             }
@@ -1350,6 +1405,7 @@ class MockExamSession(context: Context) {
     fun destroy() {
         stopTimer()
         buildJob?.cancel()
+        refreshKeysJob?.cancel()
         revealJob?.cancel()
         currentAttempt?.takeIf { it.phase == AttemptPhase.RUNNING || it.phase == AttemptPhase.PAUSED }?.let { a ->
             val paused = if (a.phase == AttemptPhase.RUNNING) a.copy(phase = AttemptPhase.PAUSED) else a
@@ -1449,7 +1505,7 @@ function(reveal, hideMeta) {
       while (cur && cur !== document.body) {
         var c = countBadges(cur);
         var len = normText(cur).length;
-        if (c === 1 && len >= 80 && len <= 22000) {
+        if ((c === 1 || (c === 0 && cur.contains(firstBadgeEl))) && len >= 80 && len <= 22000) {
           card = cur;
         } else if (c > 1) {
           break;

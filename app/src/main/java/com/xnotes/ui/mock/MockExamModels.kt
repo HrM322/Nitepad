@@ -511,7 +511,7 @@ data class AttemptReport(
     val gradedAttempted: Int get() = correct + partial + wrong
 
     val accuracyPct: Double?
-        get() = if (gradedAttempted == 0) null else (correct * 100.0) / gradedAttempted
+        get() = if (gradedAttempted == 0) null else (correct + partial * 0.5) * 100.0 / gradedAttempted
 }
 
 data class BuildProgress(

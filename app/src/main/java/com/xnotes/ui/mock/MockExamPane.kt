@@ -263,6 +263,19 @@ private fun MockHubScreen(
                 onOpen = { session.openHistoryAttempt(it) },
                 onRetake = { session.retakeAttempt(it) },
                 onDelete = { session.deleteHistoryAttempt(it.attemptId) },
+                onDrillSubject = { exam, subj, keys ->
+                    session.focusSubjectPriority(exam, subj, keys)
+                    tab = HubTab.BUILDER
+                },
+                onDrillTopPriority = { plan ->
+                    val top = plan.subjects.firstOrNull()
+                    if (plan.recommendedChapterKeys.isNotEmpty()) {
+                        session.focusWeakChapters(plan.exam, plan.recommendedChapterKeys)
+                    } else if (top != null) {
+                        session.focusSubjectPriority(plan.exam, top.subject, top.weakChapterKeys)
+                    }
+                    tab = HubTab.BUILDER
+                },
                 onStartNew = { tab = HubTab.BUILDER },
             )
         } else {
@@ -350,6 +363,28 @@ private fun MockBuilderContent(
                             session.discardResumable()
                         }
                     }
+                }
+
+                // --- Adaptive subject-priority focus strip (appears once ≥1 mock for this exam exists) ---
+                val priorityPlan = remember(cfg.exam, session.history) {
+                    MockExamAnalytics.computeLatestPriorityPlan(cfg.exam, session.history)
+                }
+                if (priorityPlan != null) {
+                    PriorityPlanBanner(
+                        plan = priorityPlan,
+                        accent = accent,
+                        onDrillTopPriority = {
+                            val top = priorityPlan.subjects.firstOrNull()
+                            if (priorityPlan.recommendedChapterKeys.isNotEmpty()) {
+                                session.focusWeakChapters(priorityPlan.exam, priorityPlan.recommendedChapterKeys)
+                            } else if (top != null) {
+                                session.focusSubjectPriority(priorityPlan.exam, top.subject, top.weakChapterKeys)
+                            }
+                        },
+                        onDrillSubject = { subj, keys ->
+                            session.focusSubjectPriority(priorityPlan.exam, subj, keys)
+                        },
+                    )
                 }
 
                 // --- Exam toggle (JEE Main / JEE Advanced) ---
@@ -1042,6 +1077,8 @@ private fun MockHistoryContent(
     onOpen: (MockAttempt) -> Unit,
     onRetake: (MockAttempt) -> Unit,
     onDelete: (MockAttempt) -> Unit,
+    onDrillSubject: (JeeExam, JeeSubject, Set<String>) -> Unit,
+    onDrillTopPriority: (StudyPriorityPlan) -> Unit,
     onStartNew: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1065,10 +1102,24 @@ private fun MockHistoryContent(
         return
     }
 
-    val reports = remember(history) { history.map { it to MockExamEngine.evaluate(it) } }
-    val avgPct = reports.map { it.second.scorePct }.average()
+    var examFilter by remember { mutableStateOf<JeeExam?>(null) }
+    val hasBothExams = remember(history) { history.map { it.exam }.distinct().size > 1 }
+    val visible = remember(history, examFilter) {
+        if (examFilter == null) history else history.filter { it.exam == examFilter }
+    }
+    val reports = remember(visible) { visible.map { it to MockExamEngine.evaluate(it) } }
+    val avgPct = if (reports.isEmpty()) 0.0 else reports.map { it.second.scorePct }.average()
     val bestPct = reports.maxOfOrNull { it.second.scorePct } ?: 0.0
     val totalSolved = reports.sumOf { it.second.attempted }
+
+    val activeExam = examFilter ?: visible.firstOrNull()?.exam ?: JeeExam.MAIN
+    val priorityPlan = remember(activeExam, history) {
+        MockExamAnalytics.computeLatestPriorityPlan(activeExam, history)
+    }
+    val latestAnalytics = remember(activeExam, history) {
+        val latest = history.filter { it.exam == activeExam }.maxByOrNull { it.submittedAtMs ?: it.createdAtMs }
+        latest?.let { MockExamAnalytics.analyze(it, history) }
+    }
 
     Column(
         Modifier
@@ -1079,11 +1130,32 @@ private fun MockHistoryContent(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.fillMaxWidth().widthIn(max = 920.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (hasBothExams) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChipPill(stringResource(R.string.mock_all_subjects), examFilter == null, accent) { examFilter = null }
+                    for (ex in JeeExam.entries) {
+                        FilterChipPill(ex.label, examFilter == ex, accent) { examFilter = ex }
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatBox("Tests", history.size.toString(), accent, Modifier.weight(1f))
+                StatBox("Tests", visible.size.toString(), accent, Modifier.weight(1f))
                 StatBox("Avg", String.format(Locale.US, "%.1f%%", avgPct), NtaGreen, Modifier.weight(1f))
                 StatBox("Best", String.format(Locale.US, "%.1f%%", bestPct), NtaPurple, Modifier.weight(1f))
                 StatBox("Attempted", totalSolved.toString(), NtaAmber, Modifier.weight(1f))
+            }
+            if (priorityPlan != null) {
+                PriorityPlanBanner(
+                    plan = priorityPlan,
+                    accent = accent,
+                    onDrillTopPriority = { onDrillTopPriority(priorityPlan) },
+                    onDrillSubject = { subj, keys -> onDrillSubject(priorityPlan.exam, subj, keys) },
+                )
+            }
+            if (latestAnalytics != null && latestAnalytics.comparison.trend.size >= 2) {
+                SectionCard(stringResource(R.string.mock_history_trend_title, activeExam.label)) {
+                    ScoreTrendChart(points = latestAnalytics.comparison.trend, accent = accent)
+                }
             }
             for ((att, rep) in reports) {
                 Row(

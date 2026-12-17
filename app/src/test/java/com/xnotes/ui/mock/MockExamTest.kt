@@ -288,4 +288,254 @@ class MockExamTest {
         assertEquals(AnswerKey.Options(setOf("A")), decoded.questions[0].answerKey)
         assertEquals(setOf("A"), decoded.questions[0].response.selectedOptions)
     }
+
+    private fun makeQuestion(
+        num: Int,
+        subject: JeeSubject,
+        correct: Boolean?, // true = right, false = wrong, null = skipped
+        spent: Int = 60,
+        chapterSlug: String = "units-and-measurements",
+        chapterTitle: String = "Units and Measurements",
+        marking: MarkingScheme = MarkingScheme(4, -1, 0),
+        kind: QuestionKind = QuestionKind.SINGLE_MCQ,
+        id: String = "q${subject.id}$num",
+    ): MockQuestion {
+        val resp = when (correct) {
+            true -> UserResponse(setOf("A"))
+            false -> UserResponse(setOf("B"))
+            null -> UserResponse()
+        }
+        return MockQuestion(
+            number = num,
+            subject = subject,
+            sectionIndex = 0,
+            sectionCode = "A",
+            sectionTitle = "Section A",
+            kind = kind,
+            maxAttemptInSection = 20,
+            marking = marking,
+            id = id,
+            url = "https://questions.examside.com/past-years/jee/question/$id",
+            chapterSlug = chapterSlug,
+            chapterTitle = chapterTitle,
+            examLabel = "JEE Main 2026",
+            year = 2026,
+            answerKey = AnswerKey.Options(setOf("A")),
+            visited = correct != null,
+            response = resp,
+            spentSeconds = spent,
+        )
+    }
+
+    private fun makeAttempt(
+        id: String,
+        title: String,
+        exam: JeeExam,
+        tsMs: Long,
+        phyResults: List<Boolean?>,
+        chemResults: List<Boolean?>,
+        mathResults: List<Boolean?>,
+        durationSec: Int = 3600,
+        remainingSec: Int = 600,
+        spentWrong: Int = 60,
+    ): MockAttempt {
+        val qs = ArrayList<MockQuestion>()
+        var n = 1
+        for (r in phyResults) {
+            qs.add(makeQuestion(n++, JeeSubject.PHYSICS, r, if (r == false) spentWrong else 45, "units-and-measurements", "Units and Measurements", id = "${id}p$n"))
+        }
+        for (r in chemResults) {
+            qs.add(makeQuestion(n++, JeeSubject.CHEMISTRY, r, if (r == false) spentWrong else 45, "thermodynamics-c", "Thermodynamics (C)", id = "${id}c$n"))
+        }
+        for (r in mathResults) {
+            qs.add(makeQuestion(n++, JeeSubject.MATHEMATICS, r, if (r == false) spentWrong else 45, "matrices-and-determinants", "Matrices and Determinants", id = "${id}m$n"))
+        }
+        return MockAttempt(
+            attemptId = id,
+            title = title,
+            exam = exam,
+            patternId = ExamPatterns.defaultFor(exam).id,
+            patternTitle = ExamPatterns.defaultFor(exam).title,
+            createdAtMs = tsMs - 1000,
+            submittedAtMs = tsMs,
+            durationSeconds = durationSec,
+            remainingSeconds = remainingSec,
+            hideMetaDuringTest = true,
+            phase = AttemptPhase.SUBMITTED,
+            currentIndex = 0,
+            questions = qs,
+        )
+    }
+
+    @Test
+    fun analyticsBaselineComparisonAndPriorityIncrease() {
+        // Mock 1 (t=1000): Phy 4/4 (100%), Chem 3/4 (75%), Math 3/4 (75%) -> strong baseline.
+        val m1 = makeAttempt(
+            id = "m1", title = "Mock 1", exam = JeeExam.MAIN, tsMs = 1000L,
+            phyResults = listOf(true, true, true, true),
+            chemResults = listOf(true, true, true, null),
+            mathResults = listOf(true, true, true, null),
+        )
+        val a1 = MockExamAnalytics.analyze(m1, listOf(m1))
+        assertEquals(0, a1.comparison.priorCount)
+        assertNull(a1.comparison.deltaScorePctVsPrev)
+        assertFalse(a1.comparison.isNewBest)
+        assertEquals(1, a1.comparison.trend.size)
+        assertEquals(100, a1.subjects.sumOf { it.studySharePct })
+        assertTrue(a1.subjects.all { it.priorityShift == PriorityShift.NEW })
+        assertEquals(0, a1.negativeMarksLost)
+        assertEquals(40, a1.grossPositiveMarks)
+        assertEquals("Strong", a1.performanceBand) // 40/48 = 83.3%
+
+        // Mock 2 (t=2000): Phy stays 4/4, Chem drops to 1 right / 3 wrong (1/16 = 6.25%), Math drops to 3/4.
+        // Also wrong answers take 120s vs 45s correct -> triggers pacing warning.
+        val m2 = makeAttempt(
+            id = "m2", title = "Mock 2", exam = JeeExam.MAIN, tsMs = 2000L,
+            phyResults = listOf(true, true, true, true),
+            chemResults = listOf(true, false, false, false),
+            mathResults = listOf(true, true, true, true),
+            spentWrong = 120,
+        )
+        // Mock 3 (t=3000): future mock (must be excluded when viewing Mock 2!)
+        val m3 = makeAttempt(
+            id = "m3", title = "Mock 3", exam = JeeExam.MAIN, tsMs = 3000L,
+            phyResults = listOf(true, true, true, true),
+            chemResults = listOf(true, true, true, true),
+            mathResults = listOf(true, true, true, true),
+        )
+        // Different exam (JEE Advanced) must be ignored in JEE Main comparison.
+        val adv = makeAttempt(
+            id = "adv1", title = "Adv 1", exam = JeeExam.ADVANCED, tsMs = 1500L,
+            phyResults = listOf(false, false, false, false),
+            chemResults = emptyList(),
+            mathResults = emptyList(),
+        )
+
+        val history = listOf(m3, m2, adv, m1)
+        val a2 = MockExamAnalytics.analyze(m2, history)
+        assertEquals(1, a2.comparison.priorCount)
+        assertEquals("Mock 1", a2.comparison.previousTitle)
+        assertEquals(3, a2.negativeMarksLost)
+        assertEquals(36, a2.grossPositiveMarks)
+        assertEquals(33, a2.report.totalMarks) // 36 - 3
+        assertEquals(-7, a2.comparison.deltaMarksVsPrev)
+        assertTrue((a2.comparison.deltaScorePctVsPrev ?: 0.0) < -10.0)
+        assertEquals(100, a2.subjects.sumOf { it.studySharePct })
+        assertEquals(2, a2.comparison.trend.size) // m1 and m2 only, NOT m3 or adv1
+
+        val chem2 = a2.subjects.first { it.subject == JeeSubject.CHEMISTRY }
+        assertEquals(PriorityLevel.HIGH, chem2.priority)
+        assertEquals(JeeSubject.CHEMISTRY, a2.subjects.first().subject)
+        assertEquals(3, chem2.negativeMarksLost)
+        assertTrue((chem2.deltaPctVsPrev ?: 0.0) < -50.0)
+        assertTrue(chem2.priorityShift == PriorityShift.INCREASED || chem2.previousPriority == PriorityLevel.HIGH)
+
+        // Check pacing insight triggered (120s wrong vs 45s correct >= +30s).
+        assertTrue(a2.insights.any { it.title.contains("Time trap", ignoreCase = true) })
+
+        // Verify Mock 1 (Phy 100%, Chem 100%, Math 75%) -> Mock 2 (Chem drops to 0%) strictly raises Chem priority.
+        val clean1 = makeAttempt(
+            id = "c1", title = "Clean 1", exam = JeeExam.MAIN, tsMs = 100L,
+            phyResults = listOf(true, true, true, true),
+            chemResults = listOf(true, true, true, true),
+            mathResults = listOf(true, true, true, null),
+        )
+        val clean2 = makeAttempt(
+            id = "c2", title = "Clean 2", exam = JeeExam.MAIN, tsMs = 200L,
+            phyResults = listOf(true, true, true, true),
+            chemResults = listOf(false, false, false, false),
+            mathResults = listOf(true, true, true, true),
+        )
+        val ac2 = MockExamAnalytics.analyze(clean2, listOf(clean2, clean1))
+        val chemRaise = ac2.subjects.first { it.subject == JeeSubject.CHEMISTRY }
+        assertEquals(PriorityLevel.LOW, chemRaise.previousPriority)
+        assertEquals(PriorityLevel.HIGH, chemRaise.priority)
+        assertEquals(PriorityShift.INCREASED, chemRaise.priorityShift)
+        assertTrue(ac2.raisedPriorities.any { it.subject == JeeSubject.CHEMISTRY })
+
+        // Mock 3 is a new personal best (100%) and eases Chemistry priority back down.
+        val a3 = MockExamAnalytics.analyze(m3, history)
+        assertTrue(a3.comparison.isNewBest)
+        assertEquals(2, a3.comparison.priorCount)
+        assertEquals(1, a3.comparison.streakImproving)
+        assertEquals(PriorityShift.DECREASED, a3.subjects.first { it.subject == JeeSubject.CHEMISTRY }.priorityShift)
+
+        // Latest priority plan picks Mock 3 for JEE Main and Adv 1 for JEE Advanced.
+        val mainPlan = MockExamAnalytics.computeLatestPriorityPlan(JeeExam.MAIN, history)
+        assertNotNull(mainPlan)
+        assertEquals("Mock 3", mainPlan!!.basedOnTitle)
+        assertEquals(3, mainPlan.mockCount)
+        assertEquals(100, mainPlan.subjects.sumOf { it.studySharePct })
+
+        val advPlan = MockExamAnalytics.computeLatestPriorityPlan(JeeExam.ADVANCED, history)
+        assertNotNull(advPlan)
+        assertEquals(1, advPlan!!.mockCount)
+        assertEquals(PriorityLevel.HIGH, advPlan.subjects.single().priority)
+    }
+
+    @Test
+    fun accuracyParityAndSingleSubjectIntermediateMock() {
+        // Partial credit on JEE Advanced multi-correct must report identical accuracy in report & subject bucket.
+        val partialQ = MockQuestion(
+            number = 1,
+            subject = JeeSubject.PHYSICS,
+            sectionIndex = 0,
+            sectionCode = "2",
+            sectionTitle = "Multi",
+            kind = QuestionKind.MULTI_MCQ,
+            maxAttemptInSection = 4,
+            marking = MarkingScheme(4, -1, 0, partial = true),
+            id = "pm1",
+            url = "https://questions.examside.com/past-years/jee/question/pm1",
+            chapterSlug = "rotational-motion",
+            chapterTitle = "Rotational Motion",
+            examLabel = "JEE Advanced 2026 Paper 1",
+            year = 2026,
+            answerKey = AnswerKey.Options(setOf("A", "B", "C")),
+            visited = true,
+            response = UserResponse(setOf("A")), // +1 partial
+            spentSeconds = 90,
+        )
+        val att = MockAttempt(
+            attemptId = "p1", title = "Adv Multi", exam = JeeExam.ADVANCED,
+            patternId = ExamPatterns.JEE_ADV_2026_P1.id, patternTitle = "Adv",
+            createdAtMs = 1L, submittedAtMs = 2L, durationSeconds = 600, remainingSeconds = 100,
+            hideMetaDuringTest = true, phase = AttemptPhase.SUBMITTED, currentIndex = 0,
+            questions = listOf(partialQ),
+        )
+        val rep = MockExamEngine.evaluate(att)
+        assertEquals(50.0, rep.accuracyPct!!, 0.01)
+        assertEquals(rep.accuracyPct!!, rep.bySubject.single().accuracyPct!!, 0.01)
+
+        // Expanded answer-key phrasing & zero-attempt safety.
+        assertEquals(
+            AnswerKey.Options(setOf("B")),
+            MockExamParser.parseAnswerKey("Hence, (B) is correct.", QuestionKind.SINGLE_MCQ),
+        )
+        assertEquals(
+            AnswerKey.Options(setOf("A", "C")),
+            MockExamParser.parseAnswerKey("Therefore, (A) and (C) are the correct options.", QuestionKind.MULTI_MCQ),
+        )
+        assertEquals(
+            AnswerKey.Options(setOf("D")),
+            MockExamParser.parseAnswerKey("Option (D) is the correct option.", QuestionKind.SINGLE_MCQ),
+        )
+        // Running attempt serialized & decoded must remain structurally valid and keep timing.
+        val running = att.copy(phase = AttemptPhase.RUNNING, submittedAtMs = null)
+        val decodedRunning = MockExamParser.decodeAttempt(MockExamParser.encodeAttempt(running))
+        assertNotNull(decodedRunning)
+        assertEquals(AttemptPhase.PAUSED, decodedRunning!!.phase)
+
+        // Zero attempts: must not divide by zero.
+        val empty = makeAttempt(
+            id = "e1", title = "Empty", exam = JeeExam.MAIN, tsMs = 50L,
+            phyResults = listOf(null, null), chemResults = emptyList(), mathResults = emptyList(),
+        )
+        val ae = MockExamAnalytics.analyze(empty, emptyList())
+        assertEquals(0, ae.avgSecondsPerAttempt)
+        assertNull(ae.report.accuracyPct)
+        assertEquals(0.0, ae.attemptRatePct, 0.01)
+        assertEquals(100, ae.subjects.sumOf { it.studySharePct })
+    }
 }
+

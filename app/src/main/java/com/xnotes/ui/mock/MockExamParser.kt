@@ -39,7 +39,8 @@ object MockExamParser {
         RegexOption.IGNORE_CASE,
     )
     private val OPT_PAREN_RE = Regex("""\(([A-D])\)""")
-    private val OPT_SINGLE_TRAILING_RE = Regex("""\boption\s*\(?([A-D])\)?\s*(?:is\s*correct|only)?\s*\.?\s*$""", RegexOption.IGNORE_CASE)
+    private val OPT_SINGLE_TRAILING_RE = Regex("""\boption\s*\(?([A-D])\)?\s*(?:is\s*(?:the\s*)?correct(?:\s*option)?|only)?\s*\.?\s*$""", RegexOption.IGNORE_CASE)
+    private val OPT_IS_CORRECT_RE = Regex("""(?:hence|therefore|thus|so)?,?\s*(?:options?\s*)?\(([A-D])\)(?:\s*(?:,|and|&)\s*\(([A-D])\))*\s*(?:is|are)\s*(?:the\s*)?correct""", RegexOption.IGNORE_CASE)
     private val OPT_TOKEN_LIST_RE = Regex("""^(?:\s*(?:options?|only|and|,|&|\(|\)|\b[A-D]\b)\s*)+$""")
     private val OPT_LETTER_RE = Regex("""\b([A-D])\b""")
 
@@ -307,6 +308,10 @@ object MockExamParser {
             val tail = m.groupValues[1].trim()
             val extracted = extractLettersFromClause(tail)
             if (extracted.isNotEmpty()) return extracted
+        }
+        OPT_IS_CORRECT_RE.findAll(text).lastOrNull()?.let { m ->
+            val parens = OPT_PAREN_RE.findAll(m.value).map { it.groupValues[1].uppercase(Locale.US) }.toSet()
+            if (parens.isNotEmpty()) return parens
         }
         OPT_SINGLE_TRAILING_RE.find(text)?.let { m ->
             return setOf(m.groupValues[1].uppercase(Locale.US))

@@ -2,6 +2,25 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.2.0] - 2026-12-15
+
+### Added
+- **JEE Main & Advanced Mock Tests (powered by ExamSIDE)** — Full CBT-style mock test section under **Backstage → Study → Mock Tests** covering all 95 JEE Main and 79 JEE Advanced syllabus chapters. Only the public chapter directory and seeded paper links are bundled; questions, diagrams, and explanations load live from `questions.examside.com` on your device with a 24-hour index cache.
+  - **5 verified official patterns:** JEE Main 2025/2026 Paper 1 (75 Q / 300 M), JEE Main Legacy (90 Q, attempt 75 / 300 M with 5-of-10 Section B cap), JEE Advanced 2026 Paper 1 & Paper 2 (48 Q & 54 Q / 180 M, updated `−1` wrong on multi-correct), and JEE Advanced 2025 Paper 1 (51 Q / 180 M, `−2` wrong on multi-correct).
+  - **Flexible test modes:** Full-syllabus smart mock (recent-first, unseen-only, balanced, or 2026 weightage-biased), custom chapter picker (with reduced/out-of-syllabus tags and optional custom question counts/timer), and **Past Paper Mode** (full shifts & papers from ExamSIDE).
+  - **Spoiler-free Exam Mode & Rough Sheet:** Hides answers, explanations, and promo banners until submit, paired with native `(A)–(D)` / numeric keypad controls, a 5-state NTA question palette, countdown timer, auto-pause/resume across app switches, and a docked **Rough Sheet** split view alongside your notes.
+- **Post-Mock Analytics, Answer Key & Adaptive Subject Priorities** — Three-tab post-submission review screen (`Analysis`, `Answer Key`, `Solutions`):
+  - **Overall analysis:** Performance band, positive vs negative-marking loss breakdown, accuracy & attempt rate, time-per-question pacing (including right vs wrong time-trap alerts), and actionable insights after every mock.
+  - **Comparison with previous mocks:** Chronological delta vs previous mock, prior average, personal best detection, visual score-trend bar chart, and a recent-mocks table per exam.
+  - **Adaptive subject priorities:** Ranks Physics, Chemistry, and Mathematics with a 100% revision-time split, highlights **↑ Priority increased** alerts whenever a subject slips compared to your previous mock, lists weak chapters, and launches a targeted drill in one tap (also surfaced in Builder and History).
+  - **Answer Key & Solutions:** Scannable, filterable Answer Key table with batch key loading for all questions (including skipped ones), plus tap-to-jump into live ExamSIDE explanations with Previous/Next navigation, night-invert toggle, and 1-tap manual override.
+- **Spotify earbud & wearable controls** — Wired a framework `MediaSession` and `MediaStyle` playback notification with transport actions (`Previous`, `Play/Pause`, `Next`, `Stop`) so Bluetooth earbuds, headphones, lock-screen controls, and wearables can control the built-in Spotify Web Player.
+- **Unit tests** — Added `MockExamTest` (official patterns, syllabus catalog, parser/answer-key heuristics, section caps, JEE Advanced partial marking, assembly, serialization round-trip, analytics, comparison, and adaptive priority shifts) and expanded `SpotifyUrlTest` for `MediaSession` helpers.
+
+### Fixed
+- Unified `AttemptReport.accuracyPct` with per-subject `BucketStats.accuracyPct` on JEE Advanced partial-credit questions.
+- Persisted background-fetched answer keys into attempt history even if you navigate back to the Hub before loading completes, avoided rewriting `history.json` on every solution navigation step, allowed verified ExamSIDE server redirects inside Exam Mode, deferred initial `WebView` loading out of `AndroidView.factory`, reset `WebView` alpha/visibility/transforms on reparenting, hardened `Numerical` card isolation, and removed the last non-null assertion (`!!`) in `MockExamEngine`.
+
 ## [1.1.0] - 2026-12-16
 
 ### Added
