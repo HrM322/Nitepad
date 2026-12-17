@@ -26,7 +26,8 @@ permissions:
   contents: read
 
 env:
-  GRADLE_OPTS_CI: "-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+  GRADLE_OPTS_CI: "-Xmx3584m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+  KOTLIN_DAEMON_OPTS_CI: "-Xmx4096m -Dfile.encoding=UTF-8"
   PUBLIC_CERT_SHA256: "4297ebd20ea95d3a82cb4dd0231a3d4dc8ba74de380f503c260c465a551e2d4c"
 
 jobs:
@@ -71,8 +72,9 @@ jobs:
             :app:processNotepadSpotifyReleaseResources
             :app:processNotepadNospotifyReleaseResources
           )
-          if ! ./gradlew "${TASKS[@]}" --no-daemon --console=plain \
-              "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}" 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"; then
+          if ! ./gradlew "${TASKS[@]}" --no-daemon --console=plain --max-workers=1 \
+              "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}" \
+              "-Dkotlin.daemon.jvmargs=${KOTLIN_DAEMON_OPTS_CI}" 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"; then
             python3 - "$RUNNER_TEMP/gradle-test.log" <<'PY'
           import re, sys
           lines = open(sys.argv[1], errors="replace").read().splitlines()
