@@ -925,6 +925,7 @@ internal fun MockAnswerKeyTab(
                         val keyText = q.answerKey?.display() ?: when (q.manualOverride) {
                             ManualOverride.CORRECT -> "Marked ✓"
                             ManualOverride.WRONG -> "Marked ✗"
+                            ManualOverride.SKIP -> "Skipped"
                             ManualOverride.NONE -> "Open →"
                         }
                         Text(

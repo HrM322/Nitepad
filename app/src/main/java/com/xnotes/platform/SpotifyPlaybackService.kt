@@ -273,9 +273,6 @@ class SpotifyPlaybackService : Service() {
                 .addAction(action(ACTION_NEXT, R.drawable.ic_media_next, R.string.spotify_action_next))
                 .addAction(action(ACTION_STOP, R.drawable.ic_media_stop, R.string.recording_stop))
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                builder.setSilent(true)
-            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             }

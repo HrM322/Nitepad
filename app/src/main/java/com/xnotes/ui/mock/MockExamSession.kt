@@ -172,6 +172,7 @@ class MockExamSession(context: Context) {
     private var bgArgb = 0xFF000000.toInt()
     private var nightInvertInitialized = false
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var timerJob: Job? = null
     private var buildJob: Job? = null
     private var refreshKeysJob: Job? = null
@@ -995,7 +996,7 @@ class MockExamSession(context: Context) {
         wv.alpha = if (questionReady && questionError == null) 1f else 0f
         wv.onResume()
         val token = ++hostToken
-        main.post {
+        mainHandler.post {
             if (hostToken != token || webView !== wv) return@post
             currentAttempt?.let { a ->
                 if ((a.phase == AttemptPhase.RUNNING || a.phase == AttemptPhase.SUBMITTED) && a.questions.isNotEmpty()) {
@@ -1407,6 +1408,7 @@ class MockExamSession(context: Context) {
         buildJob?.cancel()
         refreshKeysJob?.cancel()
         revealJob?.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
         currentAttempt?.takeIf { it.phase == AttemptPhase.RUNNING || it.phase == AttemptPhase.PAUSED }?.let { a ->
             val paused = if (a.phase == AttemptPhase.RUNNING) a.copy(phase = AttemptPhase.PAUSED) else a
             runCatching { activeFile.writeText(MockExamParser.encodeAttempt(paused).toString()) }
