@@ -232,7 +232,8 @@ private fun RowScope.AboutButton(icon: ImageVector, label: String, onClick: () -
 private fun copyVersion(ctx: Context, version: String) {
     runCatching {
         val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clip.setPrimaryClip(ClipData.newPlainText("Nitepad version", "Nitepad $version"))
+        val appName = ctx.getString(R.string.app_name)
+    clip.setPrimaryClip(ClipData.newPlainText("$appName version", "$appName $version"))
         Toast.makeText(ctx, ctx.getString(R.string.version_copied), Toast.LENGTH_SHORT).show()
     }
 }

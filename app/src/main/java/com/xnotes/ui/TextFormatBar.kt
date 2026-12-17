@@ -113,6 +113,12 @@ fun TextFormatBar(editor: Editor) {
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (editor.flowHasSelection && editor.flowSelectedSearchText() != null) {
+                BarIcon(com.xnotes.ui.icons.XnotesIcons.search, stringResource(R.string.quick_search)) {
+                    editor.flowQuickSearch()
+                }
+                BarDivider()
+            }
             BarIcon(Icons.Outlined.CheckBox, stringResource(R.string.checkbox_item), active = para?.list == ListKind.CHECK, enabled = !inCell) {
                 editor.flowToggleList(ListKind.CHECK)
             }

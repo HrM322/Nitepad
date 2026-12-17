@@ -1,18 +1,23 @@
 package com.xnotes.ui.mock
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -123,7 +128,7 @@ internal fun MockExamPane(
                 onClose = onClose,
             )
             attempt.phase == AttemptPhase.INSTRUCTIONS -> {
-                BackHandler(enabled = handleBack) { session.closeCurrentAttemptToHub() }
+                BackHandler(enabled = handleBack) { session.discardResumable() }
                 MockInstructionsScreen(
                     attempt = attempt,
                     compactPane = compactPane,
@@ -241,7 +246,7 @@ private fun MockHubScreen(
             MockSegmented(
                 options = listOf(
                     HubTab.BUILDER to stringResource(R.string.mock_tab_new),
-                    HubTab.HISTORY to if (session.history.isEmpty()) stringResource(R.string.mock_tab_history)
+                    HubTab.HISTORY to if (session.history.isEmpty() || compactPane) stringResource(R.string.mock_tab_history)
                     else "${stringResource(R.string.mock_tab_history)} (${session.history.size})",
                 ),
                 selected = tab,
@@ -391,12 +396,13 @@ private fun MockBuilderTab(
                     MockSegmented(
                         options = listOf(
                             MockSourceMode.FULL_SYLLABUS to if (narrow) "Full" else stringResource(R.string.mock_mode_full),
-                            MockSourceMode.CUSTOM_CHAPTERS to "Chapters",
+                            MockSourceMode.CUSTOM_CHAPTERS to if (narrow) "Chapters" else stringResource(R.string.mock_mode_chapters),
                             MockSourceMode.PAST_PAPER to if (narrow) "Papers" else stringResource(R.string.mock_mode_papers),
                         ),
                         selected = cfg.mode,
                         onSelect = { mode -> session.selectExamAndMode(cfg.exam, mode) },
                         fillWidth = true,
+                        prominent = true,
                     )
                 }
 
@@ -474,30 +480,36 @@ private fun MockBuilderTab(
                                     val cap = if (s.maxAttempt < s.count) " (any ${s.maxAttempt})" else ""
                                     "${s.code}: ${s.count} ${s.kind.shortLabel}$cap (${s.marking.compactSummary()})"
                                 }
+                                val rowBg by animateColorAsState(
+                                    targetValue = if (sel) c.rowTint else Color.Transparent,
+                                    animationSpec = tween(150),
+                                    label = "patBg",
+                                )
+                                val barColor by animateColorAsState(
+                                    targetValue = if (sel) c.accent else Color.Transparent,
+                                    animationSpec = tween(150),
+                                    label = "patBar",
+                                )
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .background(if (sel) c.rowTint else Color.Transparent)
+                                        .height(IntrinsicSize.Min)
+                                        .background(rowBg)
+                                        .semantics { this.selected = sel }
                                         .clickable(role = Role.RadioButton) {
                                             session.updateConfig { it.copy(pattern = p) }
                                         }
-                                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                                    verticalAlignment = Alignment.Top,
+                                        .padding(start = 10.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Box(
                                         Modifier
-                                            .padding(top = 2.dp)
-                                            .size(18.dp)
+                                            .width(3.dp)
+                                            .fillMaxHeight()
                                             .clip(CircleShape)
-                                            .background(if (sel) c.accent else Color.Transparent)
-                                            .border(1.5.dp, if (sel) c.accent else c.borderStrong, CircleShape),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (sel) {
-                                            Icon(XnotesIcons.check, null, tint = c.onAccent, modifier = Modifier.size(11.dp))
-                                        }
-                                    }
+                                            .background(barColor),
+                                    )
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Row(
                                             Modifier.fillMaxWidth(),
@@ -508,11 +520,23 @@ private fun MockBuilderTab(
                                                 p.title,
                                                 color = c.ink,
                                                 fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
                                                 modifier = Modifier.weight(1f),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                            if (!narrow) {
+                                                Text(
+                                                    "${p.totalQuestions} Q · ${p.totalMarks} M · ${p.durationMinutes} min",
+                                                    color = c.inkMuted,
+                                                    fontSize = 12.sp,
+                                                )
+                                            }
+                                            if (sel) {
+                                                Icon(XnotesIcons.check, null, tint = c.accent, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                        if (narrow) {
                                             Text(
                                                 "${p.totalQuestions} Q · ${p.totalMarks} M · ${p.durationMinutes} min",
                                                 color = c.inkMuted,
@@ -749,8 +773,7 @@ private fun ExamSwitcher(
         Modifier
             .fillMaxWidth()
             .clip(outer)
-            .background(c.surface)
-            .border(1.dp, c.border, outer)
+            .background(c.track.copy(alpha = if (c.isDark) 0.78f else 0.68f))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -758,30 +781,71 @@ private fun ExamSwitcher(
             val active = exam == selected
             val isMain = exam == JeeExam.MAIN
             val meta = if (isMain) "75 Q · 300 M · 180 min" else "48 Q · 180 M · 180 min"
-            Column(
+            val bg by animateColorAsState(
+                targetValue = if (active) c.selBg else Color.Transparent,
+                animationSpec = tween(160),
+                label = "examBg",
+            )
+            val titleColor by animateColorAsState(
+                targetValue = if (active) c.selFg else c.ink,
+                animationSpec = tween(150),
+                label = "examFg",
+            )
+            val metaColor by animateColorAsState(
+                targetValue = if (active) c.selFg.copy(alpha = 0.80f) else c.inkMuted,
+                animationSpec = tween(150),
+                label = "examMeta",
+            )
+            Row(
                 modifier = Modifier
                     .weight(1f)
+                    .height(IntrinsicSize.Min)
                     .clip(inner)
-                    .background(if (active) c.selBg else Color.Transparent)
-                    .then(if (active && c.isDark) Modifier.border(1.dp, c.selBorder, inner) else Modifier)
+                    .background(bg)
                     .semantics { this.selected = active }
-                    .clickable(role = Role.RadioButton) { onSelect(exam) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.RadioButton,
+                    ) { onSelect(exam) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = exam.label,
-                    color = if (active) c.selFg else c.ink,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-                Text(
-                    text = meta,
-                    color = if (active) c.selFg.copy(alpha = 0.78f) else c.inkMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                )
+                if (c.isDark) {
+                    Box(
+                        Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(if (active) c.accent else Color.Transparent),
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = exam.label,
+                        color = titleColor,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = meta,
+                        color = metaColor,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (active) {
+                    Icon(
+                        XnotesIcons.check,
+                        contentDescription = null,
+                        tint = if (c.isDark) c.accent else c.selFg,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
     }
@@ -809,9 +873,22 @@ private fun CustomCountsEditor(
                     )
                 }
             }
-            MockChip("Quick", false) { if (isAdv) applyPreset(3, 2, 2, 0) else applyPreset(8, 0, 2, 0) }
-            MockChip("Half", false) { if (isAdv) applyPreset(2, 2, 3, 1) else applyPreset(10, 0, 3, 0) }
-            MockChip("Chapter drill", false) { if (isAdv) applyPreset(5, 4, 5, 2) else applyPreset(20, 0, 5, 0) }
+            fun matchesPreset(s: Int, mu: Int, n: Int, ma: Int): Boolean =
+                cfg.customSinglePerSubject == s &&
+                    cfg.customNumericalPerSubject == n &&
+                    (!isAdv || (cfg.customMultiPerSubject == mu && cfg.customMatchPerSubject == ma))
+            val qPreset = if (isAdv) intArrayOf(3, 2, 2, 0) else intArrayOf(8, 0, 2, 0)
+            val hPreset = if (isAdv) intArrayOf(2, 2, 3, 1) else intArrayOf(10, 0, 3, 0)
+            val fPreset = if (isAdv) intArrayOf(5, 4, 5, 2) else intArrayOf(20, 0, 5, 0)
+            MockChip("Quick", matchesPreset(qPreset[0], qPreset[1], qPreset[2], qPreset[3])) {
+                applyPreset(qPreset[0], qPreset[1], qPreset[2], qPreset[3])
+            }
+            MockChip("Half", matchesPreset(hPreset[0], hPreset[1], hPreset[2], hPreset[3])) {
+                applyPreset(hPreset[0], hPreset[1], hPreset[2], hPreset[3])
+            }
+            MockChip("Chapter drill", matchesPreset(fPreset[0], fPreset[1], fPreset[2], fPreset[3])) {
+                applyPreset(fPreset[0], fPreset[1], fPreset[2], fPreset[3])
+            }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StepperTile("Single MCQ / subj", cfg.customSinglePerSubject, 0..60, 1) { v ->
@@ -889,11 +966,21 @@ private fun StepperTile(label: String, value: Int, range: IntRange, step: Int, o
 private fun ChapterPickerSection(session: MockExamSession, twoColumns: Boolean) {
     val c = mockColors()
     val cfg = session.config
-    var activeSubject by remember(cfg.exam) { mutableStateOf(JeeSubject.PHYSICS) }
+    val allForExam = remember(cfg.exam) { MockSyllabus.chaptersFor(cfg.exam) }
+    var activeSubject by remember(cfg.exam) {
+        mutableStateOf(
+            session.focusSubjectHint
+                ?: allForExam.firstOrNull { it.key in cfg.selectedChapterKeys }?.subject
+                ?: JeeSubject.PHYSICS,
+        )
+    }
+    LaunchedEffect(session.focusSubjectHint) {
+        val hint = session.focusSubjectHint ?: return@LaunchedEffect
+        activeSubject = hint
+        session.clearFocusSubjectHint()
+    }
     var query by remember(cfg.exam) { mutableStateOf("") }
     var showDeleted by remember(cfg.exam) { mutableStateOf(false) }
-
-    val allForExam = remember(cfg.exam) { MockSyllabus.chaptersFor(cfg.exam) }
     val forSubject = remember(allForExam, activeSubject) { allForExam.filter { it.subject == activeSubject } }
     val filtered = remember(forSubject, query, showDeleted) {
         val q = query.trim().lowercase(Locale.US)
@@ -1014,22 +1101,24 @@ private fun ChapterPickerSection(session: MockExamSession, twoColumns: Boolean) 
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text(
-                                    if (allUnitChecked) "Clear unit" else "Select all (${list.size})",
-                                    color = c.accent,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .clickable {
-                                            session.updateConfig { cur ->
-                                                val next = if (allUnitChecked) cur.selectedChapterKeys - unitKeys
-                                                else cur.selectedChapterKeys + unitKeys
-                                                cur.copy(selectedChapterKeys = next)
+                                if (unitKeys.isNotEmpty()) {
+                                    Text(
+                                        if (allUnitChecked) "Clear unit" else "Select all (${unitKeys.size})",
+                                        color = c.accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier
+                                            .clip(MaterialTheme.shapes.extraSmall)
+                                            .clickable {
+                                                session.updateConfig { cur ->
+                                                    val next = if (allUnitChecked) cur.selectedChapterKeys - unitKeys
+                                                    else cur.selectedChapterKeys + unitKeys
+                                                    cur.copy(selectedChapterKeys = next)
+                                                }
                                             }
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                )
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
                             for (row in list.chunked(cols)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1037,22 +1126,39 @@ private fun ChapterPickerSection(session: MockExamSession, twoColumns: Boolean) 
                                         val checked = ch.key in cfg.selectedChapterKeys
                                         val rowShape = MaterialTheme.shapes.small
                                         val checkShape = MaterialTheme.shapes.extraSmall
+                                        val cardBg by animateColorAsState(
+                                            targetValue = if (checked) c.selBg.copy(alpha = if (c.isDark) 0.55f else 0.14f) else c.surfaceSubtle,
+                                            animationSpec = tween(140),
+                                            label = "chBg",
+                                        )
                                         Row(
                                             Modifier
                                                 .weight(1f)
+                                                .height(IntrinsicSize.Min)
                                                 .clip(rowShape)
-                                                .background(if (checked) c.rowTint else Color.Transparent)
-                                                .border(1.dp, if (checked) c.selBorder else c.borderSubtle, rowShape)
-                                                .clickable(role = Role.Checkbox) {
+                                                .background(cardBg)
+                                                .semantics { this.selected = checked }
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    role = Role.Checkbox,
+                                                ) {
                                                     session.updateConfig { cur ->
                                                         val next = if (checked) cur.selectedChapterKeys - ch.key else cur.selectedChapterKeys + ch.key
                                                         cur.copy(selectedChapterKeys = next)
                                                     }
                                                 }
-                                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                                                .padding(start = 7.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(9.dp),
                                         ) {
+                                            Box(
+                                                Modifier
+                                                    .width(3.dp)
+                                                    .fillMaxHeight()
+                                                    .clip(CircleShape)
+                                                    .background(if (checked) c.accent else Color.Transparent),
+                                            )
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text(
                                                     ch.title,
@@ -1088,8 +1194,7 @@ private fun ChapterPickerSection(session: MockExamSession, twoColumns: Boolean) 
                                                 Modifier
                                                     .size(18.dp)
                                                     .clip(checkShape)
-                                                    .background(if (checked) c.accent else Color.Transparent)
-                                                    .border(1.5.dp, if (checked) c.accent else c.borderStrong, checkShape),
+                                                    .background(if (checked) c.accent else c.track),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 if (checked) Icon(XnotesIcons.check, null, tint = c.onAccent, modifier = Modifier.size(12.dp))
@@ -1156,6 +1261,14 @@ private fun PastPaperPickerSection(session: MockExamSession) {
             }
         }
         MockCard(padding = 0.dp) {
+            if (visible.isEmpty()) {
+                Text(
+                    stringResource(R.string.mock_no_papers_match),
+                    color = c.inkMuted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
+                )
+            }
             visible.forEachIndexed { idx, paper ->
                 if (idx > 0) HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(horizontal = 16.dp))
                 val enabled = session.buildProgress == null

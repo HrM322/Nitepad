@@ -41,8 +41,8 @@ android {
         applicationId = "com.nitepad"
         minSdk = 26
         targetSdk = 36
-        versionCode = 80
-        versionName = "1.2.1"
+        versionCode = 81
+        versionName = "1.2.2"
         if (!splitApks) {
             ndk {
                 abiFilters += supportedAbis
@@ -150,8 +150,16 @@ android {
         buildConfig = true
     }
 
-    flavorDimensions += "edition"
+    flavorDimensions += listOf("brand", "edition")
     productFlavors {
+        create("nitepad") {
+            dimension = "brand"
+            isDefault = true
+        }
+        create("notepad") {
+            dimension = "brand"
+            applicationIdSuffix = ".notepad"
+        }
         create("spotify") {
             dimension = "edition"
             isDefault = true

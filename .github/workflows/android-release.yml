@@ -57,17 +57,28 @@ jobs:
           echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
 
-      - name: Run JVM unit tests & compile Release Kotlin (both editions)
+      - name: Run JVM unit tests & verify Kotlin, resources & manifests (all 4 variants)
         run: |
           set -o pipefail
-          if ! ./gradlew :app:testSpotifyDebugUnitTest :app:compileSpotifyReleaseKotlin :app:compileNospotifyReleaseKotlin --no-daemon --console=plain \
+          TASKS=(
+            :app:testNitepadSpotifyDebugUnitTest
+            :app:compileNitepadSpotifyReleaseKotlin
+            :app:compileNitepadNospotifyReleaseKotlin
+            :app:compileNotepadSpotifyReleaseKotlin
+            :app:compileNotepadNospotifyReleaseKotlin
+            :app:processNitepadSpotifyReleaseResources
+            :app:processNitepadNospotifyReleaseResources
+            :app:processNotepadSpotifyReleaseResources
+            :app:processNotepadNospotifyReleaseResources
+          )
+          if ! ./gradlew "${TASKS[@]}" --no-daemon --console=plain \
               "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}" 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"; then
             python3 - "$RUNNER_TEMP/gradle-test.log" <<'PY'
           import re, sys
           lines = open(sys.argv[1], errors="replace").read().splitlines()
           picked = []
           for idx, line in enumerate(lines):
-              if re.search(r'^(e: |> Task .* FAILED|.*FAILED$|.*AssertionError|Caused by:|FAILURE:)', line):
+              if re.search(r'^(e: |> Task .* FAILED|.*FAILED$|.*AssertionError|Caused by:|FAILURE:|ERROR:)', line):
                   picked.append(line.strip())
               elif line.strip() == "* What went wrong:":
                   picked.extend(l.strip() for l in lines[idx:idx+6] if l.strip())
@@ -84,6 +95,32 @@ jobs:
             exit 1
           fi
 
+      - name: Verify merged manifests across all 4 variants
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          NS = "{http://schemas.android.com/apk/res/android}"
+          expected = [
+              ("nitepadSpotifyRelease", "com.nitepad", True),
+              ("nitepadNospotifyRelease", "com.nitepad", False),
+              ("notepadSpotifyRelease", "com.nitepad.notepad", True),
+              ("notepadNospotifyRelease", "com.nitepad.notepad", False),
+          ]
+          for variant, pkg, has_spotify in expected:
+              hits = glob.glob(f"app/build/intermediates/merged_manifests/{variant}/**/AndroidManifest.xml", recursive=True)
+              assert hits, f"Missing merged manifest for {variant}"
+              root = ET.parse(hits[0]).getroot()
+              got_pkg = root.attrib.get("package")
+              assert got_pkg == pkg, f"{variant}: package={got_pkg} expected={pkg}"
+              raw = open(hits[0], encoding="utf-8").read()
+              assert f'android:authorities="{pkg}.fileprovider"' in raw, f"{variant}: missing fileprovider authority"
+              assert f'android:authorities="{pkg}.documents"' in raw, f"{variant}: missing documents authority"
+              assert ("SpotifyPlaybackService" in raw) == has_spotify, f"{variant}: SpotifyPlaybackService mismatch (expected={has_spotify})"
+              assert ("FOREGROUND_SERVICE_MEDIA_PLAYBACK" in raw) == has_spotify, f"{variant}: MEDIA_PLAYBACK mismatch"
+              assert "android.intent.action.WEB_SEARCH" in raw, f"{variant}: missing WEB_SEARCH query"
+              print(f"::notice::Manifest OK: {variant} -> {pkg} (spotify={has_spotify})")
+          PY
+
       - name: Read app version
         id: ver
         run: |
@@ -98,7 +135,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: unit-test-report
-          path: app/build/reports/tests/testSpotifyDebugUnitTest/
+          path: app/build/reports/tests/testNitepadSpotifyDebugUnitTest/
           if-no-files-found: ignore
     outputs:
       version_name: ${{ steps.ver.outputs.name }}
@@ -127,10 +164,10 @@ jobs:
       - name: Run Android Lint (debug) & summarize
         run: |
           set +e
-          ./gradlew :app:lintSpotifyDebug --no-daemon --console=plain \
+          ./gradlew :app:lintNitepadSpotifyDebug --no-daemon --console=plain \
             "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}" 2>&1 | tee "$RUNNER_TEMP/lint.log"
           RC=${PIPESTATUS[0]}
-          REPORT=$(find app/build/reports -name 'lint-results-spotifyDebug.xml' 2>/dev/null | head -n 1 || true)
+          REPORT=$(find app/build/reports -name 'lint-results-nitepadSpotifyDebug.xml' 2>/dev/null | head -n 1 || true)
           if [ -n "$REPORT" ] && [ -f "$REPORT" ]; then
             python3 - "$REPORT" "$RC" <<'PY' || echo "::warning::Lint report summary failed"
           import html, re, sys, xml.etree.ElementTree as ET
@@ -166,7 +203,7 @@ jobs:
           fi
 
   build-apk:
-    name: Build & verify release APKs (${{ matrix.edition }})
+    name: Build & verify release APKs (${{ matrix.brand }}-${{ matrix.edition }})
     needs: test
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -174,6 +211,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        brand: [nitepad, notepad]
         edition: [spotify, nospotify]
     steps:
       - uses: actions/checkout@v7
@@ -218,12 +256,11 @@ jobs:
       - name: Assemble release APKs (per-ABI + universal, ART baseline profile)
         run: |
           set -o pipefail
+          BRAND="${{ matrix.brand }}"
           EDITION="${{ matrix.edition }}"
-          if [ "$EDITION" = "spotify" ]; then
-            TASK=":app:assembleSpotifyRelease"
-          else
-            TASK=":app:assembleNospotifyRelease"
-          fi
+          BRAND_CAP="${BRAND^}"
+          EDITION_CAP="${EDITION^}"
+          TASK=":app:assemble${BRAND_CAP}${EDITION_CAP}Release"
           ARGS=(
             --no-daemon --console=plain
             "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}"
@@ -261,27 +298,41 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           chmod +x tools/verify-apk.sh
+          BRAND="${{ matrix.brand }}"
           EDITION="${{ matrix.edition }}"
+          EDITION_CAP="${EDITION^}"
+          VARIANT="${BRAND}${EDITION_CAP}"
           V="${{ needs.test.outputs.version_name }}"
           C="${{ needs.test.outputs.version_code }}"
           MODE="${{ steps.signing.outputs.mode }}"
-          OUT="app/build/outputs/apk/${EDITION}/release"
+          OUT="app/build/outputs/apk/${VARIANT}/release"
           ls -lh "$OUT/"
-          echo "$MODE" > dist/.signing-mode
+          echo "$MODE" > "dist/.signing-mode-${BRAND}-${EDITION}"
+
+          if [ "$BRAND" = "notepad" ]; then
+            PKG="com.nitepad.notepad"
+            LABEL="Notepad"
+          else
+            PKG="com.nitepad"
+            LABEL="Nitepad"
+          fi
 
           for ABI in arm64-v8a armeabi-v7a x86_64 universal; do
-            SRC="$OUT/app-${EDITION}-${ABI}-release.apk"
-            if [ ! -f "$SRC" ] && [ -f "$OUT/app-${ABI}-${EDITION}-release.apk" ]; then
-              SRC="$OUT/app-${ABI}-${EDITION}-release.apk"
+            SRC="$OUT/app-${BRAND}-${EDITION}-${ABI}-release.apk"
+            if [ ! -f "$SRC" ] && [ -f "$OUT/app-${ABI}-${BRAND}-${EDITION}-release.apk" ]; then
+              SRC="$OUT/app-${ABI}-${BRAND}-${EDITION}-release.apk"
             fi
-            DST="dist/nitepad-${V}-${EDITION}-${ABI}.apk"
-            [ -f "$SRC" ] || { echo "::error::Missing $SRC (found: $(ls "$OUT"))"; exit 1; }
+            if [ ! -f "$SRC" ]; then
+              SRC=$(find "$OUT" -maxdepth 1 -name "*${ABI}*.apk" | head -n 1 || true)
+            fi
+            DST="dist/${BRAND}-${V}-${EDITION}-${ABI}.apk"
+            [ -n "$SRC" ] && [ -f "$SRC" ] || { echo "::error::Missing APK for ${ABI} under $OUT (found: $(ls "$OUT"))"; exit 1; }
             cp "$SRC" "$DST"
             EXP_ABIS="$ABI"
             [ "$ABI" = "universal" ] && EXP_ABIS="arm64-v8a,armeabi-v7a,x86_64"
             VARGS=(
-              --package com.nitepad
-              --label Nitepad
+              --package "$PKG"
+              --label "$LABEL"
               --version-code "$C"
               --abis "$EXP_ABIS"
               --signed
@@ -306,7 +357,7 @@ jobs:
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: apk-release-${{ matrix.edition }}
+          name: apk-release-${{ matrix.brand }}-${{ matrix.edition }}
           path: dist/
           include-hidden-files: true
 
@@ -330,11 +381,12 @@ jobs:
       - name: Generate checksums & combined artifact
         run: |
           set -euo pipefail
-          MODE=$(cat dist/.signing-mode 2>/dev/null || echo "public")
+          MODE_FILE=$(find dist -maxdepth 1 -name '.signing-mode-*' | head -n 1 || true)
+          MODE=$([ -n "$MODE_FILE" ] && cat "$MODE_FILE" || echo "public")
           echo "SIGNING_MODE=$MODE" >> "$GITHUB_ENV"
-          rm -f dist/.signing-mode
+          rm -f dist/.signing-mode*
           COUNT=$(find dist -maxdepth 1 -name '*.apk' | wc -l | tr -d ' ')
-          [ "$COUNT" -eq 8 ] || { echo "::error::Expected 8 APKs (4 spotify + 4 nospotify), got $COUNT"; ls -la dist; exit 1; }
+          [ "$COUNT" -eq 16 ] || { echo "::error::Expected 16 APKs (4 variants x 4 ABIs), got $COUNT"; ls -la dist; exit 1; }
           (cd dist && LC_ALL=C sha256sum *.apk > SHA256SUMS.txt)
           ls -lh dist/
           cat dist/SHA256SUMS.txt
@@ -362,20 +414,22 @@ jobs:
             cat > "$out" <<EOF
           ## Nitepad ${TAG} (versionCode ${C})
 
-          Nitepad now ships in **two editions**. Both include handwriting notes, the infinite canvas, PDF annotation/export, ExamSIDE, and JEE Mock Tests.
+          Nitepad ships in **four verified variants**: **Nitepad** and **Notepad** (renamed to \`Notepad\` with a golden-yellow adaptive notepad default launcher icon), each **With Spotify** or **Without Spotify**. All four share identical handwriting notes, infinite canvas, PDF annotation/export, Quick Search, ExamSIDE, and JEE Mock Tests.
 
-          ### Editions & Downloads
+          ### Variants & Downloads
 
-          | Edition | What's different | Most phones & tablets (64-bit ARM, recommended) | All devices (universal) | Older 32-bit ARM | Chromebooks / x86_64 |
+          | Variant | Package ID | Most phones & tablets (64-bit ARM, recommended) | All devices (universal) | Older 32-bit ARM | Chromebooks / x86_64 |
           | --- | --- | --- | --- | --- | --- |
-          | **With Spotify** (\`spotify\`) | Includes the built-in Spotify Web Player, background playback service, and earbud/lock-screen media controls. | \`nitepad-${V}-spotify-arm64-v8a.apk\` | \`nitepad-${V}-spotify-universal.apk\` | \`nitepad-${V}-spotify-armeabi-v7a.apk\` | \`nitepad-${V}-spotify-x86_64.apk\` |
-          | **Without Spotify** (\`nospotify\`) | Removes Spotify completely (no Spotify UI entries, no \`SpotifyPlaybackService\`, and no \`FOREGROUND_SERVICE_MEDIA_PLAYBACK\` or \`WAKE_LOCK\` permissions). | \`nitepad-${V}-nospotify-arm64-v8a.apk\` | \`nitepad-${V}-nospotify-universal.apk\` | \`nitepad-${V}-nospotify-armeabi-v7a.apk\` | \`nitepad-${V}-nospotify-x86_64.apk\` |
+          | **Nitepad · With Spotify** | \`com.nitepad\` | \`nitepad-${V}-spotify-arm64-v8a.apk\` | \`nitepad-${V}-spotify-universal.apk\` | \`nitepad-${V}-spotify-armeabi-v7a.apk\` | \`nitepad-${V}-spotify-x86_64.apk\` |
+          | **Nitepad · Without Spotify** | \`com.nitepad\` | \`nitepad-${V}-nospotify-arm64-v8a.apk\` | \`nitepad-${V}-nospotify-universal.apk\` | \`nitepad-${V}-nospotify-armeabi-v7a.apk\` | \`nitepad-${V}-nospotify-x86_64.apk\` |
+          | **Notepad · With Spotify** | \`com.nitepad.notepad\` | \`notepad-${V}-spotify-arm64-v8a.apk\` | \`notepad-${V}-spotify-universal.apk\` | \`notepad-${V}-spotify-armeabi-v7a.apk\` | \`notepad-${V}-spotify-x86_64.apk\` |
+          | **Notepad · Without Spotify** | \`com.nitepad.notepad\` | \`notepad-${V}-nospotify-arm64-v8a.apk\` | \`notepad-${V}-nospotify-universal.apk\` | \`notepad-${V}-nospotify-armeabi-v7a.apk\` | \`notepad-${V}-nospotify-x86_64.apk\` |
 
-          Checksums for all 8 APKs are in \`SHA256SUMS.txt\`.
+          Checksums for all 16 APKs are in \`SHA256SUMS.txt\`.
 
-          - **Package ID:** \`com.nitepad\` (same for both editions, Android 8.0+ / API 26–36)
-          - **Switching editions:** Because both editions share \`com.nitepad\`, the same \`versionCode\`, and the same signing key, you can switch between them in place without losing notes or settings. They cannot be installed side by side.
-          - **Upgrading:** Installs directly over \`v1.0.0\` and \`v1.1.0\` (and the removed \`v1.2.0\` build). If you are coming from an early \`v0.9.13\` / \`v0.9.15\` preview, back up your notes first and uninstall the preview after copying them over.
+          - **Requirements:** Android 8.0+ (API 26–36).
+          - **Side-by-side & switching:** **Nitepad** (\`com.nitepad\`) and **Notepad** (\`com.nitepad.notepad\`) can be installed side by side. Within each brand, the **With Spotify** and **Without Spotify** builds share the same package ID, \`versionCode\`, and signing key so you can switch between them in place without losing notes or settings.
+          - **Without Spotify:** Removes Spotify UI entries, \`SpotifyPlaybackService\`, and the \`FOREGROUND_SERVICE_MEDIA_PLAYBACK\` and \`WAKE_LOCK\` permissions.
           EOF
 
             if [ "$SIGNING_MODE" = "private" ]; then
@@ -393,20 +447,13 @@ jobs:
             cat >> "$out" <<EOF
 
           ### What's in ${TAG}
-          - **Two editions (With Spotify / Without Spotify):** Separate verified APK builds with identical notes, PDF, ExamSIDE, and Mock Test features.
-          - **JEE Main & Advanced Mock Tests (replaces removed \`v1.2.0\`):**
-            - Fixed the crash, out-of-memory, and hang during mock test generation by moving HTML scanning to a linear-time streaming parser, replacing full-page WebView DOM dumps with compact extractors, lowering concurrent chapter fetches, blocking unnecessary loader assets, and guarding background tasks.
-            - Added **Difficulty** selection (**Normal (JEE)**, **Easy**, **Medium**, **Hard**) for full-syllabus and chapter-wise mocks, plus a difficulty-wise accuracy card in the Analysis tab.
-            - Updated the Mock Tests screens (hub, chapter picker, CBT runner, instructions, history, and review) to match ExamSIDE's cleaner card layout in light and dark themes.
-            - Includes all 5 JEE patterns (Main 2025/2026 & Legacy 5-of-10, Advanced 2026 P1/P2 & 2025 P1), spoiler-free Exam Mode, 5-state NTA palette, docked Rough Sheet, and post-mock Analysis / Answer Key / Solutions review.
-          - **Useful everyday additions:**
-            - **Retry wrong** button on the mock review screen to launch a quick drill using only the questions you missed.
-            - **Share report** button in the mock review bar to export a plain-text scorecard (with score, subject/difficulty breakdown, weak chapters, and wrong-question links) — you can share it to another app or right back into a Nitepad note.
-            - **Keep screen awake** automatically while a mock test timer is actively running.
-            - **ExamSIDE text size & saved preferences:** Adjust text size (70%–150%) from ExamSIDE's \`⋮\` menu; both text size and invert-page-colours are now remembered across restarts.
-            - **Spotify menu & icon cleanup:** Removed the "Music" badge from the sidebar item and replaced the headphones icon with the Spotify logo (including in the playback notification).
-            - **Spotify media controls:** Framework \`MediaSession\` and \`MediaStyle\` notification so earbuds, headphones, lock-screen controls, and wearables can play/pause and skip tracks.
-            - **About screen:** Shows the installed edition (\`With Spotify\` / \`No Spotify\`) and credits upstream xnotes.
+          - **Four build variants (Nitepad & Notepad × With / Without Spotify):** Added the **Notepad** brand flavor (\`Notepad\` app name and an original golden-yellow adaptive notepad default launcher icon with themed monochrome layer) alongside **Nitepad**, each with and without Spotify.
+          - **Quick Search on selected text:** Select typed text on a note, inside a text box, on a labeled shape/connector (note or infinite canvas), or in a PDF to tap **Quick search** and search directly in your default browser.
+          - **Mock Tests redesign & authentic JEE Main full mock:**
+            - Replaced white selection outline rings and hollow radio/checkbox borders with borderless tonal/accent fills, a smoothly gliding segmented-control pill, leading accent bars, solid accent MCQ pills, and a clean bottom indicator under the active palette tile across Light, Dark, and OLED themes.
+            - Restored full 75-question / 180-minute JEE Main full mocks (20 MCQ + 5 numerical per subject) with reserve-chapter backfill.
+            - Fixed \`INSTRUCTIONS\` system Back handling, narrow-screen night-invert access, dark-mode contrast on tinted review buttons (\`Mark right\` / \`Mark wrong\`), deleted-chapter counts in unit \`Select all\`, active custom-count preset highlights, subject-drill tab targeting, empty past-paper state, and removed unused strings and dead code.
+          - **Documentation & metadata:** Refreshed README and feature guides, and scrubbed personal-name attribution from tracked metadata.
 
           Full details are in [\`CHANGELOG.md\`](https://github.com/HrM322/Nitepad/blob/main/CHANGELOG.md).
           EOF

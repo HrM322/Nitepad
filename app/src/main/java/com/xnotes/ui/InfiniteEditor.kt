@@ -896,6 +896,13 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         view.publish()
     }
 
+    override var selectedEditingText by mutableStateOf<String?>(null)
+        private set
+
+    override fun updateEditingSelection(text: String?) {
+        selectedEditingText = text
+    }
+
     override fun updateEditingText(text: String) {
         val shape = editingLabel ?: return
         shape.label = shape.label?.withText(text)
@@ -940,6 +947,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         shape.labelHidden = false
         editingLabel = null
         labelBefore = null
+        selectedEditingText = null
         editingField = null
         textBar = null
         document.itemChanged(shape)
@@ -958,6 +966,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val l = shape?.label
         val r = shape?.labelFrame()
         if (shape == null || l == null || r == null) {
+            selectedEditingText = null
             editingField = null
             textBar = null
             return
@@ -1857,6 +1866,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
 
     override fun selectedAudio(): com.xnotes.core.model.AudioItem? = selection.items.singleOrNull() as? com.xnotes.core.model.AudioItem
 
+    override fun selectedSearchText(): String? = extractSearchableText(selection.items)
+
     override fun playSelectedAudio() {
         val item = selectedAudio() ?: return
         val s = AudioPlayback.session
@@ -2255,6 +2266,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         editingLabel?.labelHidden = false
         editingLabel = null
         labelBefore = null
+        selectedEditingText = null
         editingField = null
         textBar = null
         document.listener = null

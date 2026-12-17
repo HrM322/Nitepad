@@ -1,8 +1,14 @@
 package com.xnotes.ui.mock
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -20,12 +27,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -33,11 +50,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.nested
 import com.xnotes.ui.theme.toComposeColor
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Design tokens for Mock Tests derived directly from Nitepad's active [LocalPalette] so every
@@ -64,7 +84,6 @@ internal data class MockPalette(
     val onAccent: Color,
     val selBg: Color,
     val selFg: Color,
-    val selBorder: Color,
     val rowTint: Color,
     val positive: Color,
     val warning: Color,
@@ -107,8 +126,7 @@ internal fun mockColors(): MockPalette {
         onAccent = p.onAccent.toComposeColor(),
         selBg = p.selectionBackground.toComposeColor(),
         selFg = p.selectionForeground.toComposeColor(),
-        selBorder = if (dark) accent.copy(alpha = 0.48f) else accent,
-        rowTint = accent.copy(alpha = if (dark) 0.09f else 0.05f),
+        rowTint = accent.copy(alpha = if (dark) 0.14f else 0.08f),
         positive = if (dark) Color(0xFF6DD58C) else Color(0xFF1B7A43),
         warning = if (dark) Color(0xFFE5B567) else Color(0xFF9A6700),
         danger = p.danger.toComposeColor(),
@@ -262,8 +280,9 @@ internal fun MockMetricStrip(
 }
 
 /**
- * Compact segmented control matching Nitepad's explorer view switcher and preferences chips:
- * recessed hairline container with the active item filled using [MockPalette.selBg].
+ * Borderless segmented control matching Nitepad's sliding tab-bar pill: a soft recessed track
+ * with a filled pill that glides smoothly to the active option, avoiding harsh outline rings
+ * and ripple flashes in dark and OLED themes.
  */
 @Composable
 internal fun <T> MockSegmented(
@@ -272,48 +291,122 @@ internal fun <T> MockSegmented(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     fillWidth: Boolean = false,
+    prominent: Boolean = false,
 ) {
     val c = mockColors()
+    val density = LocalDensity.current
     val outer = MaterialTheme.shapes.small
-    val inner = outer.nested(2.dp, LocalDensity.current)
-    Row(
+    val inner = outer.nested(3.dp, density)
+    val activeIndex = options.indexOfFirst { it.first == selected }
+    val xs = remember(options.size) { FloatArray(options.size) }
+    val ws = remember(options.size) { FloatArray(options.size) }
+    var targetX by remember(options.size) { mutableFloatStateOf(0f) }
+    var targetW by remember(options.size) { mutableFloatStateOf(0f) }
+    var hasSnapped by remember(options.size) { mutableStateOf(false) }
+    val pillX = remember(options.size) { Animatable(0f) }
+    val pillW = remember(options.size) { Animatable(0f) }
+
+    SideEffect {
+        if (activeIndex in ws.indices && ws[activeIndex] > 0f) {
+            targetX = xs[activeIndex]
+            targetW = ws[activeIndex]
+        }
+    }
+
+    LaunchedEffect(activeIndex, targetX, targetW) {
+        if (targetW <= 0f) return@LaunchedEffect
+        if (!hasSnapped) {
+            pillX.snapTo(targetX)
+            pillW.snapTo(targetW)
+            hasSnapped = true
+        } else {
+            val spec = spring<Float>(
+                stiffness = Spring.StiffnessMediumLow,
+                dampingRatio = Spring.DampingRatioNoBouncy,
+            )
+            launch { pillX.animateTo(targetX, spec) }
+            launch { pillW.animateTo(targetW, spec) }
+        }
+    }
+
+    val pillColor by animateColorAsState(
+        targetValue = if (prominent) c.accent else c.selBg,
+        animationSpec = tween(160),
+        label = "segPill",
+    )
+    val activeFg = if (prominent) c.onAccent else c.selFg
+
+    Box(
         modifier = modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
             .clip(outer)
-            .background(c.surfaceSubtle)
-            .border(1.dp, c.border, outer)
-            .padding(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(c.track.copy(alpha = if (c.isDark) 0.78f else 0.68f))
+            .padding(3.dp),
     ) {
-        for ((value, label) in options) {
-            val active = value == selected
-            Box(
-                modifier = Modifier
-                    .then(if (fillWidth) Modifier.weight(1f) else Modifier)
-                    .heightIn(min = 30.dp)
-                    .clip(inner)
-                    .background(if (active) c.selBg else Color.Transparent)
-                    .then(if (active && c.isDark) Modifier.border(1.dp, c.selBorder, inner) else Modifier)
-                    .semantics { this.selected = active }
-                    .clickable(role = Role.Tab) { onSelect(value) }
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = if (active) c.selFg else c.inkMuted,
-                    fontSize = 12.5.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
+        if (activeIndex >= 0 && hasSnapped && pillW.value > 0f) {
+            Box(Modifier.matchParentSize()) {
+                Box(
+                    Modifier
+                        .offset { IntOffset(pillX.value.roundToInt(), 0) }
+                        .width(with(density) { pillW.value.toDp() })
+                        .fillMaxHeight()
+                        .clip(inner)
+                        .background(pillColor),
                 )
+            }
+        }
+        Row(
+            modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEachIndexed { idx, (value, label) ->
+                val active = idx == activeIndex
+                val textColor by animateColorAsState(
+                    targetValue = if (active) activeFg else c.inkMuted,
+                    animationSpec = tween(150),
+                    label = "segFg",
+                )
+                Box(
+                    modifier = Modifier
+                        .then(if (fillWidth) Modifier.weight(1f) else Modifier)
+                        .heightIn(min = 32.dp)
+                        .clip(inner)
+                        .then(if (active && !hasSnapped) Modifier.background(pillColor) else Modifier)
+                        .onGloballyPositioned { coords ->
+                            val x = coords.positionInParent().x
+                            val w = coords.size.width.toFloat()
+                            xs[idx] = x
+                            ws[idx] = w
+                            if (idx == activeIndex) {
+                                targetX = x
+                                targetW = w
+                            }
+                        }
+                        .semantics { this.selected = active }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab,
+                        ) { onSelect(value) }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = textColor,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
 }
 
-/** Filter / choice chip matching Nitepad's `PreferencesPane` chips. */
+/** Borderless-when-selected filter / choice chip matching Nitepad's tonal selection fill. */
 @Composable
 internal fun MockChip(
     label: String,
@@ -323,20 +416,35 @@ internal fun MockChip(
 ) {
     val c = mockColors()
     val shape = MaterialTheme.shapes.small
+    val bg by animateColorAsState(
+        targetValue = if (selected) c.selBg else c.chipFill,
+        animationSpec = tween(140),
+        label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) c.selFg else c.ink,
+        animationSpec = tween(140),
+        label = "chipFg",
+    )
     Box(
         modifier = modifier
             .heightIn(min = 32.dp)
             .clip(shape)
-            .background(if (selected) c.selBg else c.chipFill)
-            .border(1.dp, if (selected) c.selBorder else c.border, shape)
+            .background(bg)
+            .then(if (!selected) Modifier.border(1.dp, c.borderSubtle, shape) else Modifier)
             .semantics { this.selected = selected }
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (selected) c.selFg else c.ink,
+            color = fg,
             fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
@@ -362,12 +470,13 @@ internal fun MockButton(
     val shape = MaterialTheme.shapes.small
     val fill = if (primary) (tint ?: c.accent) else Color.Transparent
     val fg = when {
-        primary -> if (tint != null) Color.White else c.onAccent
+        primary && tint != null -> if (tint.luminance() > 0.45f) Color(0xFF0E1410) else Color.White
+        primary -> c.onAccent
         tint != null -> tint
         else -> c.ink
     }
     val border = when {
-        primary -> fill
+        primary -> Color.Transparent
         tint != null -> tint.copy(alpha = 0.45f)
         else -> c.borderStrong
     }
@@ -376,7 +485,10 @@ internal fun MockButton(
             .heightIn(min = if (compact) 34.dp else 38.dp)
             .clip(shape)
             .background(if (enabled) fill else fill.copy(alpha = 0.35f))
-            .border(1.dp, if (enabled) border else border.copy(alpha = 0.3f), shape)
+            .then(
+                if (!primary) Modifier.border(1.dp, if (enabled) border else border.copy(alpha = 0.3f), shape)
+                else Modifier
+            )
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = horizontalPadding, vertical = if (compact) 6.dp else 8.dp),
         contentAlignment = Alignment.Center,

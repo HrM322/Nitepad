@@ -1368,7 +1368,10 @@ private fun EditorScreen(
         val importCodeTheme = { importCodeThemeLauncher.launch(arrayOf("*/*")) }
         val importFont = { importFontLauncher.launch(arrayOf("*/*")) }
         val backup = { export: Boolean ->
-            if (export) exportSettingsLauncher.launch("nitepad-settings-${java.time.LocalDate.now()}.zip")
+            if (export) {
+                val slug = getString(R.string.app_name).lowercase(java.util.Locale.US)
+                exportSettingsLauncher.launch("$slug-settings-${java.time.LocalDate.now()}.zip")
+            }
             else importSettingsLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
         }
         val editorVisible = !tabs.home && (editor.noteOpen || editor.secondary?.noteOpen == true)

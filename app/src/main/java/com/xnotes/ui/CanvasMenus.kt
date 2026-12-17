@@ -79,6 +79,9 @@ interface SelectionMenuHost : SwatchHost {
     /** The text box selected on its own, which the bar offers to open and to frame. */
     fun selectedTextBox(): com.xnotes.core.model.TextItem? = null
 
+    /** Normalized typed text in the current selection for Quick Search, or null when none. */
+    fun selectedSearchText(): String? = null
+
     /** Open [selectedTextBox] for typing, arming the Text box tool. */
     fun editSelectedTextBox() {}
 
@@ -201,11 +204,13 @@ fun SelectionMenu(
     var boxStyleOpen by remember { mutableStateOf(false) }
     var renamingAudio by remember { mutableStateOf<com.xnotes.core.model.AudioItem?>(null) }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     val audio = host.selectedAudio()
     val crops = host.canCropSelection()
     val textBox = host.selectedTextBox()
+    val searchText = host.selectedSearchText()
     val barHeightPx = with(density) { 48.dp.toPx() }
-    val barWidthPx = with(density) { ((6 + (if (audio != null) 1 else 0) + (if (crops) 1 else 0) + (if (textBox != null) 2 else 0)) * 46 + 8).dp.toPx() }
+    val barWidthPx = with(density) { ((6 + (if (audio != null) 1 else 0) + (if (crops) 1 else 0) + (if (textBox != null) 2 else 0) + (if (searchText != null) 1 else 0)) * 46 + 8).dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
     val centerX = ((rect.left + rect.right) / 2.0).toFloat()
     val xPx = (centerX - barWidthPx / 2f).coerceAtLeast(with(density) { 8.dp.toPx() })
@@ -235,6 +240,12 @@ fun SelectionMenu(
                 Box {
                     ActionIcon(XnotesIcons.palette, stringResource(R.string.box_style)) { boxStyleOpen = true }
                     if (boxStyleOpen) BoxStylePopup(host) { boxStyleOpen = false }
+                }
+            }
+            if (searchText != null) {
+                ActionIcon(XnotesIcons.search, stringResource(R.string.quick_search)) {
+                    com.xnotes.platform.openQuickWebSearch(context, searchText)
+                    host.dismissSelectionMenu()
                 }
             }
             ActionIcon(XnotesIcons.trash, stringResource(R.string.delete), shortcut = Keys.DELETE) { host.deleteSelection() }
@@ -631,15 +642,17 @@ fun LongPressMenu(host: LongPressMenuHost, onInsertImageAt: (com.xnotes.core.geo
  */
 @Composable
 fun FlowEditMenu(editor: Editor) {
+    editor.flowSelTick
     val rect = editor.flowContextMenu ?: return
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val hasClip = editor.clipboardHasText()
     val hasSelection = editor.flowHasSelection
+    val hasSearchText = hasSelection && editor.flowSelectedSearchText() != null
     var pasteOpen by remember { mutableStateOf(false) }
 
     val barHeightPx = with(density) { 48.dp.toPx() }
-    val barWidthPx = with(density) { (4 * 46 + 8).dp.toPx() }
+    val barWidthPx = with(density) { ((4 + if (hasSearchText) 1 else 0) * 46 + 8).dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
     // When pushed below the selection, also clear the teardrop handles hanging there.
     val handleClearance = with(density) { (2 * com.xnotes.canvas.TextHandles.RADIUS_DP).dp.toPx() }
@@ -664,6 +677,11 @@ fun FlowEditMenu(editor: Editor) {
             }
             ActionIcon(XnotesIcons.copy, stringResource(R.string.copy), enabled = hasSelection, shortcut = Keys.COPY) {
                 editor.flowCopy(); editor.dismissFlowContextMenu()
+            }
+            if (hasSearchText) {
+                ActionIcon(XnotesIcons.search, stringResource(R.string.quick_search)) {
+                    editor.flowQuickSearch(); editor.dismissFlowContextMenu()
+                }
             }
             Box {
                 ActionIcon(XnotesIcons.paste, stringResource(R.string.paste), enabled = hasClip) { pasteOpen = true }
@@ -706,7 +724,7 @@ fun PdfSelectionMenu(editor: Editor) {
     val marks = if (editor.readOnly) emptyList() else PDF_MARKS
 
     val barHeightPx = with(density) { 48.dp.toPx() }
-    val barWidthPx = with(density) { ((1 + marks.size + if (actions.isEmpty()) 0 else 1) * 46 + 8).dp.toPx() }
+    val barWidthPx = with(density) { ((2 + marks.size + if (actions.isEmpty()) 0 else 1) * 46 + 8).dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
     val margin = with(density) { 8.dp.toPx() }
     // When pushed below the selection, also clear the teardrop handles hanging there.
@@ -728,6 +746,7 @@ fun PdfSelectionMenu(editor: Editor) {
                 .padding(horizontal = BAR_END),
         ) {
             ActionIcon(XnotesIcons.copy, stringResource(R.string.copy), shortcut = Keys.COPY) { editor.copyPdfText() }
+            ActionIcon(XnotesIcons.search, stringResource(R.string.quick_search)) { editor.quickSearchPdfText() }
             for ((type, icon, label) in marks) {
                 ActionIcon(icon, stringResource(label)) { editor.markPdfSelection(type) }
             }
@@ -956,4 +975,20 @@ fun FlowTableMenu(editor: Editor) {
             ActionIcon(Icons.Outlined.GridOff, stringResource(R.string.delete_table)) { editor.tableDelete(table) }
         }
     }
+}
+
+/** Collects typed text from selected text boxes and shape/connector labels for Quick Search. */
+internal fun extractSearchableText(items: Iterable<com.xnotes.core.model.CanvasItem>): String? {
+    val parts = buildList {
+        for (item in items) {
+            val raw = when (item) {
+                is com.xnotes.core.model.TextItem -> item.flow.plainText()
+                is com.xnotes.core.model.ShapeItem -> item.label?.text
+                is com.xnotes.core.model.ConnectorItem -> item.label?.text
+                else -> null
+            }
+            if (!raw.isNullOrBlank()) add(raw)
+        }
+    }
+    return if (parts.isEmpty()) null else com.xnotes.platform.normalizeSearchQuery(parts.joinToString(" "))
 }

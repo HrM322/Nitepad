@@ -1124,8 +1124,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 tableMenu = null
             }
         },
-        onTextEditStart = { field -> editingField = field; refreshTextBar() },
-        onTextEditEnd = { editingField = null; refreshTextBar() },
+        onTextEditStart = { field -> selectedEditingText = null; editingField = field; refreshTextBar() },
+        onTextEditEnd = { selectedEditingText = null; editingField = null; refreshTextBar() },
         onSelectionMenu = { rect -> selectionMenu = rect },
         onScreenshotMenu = { rect -> screenshotMenu = rect },
         onContextMenu = { vp, content, locked -> contextMenu = ContextMenuTarget(vp.x, vp.y, content, locked) },
@@ -1566,6 +1566,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             val text = withContext(Dispatchers.IO) { sel.text { page -> pdfPages[page]?.let { src.text.get(it) } } }
             if (pdfSource === src) use(text)
         }
+    }
+
+    /** Opens the user's default browser searching the currently selected PDF text. */
+    fun quickSearchPdfText() {
+        withPdfSelectionText { text ->
+            com.xnotes.platform.openQuickWebSearch(appContext, text)
+        }
+        pdfText.clear()
     }
 
     /** Copies the PDF text selection, raw: the PDF's own order, line breaks and hyphens. */
@@ -3392,11 +3400,19 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         refreshTextBar()
     }
 
+    override var selectedEditingText by mutableStateOf<String?>(null)
+        private set
+
+    override fun updateEditingSelection(text: String?) {
+        selectedEditingText = text
+    }
+
     override fun updateEditingText(text: String) {
         controller.updateEditingText(text)
     }
 
     override fun commitText(text: String?) {
+        selectedEditingText = null
         controller.commitTextEdit(text, select = true)
     }
 
@@ -3456,6 +3472,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     override fun selectedTextBox(): TextItem? = if (hasSelection) controller.selectedItems().singleOrNull() as? TextItem else null
+
+    override fun selectedSearchText(): String? =
+        if (hasSelection) extractSearchableText(controller.selectedItems()) else null
 
     override fun editSelectedTextBox() {
         selectionMenu = null
@@ -10498,6 +10517,21 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun flowCut() = flowCopySelection(cut = true)
 
     fun flowCopy() = flowCopySelection(cut = false)
+
+    /** Normalized currently selected flow text for Quick Search, or null when empty/blank. */
+    fun flowSelectedSearchText(): String? {
+        val sel = flowText.selection.normalized()
+        if (sel.collapsed) return null
+        val flow = liveFlow
+        val text = CellIndex(flow.paragraphs).textOf(flow.paragraphs, sel)
+        return com.xnotes.platform.normalizeSearchQuery(text)
+    }
+
+    /** Opens the user's default browser searching the currently selected typed flow text. */
+    fun flowQuickSearch() {
+        val query = flowSelectedSearchText() ?: return
+        com.xnotes.platform.openQuickWebSearch(appContext, query)
+    }
 
     fun flowDeleteSelection() {
         val sel = flowText.selection.normalized()

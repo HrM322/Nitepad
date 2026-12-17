@@ -159,6 +159,13 @@ class MockExamSession(context: Context) {
     var config by mutableStateOf(MockConfig())
         private set
 
+    var focusSubjectHint by mutableStateOf<JeeSubject?>(null)
+        private set
+
+    fun clearFocusSubjectHint() {
+        focusSubjectHint = null
+    }
+
     /** The attempt currently open on screen (Instructions, Running, Paused, or Submitted review). */
     var currentAttempt by mutableStateOf<MockAttempt?>(null)
         private set
@@ -397,6 +404,7 @@ class MockExamSession(context: Context) {
                 .map { it.key }
                 .toSet()
         }
+        focusSubjectHint = subject
         focusWeakChapters(exam, chosen)
     }
 
@@ -1121,13 +1129,6 @@ class MockExamSession(context: Context) {
         if (a.questions.isEmpty()) return
         val prev = (a.currentIndex - 1 + a.questions.size) % a.questions.size
         jumpInternal(a, prev, saveDraft = true)
-    }
-
-    fun goNextWithoutSaving() {
-        val a = currentAttempt ?: return
-        if (a.questions.isEmpty()) return
-        val next = (a.currentIndex + 1) % a.questions.size
-        jumpInternal(a, next, saveDraft = true)
     }
 
     fun jumpTo(index: Int) {

@@ -621,6 +621,7 @@
     <string name="search_notes">Search notes</string>
     <string name="clear_search">Clear search</string>
     <string name="search">Search</string>
+    <string name="quick_search">Quick search</string>
     <string name="find_in_note">Find in note</string>
     <string name="match_case">Match case</string>
     <string name="whole_words">Whole words</string>
@@ -1392,7 +1393,6 @@
     <string name="mock_tests_badge">JEE</string>
     <string name="mock_tests_open_hint">Open JEE Main &amp; Advanced Mock Tests</string>
     <string name="mock_tests_browse_cta">Take JEE Mock Test</string>
-    <string name="mock_source_subtitle">Live PYQs from ExamSIDE.com · Main &amp; Advanced</string>
     <string name="mock_tab_new">New</string>
     <string name="mock_tab_history">History</string>
     <string name="mock_resume_title">Resume: %1$s</string>
@@ -1400,7 +1400,7 @@
     <string name="mock_pause">Pause</string>
     <string name="mock_discard">Discard</string>
     <string name="mock_mode_full">Full Syllabus</string>
-    <string name="mock_mode_chapters">Custom Chapters</string>
+    <string name="mock_mode_chapters">Chapter-wise</string>
     <string name="mock_mode_papers">Past Papers</string>
     <string name="mock_pattern_heading">Exam Pattern</string>
     <string name="mock_custom_counts_toggle">Customize question counts &amp; time</string>
@@ -1428,12 +1428,11 @@
     <string name="mock_include_deleted">Include deleted syllabus chapters</string>
     <string name="mock_include_deleted_hint">Off by default for the current NTA JEE Main syllabus</string>
     <string name="mock_attribution_note">Questions and solutions load live from questions.examside.com (powered by ExamGOAL). Independent project; unaffiliated with NTA, IITs, ExamSIDE, or ExamGOAL.</string>
-    <string name="mock_building_progress">Loading %1$s (%2$d/%3$d)…</string>
     <string name="mock_select_at_least_one">Pick at least one chapter above</string>
     <string name="mock_generate_cta">Generate Test</string>
     <string name="mock_pick_paper_footer">Choose any past paper above to launch it in CBT mode.</string>
     <string name="mock_papers_heading">%1$s Past Papers</string>
-    <string name="mock_papers_subtitle">Take real past-year papers with timer and solutions</string>
+    <string name="mock_no_papers_match">No past papers match this filter. Tap Refresh to reload the list.</string>
     <string name="mock_refresh_list">Refresh</string>
     <string name="mock_start_paper">Start</string>
     <string name="mock_history_empty_title">No completed mock tests yet</string>
@@ -1515,7 +1514,6 @@
     <string name="mock_pending_keys_banner">%1$d attempted question(s) need answer-key confirmation. Open Solutions to compare with ExamSIDE and mark.</string>
     <string name="mock_fetch_keys">Fetch keys</string>
     <string name="mock_review_now">Review</string>
-    <string name="mock_subject_breakdown">Subject-wise Breakdown</string>
     <string name="mock_section_breakdown">Section-wise Breakdown</string>
     <string name="mock_chapter_breakdown">Chapter-wise Breakdown (weakest first)</string>
     <string name="mock_practice_weak">Practice %1$d weak ch.</string>
@@ -1531,11 +1529,7 @@
     <string name="mock_err_no_questions">No matching objective PYQs were found for this selection.</string>
     <string name="mock_open_examside_btn">Open ExamSIDE</string>
     <string name="mock_retry">Try again</string>
-    <string name="mock_hero_eyebrow">JEE MOCK TESTS · EXAMSIDE</string>
-    <string name="mock_hero_title">Mock tests with real PYQs</string>
-    <string name="mock_hero_subtitle">Choose your exam and difficulty level, then practise full-syllabus mocks, chapter drills, or exact past papers.</string>
     <string name="mock_difficulty_heading">Difficulty level</string>
-    <string name="mock_difficulty_note">Estimated from question format, length, math density, and type because ExamSIDE does not publish official difficulty tags. Normal (JEE) uses a balanced real-exam mix.</string>
     <string name="mock_difficulty_breakdown">Difficulty-wise Accuracy</string>
     <string name="mock_paper_auto_detect_note">Question types and marking schemes update automatically from each past-paper question as it loads.</string>
     <string name="mock_section_cap_reached">Limit reached: attempt at most %1$d questions in %2$s. Clear another answer in this section first.</string>

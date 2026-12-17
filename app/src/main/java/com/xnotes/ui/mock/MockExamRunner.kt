@@ -2,12 +2,15 @@ package com.xnotes.ui.mock
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -341,6 +344,13 @@ internal fun MockRunnerScreen(
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                         )
+                        if (narrow) {
+                            ExplorerIcon(
+                                XnotesIcons.contrast,
+                                stringResource(R.string.mock_night_invert),
+                                tint = if (session.nightInvert) accent else null,
+                            ) { session.toggleNightInvert() }
+                        }
                         ExplorerIcon(XnotesIcons.rotateRight, stringResource(R.string.examside_retry)) {
                             session.reloadCurrentQuestion()
                         }
@@ -405,9 +415,11 @@ internal fun MockRunnerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val isLast = attempt.currentIndex >= attempt.questions.lastIndex
                         MockButton(
                             if (narrow) "Prev" else stringResource(R.string.mock_prev),
                             primary = false,
+                            enabled = attempt.questions.size > 1,
                             compact = true,
                             horizontalPadding = if (narrow) 10.dp else 14.dp,
                         ) { session.goPrevious() }
@@ -428,7 +440,7 @@ internal fun MockRunnerScreen(
                             horizontalPadding = if (narrow) 10.dp else 14.dp,
                         ) { session.markForReviewAndNext() }
                         MockButton(
-                            label = if (narrow) "Save" else stringResource(R.string.mock_save_next),
+                            label = if (narrow || isLast) "Save" else stringResource(R.string.mock_save_next),
                             primary = true,
                             compact = true,
                             horizontalPadding = if (narrow) 14.dp else 16.dp,
@@ -655,34 +667,48 @@ private fun ResponseInputBar(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (letter in OPTION_LETTERS) {
                     val checked = letter in draft.selectedOptions
-                    val indicatorShape = if (isMulti) MaterialTheme.shapes.extraSmall else CircleShape
+                    val optBg by animateColorAsState(
+                        targetValue = if (checked) c.accent else c.surfaceSubtle,
+                        animationSpec = tween(140),
+                        label = "optBg",
+                    )
+                    val optFg by animateColorAsState(
+                        targetValue = if (checked) c.onAccent else textCol,
+                        animationSpec = tween(140),
+                        label = "optFg",
+                    )
                     Row(
                         Modifier
                             .weight(1f)
                             .height(40.dp)
                             .clip(controlShape)
-                            .background(if (checked) c.selBg else c.surfaceSubtle)
-                            .border(1.dp, if (checked) c.selBorder else borderCol, controlShape)
-                            .clickable(role = if (isMulti) Role.Checkbox else Role.RadioButton) {
+                            .background(optBg)
+                            .then(if (!checked) Modifier.border(1.dp, c.borderSubtle, controlShape) else Modifier)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = if (isMulti) Role.Checkbox else Role.RadioButton,
+                            ) {
                                 onToggleOption(letter)
                             },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        Box(
-                            Modifier
-                                .size(15.dp)
-                                .clip(indicatorShape)
-                                .background(if (checked) c.accent else Color.Transparent)
-                                .border(1.5.dp, if (checked) c.accent else c.borderStrong, indicatorShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (checked) Icon(XnotesIcons.check, null, tint = c.onAccent, modifier = Modifier.size(10.dp))
+                        if (checked) {
+                            Icon(XnotesIcons.check, null, tint = optFg, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                        } else if (isMulti) {
+                            Box(
+                                Modifier
+                                    .size(13.dp)
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(c.track),
+                            )
+                            Spacer(Modifier.width(6.dp))
                         }
-                        Spacer(Modifier.width(7.dp))
                         Text(
                             letter,
-                            color = if (checked) c.selFg else textCol,
+                            color = optFg,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -840,32 +866,52 @@ private fun PaletteBadgeTile(
         PaletteState.NOT_ANSWERED -> NtaNotAnsweredShape
         PaletteState.NOT_VISITED -> MaterialTheme.shapes.extraSmall
     }
-    val borderColor = when {
-        active -> c.ink
-        state == PaletteState.NOT_VISITED -> c.borderStrong
-        else -> Color.Transparent
+    val borderColor = if (state == PaletteState.NOT_VISITED) c.border else Color.Transparent
+    val tile: @Composable () -> Unit = {
+        Box(
+            Modifier
+                .size(size)
+                .clip(shape)
+                .background(if (active && state == PaletteState.NOT_VISITED) c.selBg else bg)
+                .then(if (!active && borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, shape) else Modifier)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                color = if (active && state == PaletteState.NOT_VISITED) c.selFg else fg,
+                fontSize = if (size >= 34.dp) 12.5.sp else 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (state == PaletteState.ANSWERED_AND_MARKED) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .size(if (size >= 34.dp) 9.dp else 7.dp)
+                        .clip(CircleShape)
+                        .background(c.badgeMarkedDot)
+                        .border(1.dp, c.badgeMarked, CircleShape),
+                )
+            }
+        }
     }
-    Box(
-        Modifier
-            .size(size)
-            .clip(shape)
-            .background(bg)
-            .then(if (borderColor != Color.Transparent) Modifier.border(if (active) 2.dp else 1.dp, borderColor, shape) else Modifier)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = fg, fontSize = if (size >= 34.dp) 12.5.sp else 10.5.sp, fontWeight = FontWeight.SemiBold)
-        if (state == PaletteState.ANSWERED_AND_MARKED) {
+    if (onClick != null) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            tile()
             Box(
                 Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(2.dp)
-                    .size(if (size >= 34.dp) 9.dp else 7.dp)
+                    .width(if (active) 16.dp else 0.dp)
+                    .height(3.dp)
                     .clip(CircleShape)
-                    .background(c.badgeMarkedDot)
-                    .border(1.dp, Color.White, CircleShape),
+                    .background(if (active) c.accent else Color.Transparent),
             )
         }
+    } else {
+        tile()
     }
 }
 
@@ -1140,14 +1186,17 @@ internal fun MockReviewScreen(
                             Modifier
                                 .size(32.dp)
                                 .clip(numShape)
-                                .background(if (active) c.selBg else col.copy(alpha = if (c.isDark) 0.14f else 0.10f))
-                                .border(if (active) 1.5.dp else 1.dp, if (active) c.selBorder else col.copy(alpha = 0.40f), numShape)
-                                .clickable { reviewIndex = qs.index },
+                                .background(if (active) c.accent else col.copy(alpha = if (c.isDark) 0.16f else 0.10f))
+                                .then(if (!active) Modifier.border(1.dp, col.copy(alpha = 0.32f), numShape) else Modifier)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { reviewIndex = qs.index },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 qs.question.number.toString(),
-                                color = if (active) c.selFg else col,
+                                color = if (active) c.onAccent else col,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )

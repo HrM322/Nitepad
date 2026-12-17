@@ -101,17 +101,19 @@ You need JDK 17, Android SDK (`compileSdk 36`, `build-tools 35.0.0`, `platform-t
 git clone https://github.com/HrM322/Nitepad.git
 cd Nitepad
 
-# Run unit tests and compile release Kotlin for both editions
-./gradlew :app:testSpotifyDebugUnitTest :app:compileSpotifyReleaseKotlin :app:compileNospotifyReleaseKotlin
+# Run unit tests and compile release Kotlin for all four variants (Nitepad & Notepad × Spotify / No Spotify)
+./gradlew :app:testNitepadSpotifyDebugUnitTest \
+  :app:compileNitepadSpotifyReleaseKotlin :app:compileNitepadNospotifyReleaseKotlin \
+  :app:compileNotepadSpotifyReleaseKotlin :app:compileNotepadNospotifyReleaseKotlin
 
-# Build release APKs (with Spotify)
-./gradlew :app:assembleSpotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
+# Build release APKs for Nitepad (with and without Spotify)
+./gradlew :app:assembleNitepadSpotifyRelease :app:assembleNitepadNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
-# Build release APKs (without Spotify)
-./gradlew :app:assembleNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
+# Build release APKs for Notepad (with and without Spotify)
+./gradlew :app:assembleNotepadSpotifyRelease :app:assembleNotepadNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
 # Single unsigned universal APK (matches F-Droid)
-./gradlew :app:assembleNospotifyRelease
+./gradlew :app:assembleNitepadNospotifyRelease
 ```
 
 For private signing (`keystore.properties` or `KEYSTORE_*` secrets) and `tools/verify-apk.sh`, see [docs/building.md](docs/building.md).
