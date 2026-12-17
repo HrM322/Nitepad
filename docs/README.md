@@ -1,20 +1,20 @@
-# Nitepad Documentation
+# Documentation
 
-| Document | Contents |
-| --- | --- |
-| [**Building, Signing & Verification**](building.md) | Local build commands, ABI splits, ART profiles, signing secrets, `verify-apk.sh`, and install troubleshooting |
-| [**Spotify Guide**](spotify.md) | Embedded Made For You player, account login, background playback, OEM battery settings, and security boundaries |
-| [**ExamSIDE Guide**](examside.md) | Built-in PYQ browser, split-screen workflow, night invert, and PDF import |
-| [**Architecture**](architecture.md) | System diagram, repository layout, packages, foreground services, native layer, and CI pipeline |
-| [**Changelog**](../CHANGELOG.md) | Version-by-version release history |
-| [**Privacy Policy**](../PRIVACY.md) | Local-first guarantee, network usage, cookies, and Android permissions |
-| [**Security Policy**](../SECURITY.md) | Vulnerability reporting and signing-key trust boundaries |
-| [**Contributing**](../CONTRIBUTING.md) | Branch/PR conventions, commit style, and testing |
-| [**Signing Keys**](../app/signing/README.md) | Public fallback keystore fingerprint vs. private release keystore |
-| [**Build Tools**](../tools/README.md) | `verify-apk.sh` and vendored PDFium sync scripts |
+- [Building, signing, and verification](building.md) — local commands, flavors, ABI splits, ART baseline profiles, signing setup, and `tools/verify-apk.sh`
+- [ExamSIDE integration](examside.md) — PYQ browser, domain allowlist, split-screen, and PDF import
+- [JEE Mock Tests](mock-tests.md) — CBT patterns, difficulty levels, offline/caching behavior, and review analytics
+- [Spotify Web Player](spotify.md) — login flow, background playback, media controls, and security boundaries (Spotify edition only)
+- [Architecture](architecture.md) — package layout, foreground services, native layer, and CI
+- [Changelog](../CHANGELOG.md) — release history
+- [Privacy policy](../PRIVACY.md) — local-first storage, network usage, and permissions
+- [Security policy](../SECURITY.md) — reporting issues and signing-key details
+- [Contributing](../CONTRIBUTING.md) — PR workflow and style notes
+- [Signing keys](../app/signing/README.md) — public fallback keystore vs. private release keystore
+- [Tools](../tools/README.md) — `verify-apk.sh` and vendored PDFium scripts
 
-## Visual assets (13 in `docs/` + 2 in `fastlane/`)
+## Media
 
-- `assets/` — `nitepad-banner.png`, `nitepad-icon.png`, `brand-and-themes.png`, `architecture-overview.png`
-- `previews/` — `spotify-split.png`, `spotify-lockscreen.png`, `examside-split.png`, `examside-home.png`, `infinite-canvas.png`, `templates-and-covers.png`, `rich-blocks-and-code.png` (rendered showcase graphics)
-- `screenshots/` — `editor.png`, `explorer.png` (real app captures)
+- `assets/nitepad-icon.png` — app launcher icon
+- `assets/spotify-logo.svg` — Spotify mark used in docs
+- `assets/examside-logo-light.svg`, `assets/examside-logo-dark.svg` — ExamSIDE Questions wordmark for light/dark themes
+- `screenshots/editor.png`, `screenshots/explorer.png` — real app screenshots

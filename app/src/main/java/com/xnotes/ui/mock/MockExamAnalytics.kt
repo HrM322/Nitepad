@@ -724,6 +724,78 @@ object MockExamAnalytics {
         return list
     }
 
+    /**
+     * Formats a plain-text summary of [analytics] suitable for Android's share sheet (including
+     * saving straight back into a Nitepad note as a revision log).
+     */
+    fun formatSummaryText(analytics: MockAnalytics): String {
+        val a = analytics.attempt
+        val r = analytics.report
+        val sb = StringBuilder(512)
+        sb.append(a.title).append('\n')
+        sb.append(a.exam.label).append(" · ").append(a.difficulty.label)
+            .append(" · ").append(analytics.performanceBand).append('\n')
+        sb.append("Score: ").append(r.totalMarks).append('/').append(r.maxMarks)
+            .append(" (").append(String.format(Locale.US, "%.1f%%", r.scorePct)).append(')')
+        analytics.comparison.deltaMarksVsPrev?.let { dm ->
+            sb.append(" [").append(formatSignedInt(dm)).append(" vs prev]")
+        }
+        sb.append('\n')
+        val acc = r.accuracyPct?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—"
+        sb.append("Accuracy: ").append(acc)
+            .append(" · Attempted: ").append(r.attempted).append('/').append(r.totalMaxAttempt)
+            .append(" · Time: ").append(MockExamEngine.formatDurationShort(r.totalSpentSeconds))
+            .append('\n')
+        sb.append("Correct: ").append(r.correct)
+        if (r.partial > 0) sb.append(" · Partial: ").append(r.partial)
+        sb.append(" · Wrong: ").append(r.wrong)
+            .append(" · Skipped: ").append(r.unattempted)
+            .append(" · Earned +").append(analytics.grossPositiveMarks)
+            .append(" / Lost -").append(analytics.negativeMarksLost).append('\n')
+
+        if (analytics.subjects.isNotEmpty()) {
+            sb.append("\nSubjects:\n")
+            for (s in analytics.subjects.sortedBy { it.subject.ordinal }) {
+                val sAcc = s.stats.accuracyPct?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—"
+                sb.append("- ").append(s.subject.label).append(": ")
+                    .append(s.stats.marks).append('/').append(s.stats.maxMarks)
+                    .append(" (acc ").append(sAcc)
+                    .append(", ").append(s.stats.wrong).append(" wrong, ")
+                    .append(s.priority.shortLabel).append(')').append('\n')
+            }
+        }
+        if (analytics.byDifficulty.isNotEmpty()) {
+            sb.append("\nDifficulty:\n")
+            for (b in analytics.byDifficulty) {
+                val dAcc = b.accuracyPct?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—"
+                sb.append("- ").append(b.label).append(": ")
+                    .append(b.correct).append('/').append(b.gradedAttempted)
+                    .append(" correct (").append(dAcc).append(')').append('\n')
+            }
+        }
+        val weak = analytics.subjects.flatMap { it.weakChapters }.distinctBy { it.key }.take(5)
+        if (weak.isNotEmpty()) {
+            sb.append("\nChapters to revise:\n")
+            for (c in weak) {
+                sb.append("- ").append(c.label).append(" (")
+                    .append(c.marks).append('/').append(c.maxMarks).append(")\n")
+            }
+        }
+        val wrongQs = r.byQuestion.filter { it.outcome == GradeOutcome.WRONG }.take(30)
+        if (wrongQs.isNotEmpty()) {
+            sb.append("\nWrong questions:\n")
+            for (qs in wrongQs) {
+                val q = qs.question
+                sb.append("- Q").append(q.number).append(" [").append(q.subject.shortLabel).append("] ")
+                    .append(q.chapterTitle)
+                if (q.examLabel.isNotBlank()) sb.append(" (").append(q.examLabel).append(')')
+                if (q.url.isNotBlank()) sb.append('\n').append("  ").append(q.url)
+                sb.append('\n')
+            }
+        }
+        return sb.toString().trimEnd()
+    }
+
     fun formatSignedDelta(value: Double, suffix: String = "%"): String =
         String.format(Locale.US, "%+.1f%s", value, suffix)
 

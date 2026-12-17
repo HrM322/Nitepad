@@ -542,8 +542,12 @@ private fun EditorScreen(
     var backstageView by remember { mutableStateOf(com.xnotes.ui.BackstageView.HOME) }
     val examSideSession = remember(context) { com.xnotes.ui.ExamSideSession(context) }
     DisposableEffect(examSideSession) { onDispose { examSideSession.destroy() } }
-    val spotifySession = remember(context) { com.xnotes.ui.SpotifySession(context) }
-    DisposableEffect(spotifySession) { onDispose { spotifySession.destroy() } }
+    val spotifySession = remember(context) {
+        if (BuildConfig.ENABLE_SPOTIFY) com.xnotes.ui.SpotifySession(context) else null
+    }
+    if (BuildConfig.ENABLE_SPOTIFY && spotifySession != null) {
+        DisposableEffect(spotifySession) { onDispose { spotifySession.destroy() } }
+    }
     val mockExamSession = remember(context) { com.xnotes.ui.mock.MockExamSession(context) }
     DisposableEffect(mockExamSession) { onDispose { mockExamSession.destroy() } }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -558,7 +562,7 @@ private fun EditorScreen(
     var activeCompanion by remember { mutableStateOf<CompanionPane?>(null) }
     val examSideOpen = activeCompanion == CompanionPane.EXAMSIDE
     val mockTestOpen = activeCompanion == CompanionPane.MOCK_TEST
-    val spotifyOpen = activeCompanion == CompanionPane.SPOTIFY
+    val spotifyOpen = BuildConfig.ENABLE_SPOTIFY && activeCompanion == CompanionPane.SPOTIFY
     val sidePaneState = remember { CompanionSplitState() }
     var showShareChooser by remember { mutableStateOf(false) }
     var guardAction by remember { mutableStateOf<GuardRequest?>(null) }
@@ -1381,25 +1385,37 @@ private fun EditorScreen(
             if (tabId != null) tabs.select(tabId)
             else guarded { editor.newNote() }
         }
-        val spotifyVisiblyMounted = (!editorVisible && backstageView == com.xnotes.ui.BackstageView.SPOTIFY) ||
-            (editorVisible && spotifyOpen)
-        LaunchedEffect(editorVisible, activeCompanion, backstageView) {
-            val mockVisible = (!editorVisible && backstageView == com.xnotes.ui.BackstageView.MOCK_TESTS) ||
-                (editorVisible && activeCompanion == CompanionPane.MOCK_TEST)
+        val spotifyVisiblyMounted = BuildConfig.ENABLE_SPOTIFY && (
+            (!editorVisible && backstageView == com.xnotes.ui.BackstageView.SPOTIFY) ||
+                (editorVisible && spotifyOpen)
+            )
+        val mockVisible = (!editorVisible && backstageView == com.xnotes.ui.BackstageView.MOCK_TESTS) ||
+            (editorVisible && activeCompanion == CompanionPane.MOCK_TEST)
+        LaunchedEffect(mockVisible) {
             if (!mockVisible) mockExamSession.pauseExam()
         }
+        val prefKeepAwake = remember(editor.prefsVersion) { editor.preferences.keepScreenOn }
+        val mockRunning = mockVisible && mockExamSession.currentAttempt?.phase == com.xnotes.ui.mock.AttemptPhase.RUNNING
+        val keepAwake = (editorVisible && prefKeepAwake) || mockRunning
+        val hostView = androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(hostView, keepAwake) {
+            hostView.keepScreenOn = keepAwake
+            onDispose { hostView.keepScreenOn = false }
+        }
         Box(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
-            com.xnotes.ui.SpotifyKeepAliveHost(
-                session = spotifySession,
-                parked = spotifySession.started && !spotifyVisiblyMounted,
-                onExternalStop = {
-                    spotifySession.stopAndReset()
-                    if (activeCompanion == CompanionPane.SPOTIFY) activeCompanion = null
-                    if (backstageView == com.xnotes.ui.BackstageView.SPOTIFY) {
-                        backstageView = com.xnotes.ui.BackstageView.HOME
-                    }
-                },
-            )
+            if (BuildConfig.ENABLE_SPOTIFY && spotifySession != null) {
+                com.xnotes.ui.SpotifyKeepAliveHost(
+                    session = spotifySession,
+                    parked = spotifySession.started && !spotifyVisiblyMounted,
+                    onExternalStop = {
+                        spotifySession.stopAndReset()
+                        if (activeCompanion == CompanionPane.SPOTIFY) activeCompanion = null
+                        if (backstageView == com.xnotes.ui.BackstageView.SPOTIFY) {
+                            backstageView = com.xnotes.ui.BackstageView.HOME
+                        }
+                    },
+                )
+            }
             // BASE LAYER: backstage stays composed underneath to preserve scroll state, while
             // skipping draw commands whenever an opaque open note occludes it or during a locked quick note.
             val deskColor = editor.palette.desk.toComposeColor()
@@ -1505,8 +1521,10 @@ private fun EditorScreen(
                     activeCompanion = null
                 }
                 // While Spotify is docked beside the note, Back steps through its popup/history first, then hides the pane.
-                BackHandler(enabled = spotifyOpen && focused.editingField == null && !focused.flowEditingActive) {
-                    if (spotifySession.canHandleBack) spotifySession.goBack() else activeCompanion = null
+                if (BuildConfig.ENABLE_SPOTIFY && spotifySession != null) {
+                    BackHandler(enabled = spotifyOpen && focused.editingField == null && !focused.flowEditingActive) {
+                        if (spotifySession.canHandleBack) spotifySession.goBack() else activeCompanion = null
+                    }
                 }
                 // A live flow caret session ends next (flushing its typing burst).
                 BackHandler(enabled = focused.flowEditingActive) { focused.flowText.endSession() }
@@ -1515,7 +1533,8 @@ private fun EditorScreen(
             }
 
             val latestToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
-            val actions = remember(fullscreen, examSideOpen, spotifyOpen, spotifySession.started, lockedQuickNote, editor, tabs, context) {
+            val spotifyStarted = BuildConfig.ENABLE_SPOTIFY && spotifySession?.started == true
+            val actions = remember(fullscreen, examSideOpen, spotifyOpen, spotifyStarted, lockedQuickNote, editor, tabs, context) {
             PaneActions(
                 fullscreen = fullscreen,
                 onToggleFullscreen = { latestToggleFullscreen() },
@@ -1525,11 +1544,13 @@ private fun EditorScreen(
                     if (lockedQuickNote) onRequestUnlock(toggle) else toggle()
                 },
                 spotifyOpen = spotifyOpen,
-                spotifyRunning = spotifySession.started,
-                onToggleSpotify = {
-                    val toggle = { activeCompanion = if (activeCompanion == CompanionPane.SPOTIFY) null else CompanionPane.SPOTIFY }
-                    if (lockedQuickNote) onRequestUnlock(toggle) else toggle()
-                },
+                spotifyRunning = spotifyStarted,
+                onToggleSpotify = if (BuildConfig.ENABLE_SPOTIFY) {
+                    {
+                        val toggle = { activeCompanion = if (activeCompanion == CompanionPane.SPOTIFY) null else CompanionPane.SPOTIFY }
+                        if (lockedQuickNote) onRequestUnlock(toggle) else toggle()
+                    }
+                } else null,
                 onOpenBackstage = {
                     val open = {
                         backstageView = com.xnotes.ui.BackstageView.HOME
@@ -1615,12 +1636,6 @@ private fun EditorScreen(
             )
             }
             if (editorVisible) {
-                val keepAwake = remember(editor.prefsVersion) { editor.preferences.keepScreenOn }
-                val window = androidx.compose.ui.platform.LocalView.current
-                DisposableEffect(keepAwake) {
-                    window.keepScreenOn = keepAwake
-                    onDispose { window.keepScreenOn = false }
-                }
                 Box(Modifier.fillMaxSize().then(SwallowTouches)) {
                     Column(Modifier.fillMaxSize()) {
                         if (!lockedQuickNote && com.xnotes.ui.stripShown(tabs, editor.tray)) com.xnotes.ui.TabBar(editor, tabBar, onClose = ::closeTabs)
@@ -1673,25 +1688,27 @@ private fun EditorScreen(
                                         handleBack = false,
                                         modifier = Modifier.fillMaxSize(),
                                     )
-                                    CompanionPane.SPOTIFY -> com.xnotes.ui.SpotifyPane(
-                                        session = spotifySession,
-                                        compactPane = true,
-                                        onSwapSides = { sidePaneState.leading = !sidePaneState.leading },
-                                        onExpand = {
-                                            activeCompanion = null
-                                            backstageView = com.xnotes.ui.BackstageView.SPOTIFY
-                                            goHome()
-                                        },
-                                        onClose = { activeCompanion = null },
-                                        onStopAndClose = {
-                                            spotifySession.stopAndReset()
-                                            activeCompanion = null
-                                        },
-                                        onMessage = { editor.say(it) },
-                                        mounted = true,
-                                        handleBack = false,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    CompanionPane.SPOTIFY -> if (BuildConfig.ENABLE_SPOTIFY && spotifySession != null) {
+                                        com.xnotes.ui.SpotifyPane(
+                                            session = spotifySession,
+                                            compactPane = true,
+                                            onSwapSides = { sidePaneState.leading = !sidePaneState.leading },
+                                            onExpand = {
+                                                activeCompanion = null
+                                                backstageView = com.xnotes.ui.BackstageView.SPOTIFY
+                                                goHome()
+                                            },
+                                            onClose = { activeCompanion = null },
+                                            onStopAndClose = {
+                                                spotifySession.stopAndReset()
+                                                activeCompanion = null
+                                            },
+                                            onMessage = { editor.say(it) },
+                                            mounted = true,
+                                            handleBack = false,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
                             },
                         )
@@ -2010,7 +2027,7 @@ private class PaneActions(
     val onToggleExamSide: () -> Unit,
     val spotifyOpen: Boolean,
     val spotifyRunning: Boolean,
-    val onToggleSpotify: () -> Unit,
+    val onToggleSpotify: (() -> Unit)?,
     /** Leave for the backstage, closing every open pane. */
     val onOpenBackstage: () -> Unit,
     /** Close just this pane, leaving the other one to fill the window. */

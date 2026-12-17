@@ -608,6 +608,61 @@ object MockExamEngine {
         }
     }
 
+    /**
+     * Builds a fresh follow-up drill containing only the wrong (and optionally skipped/partial)
+     * questions from a submitted [source] attempt, preserving each question's detected answer key
+     * and marking scheme while resetting responses, flags, and section caps.
+     */
+    fun buildMistakeAttempt(
+        source: MockAttempt,
+        attemptId: String,
+        nowMs: Long,
+        includeSkipped: Boolean = false,
+    ): MockAttempt? {
+        val report = evaluate(source)
+        val picked = report.byQuestion.mapNotNull { qs ->
+            val keep = qs.outcome == GradeOutcome.WRONG ||
+                (includeSkipped && (qs.outcome == GradeOutcome.UNATTEMPTED || qs.outcome == GradeOutcome.PARTIAL))
+            if (keep) qs.question else null
+        }
+        if (picked.isEmpty()) return null
+
+        val countsBySection = HashMap<String, Int>()
+        for (q in picked) {
+            countsBySection[q.sectionKey] = (countsBySection[q.sectionKey] ?: 0) + 1
+        }
+        val resetQs = picked.mapIndexed { idx, q ->
+            q.copy(
+                number = idx + 1,
+                maxAttemptInSection = countsBySection[q.sectionKey] ?: 1,
+                visited = false,
+                markedForReview = false,
+                response = UserResponse(),
+                spentSeconds = 0,
+                manualOverride = ManualOverride.NONE,
+            )
+        }
+        val secPerQ = if (source.exam == JeeExam.MAIN) 144 else 200
+        val duration = (resetQs.size * secPerQ).coerceIn(300, 10_800)
+        val baseTitle = source.title.removePrefix("Mistakes · ").ifBlank { source.exam.label }
+        return MockAttempt(
+            attemptId = attemptId,
+            title = "Mistakes · $baseTitle",
+            exam = source.exam,
+            patternId = source.patternId,
+            patternTitle = source.patternTitle,
+            createdAtMs = nowMs,
+            submittedAtMs = null,
+            durationSeconds = duration,
+            remainingSeconds = duration,
+            hideMetaDuringTest = source.hideMetaDuringTest,
+            phase = AttemptPhase.INSTRUCTIONS,
+            currentIndex = 0,
+            questions = resetQs,
+            difficulty = source.difficulty,
+        )
+    }
+
     fun defaultTitle(config: MockConfig): String {
         val custom = config.customTitle.trim()
         if (custom.isNotEmpty()) return custom

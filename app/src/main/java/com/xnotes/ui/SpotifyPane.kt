@@ -258,7 +258,7 @@ internal fun SpotifyPane(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            XnotesIcons.headphones,
+                            XnotesIcons.spotify,
                             contentDescription = null,
                             tint = accent,
                             modifier = Modifier.size(17.dp),
@@ -402,7 +402,7 @@ internal fun SpotifyPane(
                                 menuOpen = false; session.goHome()
                             }
                         }
-                        MenuItem(stringResource(R.string.spotify_web_home), XnotesIcons.headphones) {
+                        MenuItem(stringResource(R.string.spotify_web_home), XnotesIcons.spotify) {
                             menuOpen = false; session.openWebPlayerRoot()
                         }
                         if (session.signedIn) {
@@ -653,7 +653,7 @@ private fun SpotifyErrorOverlay(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                XnotesIcons.headphones,
+                XnotesIcons.spotify,
                 contentDescription = null,
                 tint = accent,
                 modifier = Modifier.size(28.dp),

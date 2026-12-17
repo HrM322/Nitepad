@@ -1,7 +1,7 @@
 Categories:
   - Writing
 License: MIT
-AuthorName: HrM322
+AuthorName: Hridwik Mohan
 SourceCode: https://github.com/HrM322/Nitepad
 IssueTracker: https://github.com/HrM322/Nitepad/issues
 
@@ -50,7 +50,7 @@ Builds:
     commit: v1.2.1
     subdir: app
     gradle:
-      - yes
+      - nospotify
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags

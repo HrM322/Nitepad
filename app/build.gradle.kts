@@ -147,6 +147,20 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("spotify") {
+            dimension = "edition"
+            isDefault = true
+            buildConfigField("boolean", "ENABLE_SPOTIFY", "true")
+        }
+        create("nospotify") {
+            dimension = "edition"
+            buildConfigField("boolean", "ENABLE_SPOTIFY", "false")
+        }
     }
 
     // Lists every values-* translation in the manifest so Android 13+ offers a per-app language.

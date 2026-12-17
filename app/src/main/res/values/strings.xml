@@ -916,6 +916,10 @@
 
     <!-- About -->
     <string name="app_tagline">Handwriting notes, PDFs, ExamSIDE, and Spotify for Android</string>
+    <string name="app_tagline_nospotify">Handwriting notes, PDFs, and ExamSIDE for Android</string>
+    <string name="edition_spotify">With Spotify</string>
+    <string name="edition_nospotify">No Spotify</string>
+    <string name="about_author">By Hridwik Mohan</string>
     <string name="copy_version">Copy version</string>
     <string name="help_make_better">Help make Nitepad better</string>
     <string name="report_bug">Report a bug</string>
@@ -1303,6 +1307,9 @@
     <string name="examside_reload">Reload</string>
     <string name="examside_stop">Stop loading</string>
     <string name="examside_home">ExamSIDE home</string>
+    <string name="examside_text_larger">Larger text (%1$d%%)</string>
+    <string name="examside_text_smaller">Smaller text</string>
+    <string name="examside_text_reset">Reset text size (100%)</string>
     <string name="examside_night_on">Invert page colours</string>
     <string name="examside_night_off">Original page colours</string>
     <string name="examside_solve">Solve</string>
@@ -1321,7 +1328,6 @@
     <string name="examside_retry">Retry</string>
     <!-- Built-in Spotify Web Player -->
     <string name="spotify">Spotify</string>
-    <string name="spotify_badge">Music</string>
     <string name="spotify_open_hint">Open Spotify Web Player</string>
     <string name="spotify_home">Made For You</string>
     <string name="spotify_web_home">Spotify home</string>
@@ -1479,6 +1485,9 @@
     <string name="mock_marks_lost_fmt">−%1$d negative</string>
     <string name="mock_attempt_rate_fmt">%1$s attempted</string>
     <string name="mock_review_wrong_fmt">Review wrong (%1$d)</string>
+    <string name="mock_retry_wrong_fmt">Retry wrong (%1$d)</string>
+    <string name="mock_share_report">Share report</string>
+    <string name="mock_report_copied">Report copied to clipboard</string>
     <string name="mock_priority_raised_title">Subject priority increased</string>
     <string name="mock_drill_subject_fmt">Drill %1$s</string>
     <string name="mock_drill_subject_ch_fmt">Drill %1$s (%2$d ch.)</string>

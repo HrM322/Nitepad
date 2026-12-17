@@ -88,6 +88,7 @@ internal fun MockAnalysisTab(
     onOpenAnswerKey: () -> Unit,
     onReviewPending: () -> Unit,
     onReviewWrong: () -> Unit,
+    onRetryWrong: () -> Unit,
     onOpenSolutions: () -> Unit,
     onDrillSubject: (JeeSubject, Set<String>) -> Unit,
     onDrillChapters: (Set<String>) -> Unit,
@@ -239,6 +240,7 @@ internal fun MockAnalysisTab(
                     PillButton(stringResource(R.string.mock_review_answer_key), filled = false, color = accent, onClick = onOpenAnswerKey)
                     if (report.wrong > 0) {
                         PillButton(stringResource(R.string.mock_review_wrong_fmt, report.wrong), filled = false, color = NtaRed, onClick = onReviewWrong)
+                        PillButton(stringResource(R.string.mock_retry_wrong_fmt, report.wrong), filled = false, color = accent, onClick = onRetryWrong)
                     }
                     PillButton(stringResource(R.string.mock_review_solutions), filled = true, color = accent, onClick = onOpenSolutions)
                 }

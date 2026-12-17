@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xnotes.BuildConfig
 import com.xnotes.R
 import com.xnotes.platform.AppIcons
 import com.xnotes.ui.icons.XnotesIcons
@@ -77,11 +78,12 @@ fun AboutPane() {
     var icon by remember { mutableStateOf(AppIcons.current(ctx)) }
     var picking by remember { mutableStateOf(false) }
     val openPicker = remember { { picking = true } }
-    val version = remember {
+    val edition = stringResource(if (BuildConfig.ENABLE_SPOTIFY) R.string.edition_spotify else R.string.edition_nospotify)
+    val version = remember(edition) {
         runCatching {
             val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
             val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode else pi.versionCode.toLong()
-            "${pi.versionName} ($code)"
+            "${pi.versionName} ($code) · $edition"
         }.getOrDefault("")
     }
 
@@ -115,7 +117,7 @@ fun AboutPane() {
                 Text(appName, color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 26.sp, letterSpacing = (-0.4).sp)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    stringResource(R.string.app_tagline),
+                    stringResource(if (BuildConfig.ENABLE_SPOTIFY) R.string.app_tagline else R.string.app_tagline_nospotify),
                     color = palette.textDim.toComposeColor(), fontSize = 13.5.sp, textAlign = TextAlign.Center,
                 )
                 if (version.isNotEmpty()) {
@@ -164,6 +166,13 @@ fun AboutPane() {
             }
 
             Spacer(Modifier.height(14.dp))
+            Text(
+                stringResource(R.string.about_author),
+                color = palette.textDim.toComposeColor(),
+                fontSize = 11.5.sp,
+                modifier = Modifier.clickable { open(REPO_URL) },
+            )
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.mit_license), color = palette.textDim.toComposeColor(), fontSize = 11.sp, modifier = Modifier.clickable { open(LICENSE_URL) })
                 Text("   ·   ", color = palette.textDim.toComposeColor(), fontSize = 11.sp)

@@ -93,6 +93,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 const val EXAMSIDE_HOME_URL = "https://questions.examside.com/"
+private const val EXAMSIDE_PREFS = "nitepad_examside"
+private const val PREF_NIGHT_INVERT = "night_invert"
+private const val PREF_TEXT_ZOOM = "text_zoom"
+private const val DEFAULT_TEXT_ZOOM = 100
+private const val MIN_TEXT_ZOOM = 70
+private const val MAX_TEXT_ZOOM = 150
+private const val TEXT_ZOOM_STEP = 10
 private const val INVERT_STYLE_ID = "nitepad-examside-night"
 private const val MAX_PDF_BYTES = 64L * 1024L * 1024L
 private const val CACHE_MAX_AGE_MS = 60L * 60L * 1000L
@@ -104,6 +111,7 @@ private const val CACHE_MAX_AGE_MS = 60L * 60L * 1000L
 @Stable
 class ExamSideSession(context: Context) {
     private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(EXAMSIDE_PREFS, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     var currentUrl by mutableStateOf(EXAMSIDE_HOME_URL)
@@ -120,7 +128,11 @@ class ExamSideSession(context: Context) {
         private set
     var errorText by mutableStateOf<String?>(null)
         private set
-    var nightInvert by mutableStateOf(false)
+    var nightInvert by mutableStateOf(prefs.getBoolean(PREF_NIGHT_INVERT, false))
+        private set
+    var textZoom by mutableIntStateOf(
+        prefs.getInt(PREF_TEXT_ZOOM, DEFAULT_TEXT_ZOOM).coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM),
+    )
         private set
     var downloading by mutableStateOf(false)
         private set
@@ -233,10 +245,26 @@ class ExamSideSession(context: Context) {
 
     fun toggleNightInvert() {
         nightInvert = !nightInvert
+        prefs.edit().putBoolean(PREF_NIGHT_INVERT, nightInvert).apply()
         webView?.let { wv ->
             applyThemeTo(wv)
             injectNightInvert(wv, nightInvert)
         }
+    }
+
+    fun adjustTextZoom(delta: Int) {
+        val next = (textZoom + delta).coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+        if (next == textZoom) return
+        textZoom = next
+        prefs.edit().putInt(PREF_TEXT_ZOOM, next).apply()
+        webView?.settings?.textZoom = next
+    }
+
+    fun resetTextZoom() {
+        if (textZoom == DEFAULT_TEXT_ZOOM) return
+        textZoom = DEFAULT_TEXT_ZOOM
+        prefs.edit().putInt(PREF_TEXT_ZOOM, DEFAULT_TEXT_ZOOM).apply()
+        webView?.settings?.textZoom = DEFAULT_TEXT_ZOOM
     }
 
     fun destroy() {
@@ -269,6 +297,7 @@ class ExamSideSession(context: Context) {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
             setSupportMultipleWindows(false)
+            textZoom = this@ExamSideSession.textZoom
         }
         applyThemeTo(wv)
         runCatching {
@@ -799,6 +828,26 @@ internal fun ExamSidePane(
                         val hasOverflowActions = !showForward || !showHome || !showNight ||
                             (compactPane && ((onSwapSides != null && !showSwap) || (onExpand != null && !showExpand)))
                         if (hasOverflowActions) MenuDivider()
+                        MenuItem(
+                            stringResource(R.string.examside_text_larger, session.textZoom),
+                            XnotesIcons.zoomIn,
+                            enabled = session.textZoom < MAX_TEXT_ZOOM,
+                        ) {
+                            session.adjustTextZoom(TEXT_ZOOM_STEP)
+                        }
+                        MenuItem(
+                            stringResource(R.string.examside_text_smaller),
+                            XnotesIcons.zoomOut,
+                            enabled = session.textZoom > MIN_TEXT_ZOOM,
+                        ) {
+                            session.adjustTextZoom(-TEXT_ZOOM_STEP)
+                        }
+                        if (session.textZoom != DEFAULT_TEXT_ZOOM) {
+                            MenuItem(stringResource(R.string.examside_text_reset), XnotesIcons.rotateLeft) {
+                                menuOpen = false; session.resetTextZoom()
+                            }
+                        }
+                        MenuDivider()
                         MenuItem(stringResource(R.string.examside_open_browser), XnotesIcons.externalLink) {
                             menuOpen = false; openExternal(session.currentUrl)
                         }

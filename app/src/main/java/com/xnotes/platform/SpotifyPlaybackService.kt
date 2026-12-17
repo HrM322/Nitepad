@@ -252,7 +252,7 @@ class SpotifyPlaybackService : Service() {
             }
 
             val builder = Notification.Builder(context, CHANNEL)
-                .setSmallIcon(R.drawable.ic_notification_headphones)
+                .setSmallIcon(R.drawable.ic_notification_spotify)
                 .setContentTitle(contentTitle)
                 .setContentText(contentText)
                 .setOngoing(true)
