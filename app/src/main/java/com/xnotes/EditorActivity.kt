@@ -1369,7 +1369,7 @@ private fun EditorScreen(
         val importFont = { importFontLauncher.launch(arrayOf("*/*")) }
         val backup = { export: Boolean ->
             if (export) {
-                val slug = getString(R.string.app_name).lowercase(java.util.Locale.US)
+                val slug = context.getString(R.string.app_name).lowercase(java.util.Locale.US)
                 exportSettingsLauncher.launch("$slug-settings-${java.time.LocalDate.now()}.zip")
             }
             else importSettingsLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
