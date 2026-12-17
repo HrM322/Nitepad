@@ -206,4 +206,80 @@ class SpotifyUrlTest {
         assertNull(SpotifyUrl.splitViewportSpec("https://open.spotify.com/", desktopMode = true, paneWidthDp = 0))
         assertNull(SpotifyUrl.splitViewportSpec("https://accounts.spotify.com/en/login", desktopMode = true, paneWidthDp = 420))
     }
+
+    @Test
+    fun parseTrackMetadataPrefersStructuredFieldsAndSplitsTitle() {
+        val structured = SpotifyUrl.parseTrackMetadata(
+            rawTitle = "Ignored • Artist",
+            metaTitle = "  Nightcall\n",
+            metaArtist = "Kavinsky",
+            metaAlbum = "OutRun",
+            fallbackTitle = "Spotify",
+            fallbackArtist = "Nitepad · Spotify",
+        )
+        assertEquals(SpotifyUrl.TrackMetadata("Nightcall", "Kavinsky", "OutRun", true), structured)
+
+        val fromTitle = SpotifyUrl.parseTrackMetadata(
+            rawTitle = "Lofi Beats • Study Mix, Chillhop",
+            metaTitle = "",
+            metaArtist = null,
+            metaAlbum = null,
+            fallbackTitle = "Spotify",
+            fallbackArtist = "Nitepad · Spotify",
+        )
+        assertEquals(SpotifyUrl.TrackMetadata("Lofi Beats", "Study Mix, Chillhop", "", true), fromTitle)
+
+        val fromMiddleDot = SpotifyUrl.parseTrackMetadata(
+            rawTitle = "Rain · Ambient",
+            metaTitle = null,
+            metaArtist = null,
+            metaAlbum = null,
+            fallbackTitle = "Spotify",
+            fallbackArtist = "Nitepad · Spotify",
+        )
+        assertEquals(SpotifyUrl.TrackMetadata("Rain", "Ambient", "", true), fromMiddleDot)
+
+        val generic = SpotifyUrl.parseTrackMetadata(
+            rawTitle = "Spotify – Made For You",
+            metaTitle = null,
+            metaArtist = null,
+            metaAlbum = null,
+            fallbackTitle = "Spotify",
+            fallbackArtist = "Nitepad · Spotify",
+        )
+        assertEquals(SpotifyUrl.TrackMetadata("Spotify", "Nitepad · Spotify", "", false), generic)
+    }
+
+    @Test
+    fun mediaSessionAndNotificationUpdateDeduplication() {
+        val meta = SpotifyUrl.TrackMetadata("Song A", "Artist A", "Album A", true)
+        val playing = SpotifyUrl.MediaSnapshot(
+            playing = true,
+            metadata = meta,
+            positionMs = 10_000L,
+            durationMs = 180_000L,
+        )
+        assertTrue(SpotifyUrl.shouldUpdateNotification(null, playing))
+        assertTrue(SpotifyUrl.shouldPushMediaSessionUpdate(null, 0L, playing, 1_000L))
+
+        // Normal 1x progression (1s elapsed, +1.2s position) does not spam notification or MediaSession.
+        val ticked = playing.copy(positionMs = 11_200L)
+        assertFalse(SpotifyUrl.shouldUpdateNotification(playing, ticked))
+        assertFalse(SpotifyUrl.shouldPushMediaSessionUpdate(playing, 1_000L, ticked, 2_000L))
+
+        // Large seek (> 2.5s drift) updates MediaSession without re-posting the notification.
+        val seeked = playing.copy(positionMs = 45_000L)
+        assertFalse(SpotifyUrl.shouldUpdateNotification(playing, seeked))
+        assertTrue(SpotifyUrl.shouldPushMediaSessionUpdate(playing, 1_000L, seeked, 2_000L))
+
+        // Pause/play flip updates both.
+        val paused = playing.copy(playing = false)
+        assertTrue(SpotifyUrl.shouldUpdateNotification(playing, paused))
+        assertTrue(SpotifyUrl.shouldPushMediaSessionUpdate(playing, 1_000L, paused, 2_000L))
+
+        // Album-only change updates MediaSession without re-posting the notification.
+        val albumChange = playing.copy(metadata = meta.copy(album = "Deluxe"))
+        assertFalse(SpotifyUrl.shouldUpdateNotification(playing, albumChange))
+        assertTrue(SpotifyUrl.shouldPushMediaSessionUpdate(playing, 1_000L, albumChange, 1_000L))
+    }
 }

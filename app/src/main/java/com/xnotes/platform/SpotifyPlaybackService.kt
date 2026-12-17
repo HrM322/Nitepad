@@ -8,20 +8,22 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.media.session.MediaSession
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.xnotes.R
-import com.xnotes.ui.SpotifyUrl
 
 /**
  * Keeps Nitepad's process and network access alive on Android 14+ while the embedded Spotify Web
- * Player runs in the background, and exposes Play/Pause, Next, and Stop actions in the ongoing
- * media notification (including on the lock screen). Holds a partial CPU wake lock only while
- * Nitepad is backgrounded, released automatically on return to foreground or stop.
+ * Player runs in the background, and posts a `Notification.MediaStyle` transport notification
+ * linked to [mediaSessionToken] so the lock screen, Quick Settings media player, and companion
+ * wearables display Now Playing info with Previous, Play/Pause, Next, and Stop controls.
+ * Holds a partial CPU wake lock only while Nitepad is backgrounded, released automatically on
+ * return to foreground or stop.
  */
 class SpotifyPlaybackService : Service() {
 
@@ -31,6 +33,14 @@ class SpotifyPlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PLAY -> {
+                if (running) syncWakeLock()
+                bridge?.onPlay?.invoke()
+            }
+            ACTION_PAUSE -> {
+                if (running) syncWakeLock()
+                bridge?.onPause?.invoke()
+            }
             ACTION_PLAY_PAUSE -> {
                 if (running) syncWakeLock()
                 bridge?.onPlayPause?.invoke()
@@ -38,6 +48,10 @@ class SpotifyPlaybackService : Service() {
             ACTION_NEXT -> {
                 if (running) syncWakeLock()
                 bridge?.onNext?.invoke()
+            }
+            ACTION_PREVIOUS -> {
+                if (running) syncWakeLock()
+                bridge?.onPrevious?.invoke()
             }
             ACTION_STOP -> {
                 val cb = bridge?.onStop
@@ -49,7 +63,7 @@ class SpotifyPlaybackService : Service() {
                 // 12+ never raises ForegroundServiceDidNotStartInTimeException.
                 val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
                 val shown = runCatching {
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this, currentTitle), type)
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this, currentState), type)
                 }.isSuccess
                 if (shown && bridge != null) {
                     running = true
@@ -104,9 +118,20 @@ class SpotifyPlaybackService : Service() {
         }
     }
 
+    data class MediaState(
+        val title: String,
+        val subtitle: String,
+        val playing: Boolean,
+        val canPrev: Boolean = true,
+        val canNext: Boolean = true,
+    )
+
     class Bridge(
+        val onPlay: () -> Unit,
+        val onPause: () -> Unit,
         val onPlayPause: () -> Unit,
         val onNext: () -> Unit,
+        val onPrevious: () -> Unit,
         val onStop: () -> Unit,
     )
 
@@ -117,12 +142,18 @@ class SpotifyPlaybackService : Service() {
         private const val WAKE_LOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L
 
         private const val ACTION_START = "com.nitepad.spotify.START"
+        private const val ACTION_PLAY = "com.nitepad.spotify.PLAY"
+        private const val ACTION_PAUSE = "com.nitepad.spotify.PAUSE"
         private const val ACTION_PLAY_PAUSE = "com.nitepad.spotify.PLAY_PAUSE"
         private const val ACTION_NEXT = "com.nitepad.spotify.NEXT"
+        private const val ACTION_PREVIOUS = "com.nitepad.spotify.PREVIOUS"
         private const val ACTION_STOP = "com.nitepad.spotify.STOP"
 
         @Volatile
         var bridge: Bridge? = null
+
+        @Volatile
+        var mediaSessionToken: MediaSession.Token? = null
 
         @Volatile
         private var running = false
@@ -131,15 +162,15 @@ class SpotifyPlaybackService : Service() {
         private var inBackground = false
 
         @Volatile
-        private var currentTitle = ""
+        private var currentState = MediaState(title = "", subtitle = "", playing = false)
 
         private var instance: SpotifyPlaybackService? = null
 
-        fun start(context: Context, title: String) {
+        fun start(context: Context, state: MediaState) {
             val app = context.applicationContext
-            currentTitle = title
+            currentState = state
             if (running) {
-                update(app, title)
+                update(app, state)
                 return
             }
             ensureChannel(app)
@@ -148,12 +179,12 @@ class SpotifyPlaybackService : Service() {
             }
         }
 
-        fun update(context: Context, title: String) {
-            currentTitle = title
+        fun update(context: Context, state: MediaState) {
+            currentState = state
             if (!running) return
             val app = context.applicationContext
             runCatching {
-                app.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, build(app, title))
+                app.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, build(app, state))
             }
             if (inBackground) instance?.syncWakeLock()
         }
@@ -182,7 +213,7 @@ class SpotifyPlaybackService : Service() {
             nm.createNotificationChannel(channel)
         }
 
-        private fun build(context: Context, rawTitle: String): Notification {
+        private fun build(context: Context, state: MediaState): Notification {
             val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
                 ?.let {
                     PendingIntent.getActivity(
@@ -193,37 +224,59 @@ class SpotifyPlaybackService : Service() {
                     )
                 }
 
-            fun action(name: String) = PendingIntent.getService(
-                context,
-                name.hashCode(),
-                Intent(context, SpotifyPlaybackService::class.java).setAction(name),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
+            fun action(name: String, iconRes: Int, labelRes: Int): Notification.Action {
+                val pi = PendingIntent.getService(
+                    context,
+                    name.hashCode(),
+                    Intent(context, SpotifyPlaybackService::class.java).setAction(name),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                return Notification.Action.Builder(
+                    Icon.createWithResource(context, iconRes),
+                    context.getString(labelRes),
+                    pi,
+                ).build()
+            }
 
-            val spotifyName = context.getString(R.string.spotify)
-            val (contentTitle, contentText) = SpotifyUrl.notificationText(
-                rawTitle = rawTitle,
-                defaultTitle = spotifyName,
-                defaultSubtitle = context.getString(R.string.spotify_notification_subtitle),
-                playingSubtitle = "${context.getString(R.string.app_name)} · $spotifyName",
-            )
+            val contentTitle = state.title.ifBlank { context.getString(R.string.spotify) }
+            val contentText = state.subtitle.ifBlank {
+                context.getString(
+                    if (state.playing) R.string.spotify_notification_subtitle
+                    else R.string.spotify_notification_paused,
+                )
+            }
 
-            return NotificationCompat.Builder(context, CHANNEL)
+            val style = Notification.MediaStyle().apply {
+                mediaSessionToken?.let { setMediaSession(it) }
+                setShowActionsInCompactView(0, 1, 2)
+            }
+
+            val builder = Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification_headphones)
                 .setContentTitle(contentTitle)
                 .setContentText(contentText)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setSilent(true)
                 .setShowWhen(false)
-                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(open)
-                .addAction(0, context.getString(R.string.spotify_action_play_pause), action(ACTION_PLAY_PAUSE))
-                .addAction(0, context.getString(R.string.spotify_action_next), action(ACTION_NEXT))
-                .addAction(0, context.getString(R.string.recording_stop), action(ACTION_STOP))
-                .build()
+                .setStyle(style)
+                .addAction(action(ACTION_PREVIOUS, R.drawable.ic_media_previous, R.string.spotify_action_previous))
+                .addAction(
+                    if (state.playing) {
+                        action(ACTION_PAUSE, R.drawable.ic_media_pause, R.string.spotify_action_pause)
+                    } else {
+                        action(ACTION_PLAY, R.drawable.ic_media_play, R.string.spotify_action_play)
+                    },
+                )
+                .addAction(action(ACTION_NEXT, R.drawable.ic_media_next, R.string.spotify_action_next))
+                .addAction(action(ACTION_STOP, R.drawable.ic_media_stop, R.string.recording_stop))
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            }
+            return builder.build()
         }
     }
 }

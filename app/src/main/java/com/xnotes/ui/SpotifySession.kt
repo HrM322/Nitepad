@@ -1,15 +1,27 @@
 package com.xnotes.ui
 
 import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -25,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.core.content.ContextCompat
 import com.xnotes.R
 import com.xnotes.platform.SpotifyPlaybackService
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +49,43 @@ import kotlinx.coroutines.withContext
 
 const val SPOTIFY_HOME_URL = "https://open.spotify.com/section/0JQ5DAUnp4wcj0bCb3wh3S"
 internal const val SPOTIFY_SURFACE_ARGB = 0xFF121212.toInt()
+private const val MEDIA_BRIDGE_NAME = "NitepadMedia"
+private const val MAX_MEDIA_DURATION_MS = 24L * 60L * 60L * 1000L
+private const val MEDIA_SESSION_TAG = "NitepadSpotify"
+private const val MEDIA_SESSION_ACTIVITY_REQ = 44
+
+/**
+ * Read-only JS bridge carrying playback state and metadata from `open.spotify.com` into
+ * [SpotifySession]'s Android `MediaSession`. Kept out of R8 stripping in `proguard-rules.pro`.
+ * Calls arrive on Chromium's JavaBridge thread; the receiver hops to the main thread and verifies
+ * that the WebView is currently on `https://open.spotify.com`.
+ */
+internal class SpotifyMediaBridge(
+    private val onReport: (
+        playingState: Int,
+        metaTitle: String?,
+        metaArtist: String?,
+        metaAlbum: String?,
+        positionMs: Double,
+        durationMs: Double,
+        canPrev: Boolean,
+        canNext: Boolean,
+    ) -> Unit,
+) {
+    @JavascriptInterface
+    fun onState(
+        playingState: Int,
+        metaTitle: String?,
+        metaArtist: String?,
+        metaAlbum: String?,
+        positionMs: Double,
+        durationMs: Double,
+        canPrev: Boolean,
+        canNext: Boolean,
+    ) {
+        onReport(playingState, metaTitle, metaArtist, metaAlbum, positionMs, durationMs, canPrev, canNext)
+    }
+}
 
 internal fun spotifyAccent(isDark: Boolean): Color =
     if (isDark) Color(0xFF1ED760) else Color(0xFF169C46)
@@ -125,11 +175,33 @@ class SpotifySession(context: Context) {
     private var inBackground = false
     private var stoppedWithoutBg = false
     private var serviceStarted = false
-    private var lastNotifiedTitle: String? = null
     private var lastAuthCheckMs: Long = 0L
     private var lastPaneWidthDp: Int = 0
     private var lastAppliedViewportKey: String? = null
+    private var mediaSession: MediaSession? = null
+    private var noisyRegistered = false
+    private var lastMediaSnapshot: SpotifyUrl.MediaSnapshot? = null
+    private var lastMediaPushElapsedMs: Long = 0L
+    private var lastOptimisticUntilMs: Long = 0L
+    private var lastNotifiedSnapshot: SpotifyUrl.MediaSnapshot? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val cookieScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val mediaBridge = SpotifyMediaBridge { playingState, metaTitle, metaArtist, metaAlbum, positionMs, durationMs, canPrev, canNext ->
+        mainHandler.post {
+            handleJsMediaState(playingState, metaTitle, metaArtist, metaAlbum, positionMs, durationMs, canPrev, canNext)
+        }
+    }
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                if (lastMediaSnapshot?.playing == true) {
+                    pause()
+                }
+            }
+        }
+    }
 
     /**
      * Returns the shared [WebView] (or a harmless placeholder [View] if Android System WebView is
@@ -202,10 +274,19 @@ class SpotifySession(context: Context) {
     }
 
     fun onActivityResume() {
+        val wasStopped = stoppedWithoutBg
         inBackground = false
         stoppedWithoutBg = false
         SpotifyPlaybackService.setInBackground(false)
         webView?.onResume()
+        if (wasStopped && started && SpotifyUrl.isWebPlayerUrl(currentUrl)) {
+            mediaSession?.let { ms ->
+                if (lastMediaSnapshot?.metadata?.hasTrack == true) {
+                    ms.isActive = true
+                }
+            }
+            requestMediaReport(200L)
+        }
     }
 
     fun onActivityPause() {
@@ -230,6 +311,17 @@ class SpotifySession(context: Context) {
         if (!backgroundPlayback) {
             stoppedWithoutBg = true
             webView?.onPause()
+            // Deactivate the MediaSession while the WebView is frozen in the background so earbud
+            // taps are not swallowed by a paused player that cannot run with the screen off.
+            mediaSession?.let { ms ->
+                val prev = lastMediaSnapshot
+                if (prev != null && prev.playing) {
+                    val paused = prev.copy(playing = false)
+                    lastMediaSnapshot = paused
+                    pushMediaSessionState(ms, paused, SystemClock.elapsedRealtime())
+                }
+                ms.isActive = false
+            }
         }
     }
 
@@ -294,6 +386,7 @@ class SpotifySession(context: Context) {
     fun signOut() {
         closePopup()
         stopService()
+        releaseMediaSession()
         runCatching {
             val cm = CookieManager.getInstance()
             for (origin in SpotifyUrl.COOKIE_ORIGINS) {
@@ -382,7 +475,8 @@ class SpotifySession(context: Context) {
         }
         if (started) {
             if (backgroundPlayback) {
-                if (SpotifyUrl.hasTrackTitle(title) || inBackground) {
+                val hasActive = lastMediaSnapshot?.let { it.playing || it.metadata.hasTrack } == true
+                if (hasActive || SpotifyUrl.hasTrackTitle(title) || inBackground) {
                     ensureServiceStarted()
                     SpotifyPlaybackService.setInBackground(inBackground)
                 }
@@ -392,33 +486,126 @@ class SpotifySession(context: Context) {
         }
     }
 
-    fun togglePlayPause() {
-        val wv = webView ?: return
-        if (!isOnSpotifyHost()) return
-        if (backgroundPlayback && serviceStarted && inBackground) {
-            SpotifyPlaybackService.setInBackground(true)
+    private fun prepareBackgroundControl(wv: WebView) {
+        if (inBackground) {
+            if (backgroundPlayback && serviceStarted) {
+                SpotifyPlaybackService.setInBackground(true)
+            }
+            if (!stoppedWithoutBg) {
+                wv.onResume()
+                wv.resumeTimers()
+            }
         }
+    }
+
+    private fun handleExternalStop() {
+        val external = onExternalStop
+        if (external != null) external() else stopAndReset()
+    }
+
+    private fun optimisticPlayingUpdate(nowPlaying: Boolean) {
+        val base = lastMediaSnapshot ?: buildFallbackSnapshot(playing = nowPlaying)
+        val now = SystemClock.elapsedRealtime()
+        lastOptimisticUntilMs = now + 1_500L
+        val updated = base.copy(playing = nowPlaying, positionMs = extrapolatedPositionMs(base, now))
+        applyMediaSnapshot(updated, forceSession = true)
+    }
+
+    fun play() {
+        val wv = webView ?: return
+        if (stoppedWithoutBg || !isOnSpotifyHost()) return
+        prepareBackgroundControl(wv)
+        val knownPlaying = lastMediaSnapshot?.playing == true
         val js = """
             (function(){
-              var btn = document.querySelector('button[data-testid="control-button-playpause"]');
+              var state = (typeof window.__nitepadDetectPlaying === 'function') ? window.__nitepadDetectPlaying() : null;
+              if (state === true) {
+                if (typeof window.__nitepadMediaReport === 'function') window.__nitepadMediaReport();
+                return;
+              }
+              if (state === null && $knownPlaying) return;
+              var btn = document.querySelector('button[data-testid="control-button-playpause"]') ||
+                        document.querySelector('footer button[data-testid="play-button"]');
               if (btn) { btn.click(); return; }
               var m = document.querySelector('audio, video');
-              if (m) { if (m.paused) m.play(); else m.pause(); }
+              if (m && m.paused) { try { m.play(); } catch (e) {} }
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
+        optimisticPlayingUpdate(true)
+        requestMediaReport(250L)
+        requestMediaReport(900L)
+    }
+
+    fun pause() {
+        val wv = webView ?: return
+        if (stoppedWithoutBg || !isOnSpotifyHost()) return
+        prepareBackgroundControl(wv)
+        val knownPlaying = lastMediaSnapshot?.playing == true
+        val js = """
+            (function(){
+              var state = (typeof window.__nitepadDetectPlaying === 'function') ? window.__nitepadDetectPlaying() : null;
+              if (state === false) {
+                if (typeof window.__nitepadMediaReport === 'function') window.__nitepadMediaReport();
+                return;
+              }
+              if (state === null && !$knownPlaying) return;
+              var btn = document.querySelector('button[data-testid="control-button-playpause"]') ||
+                        document.querySelector('footer button[data-testid="play-button"]');
+              if (btn) { btn.click(); return; }
+              var list = document.querySelectorAll('audio, video');
+              for (var i = 0; i < list.length; i++) {
+                try { if (!list[i].paused) list[i].pause(); } catch (e) {}
+              }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+        optimisticPlayingUpdate(false)
+        requestMediaReport(250L)
+        requestMediaReport(900L)
+    }
+
+    fun togglePlayPause() {
+        val wv = webView ?: return
+        if (stoppedWithoutBg || !isOnSpotifyHost()) return
+        prepareBackgroundControl(wv)
+        val js = """
+            (function(){
+              var btn = document.querySelector('button[data-testid="control-button-playpause"]') ||
+                        document.querySelector('footer button[data-testid="play-button"]');
+              if (btn) { btn.click(); return; }
+              var m = document.querySelector('audio, video');
+              if (m) { try { if (m.paused) m.play(); else m.pause(); } catch (e) {} }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+        optimisticPlayingUpdate(lastMediaSnapshot?.playing != true)
+        requestMediaReport(250L)
+        requestMediaReport(900L)
     }
 
     fun skipNext() {
         val wv = webView ?: return
-        if (!isOnSpotifyHost()) return
-        if (backgroundPlayback && serviceStarted && inBackground) {
-            SpotifyPlaybackService.setInBackground(true)
-        }
+        if (stoppedWithoutBg || !isOnSpotifyHost()) return
+        prepareBackgroundControl(wv)
         wv.evaluateJavascript(
-            "(function(){var b=document.querySelector('button[data-testid=\"control-button-skip-forward\"]');if(b)b.click();})();",
+            "(function(){var b=document.querySelector('button[data-testid=\"control-button-skip-forward\"]');if(b && !b.disabled && b.getAttribute('aria-disabled')!=='true')b.click();})();",
             null,
         )
+        requestMediaReport(300L)
+        requestMediaReport(1_000L)
+    }
+
+    fun skipPrevious() {
+        val wv = webView ?: return
+        if (stoppedWithoutBg || !isOnSpotifyHost()) return
+        prepareBackgroundControl(wv)
+        wv.evaluateJavascript(
+            "(function(){var b=document.querySelector('button[data-testid=\"control-button-skip-back\"]');if(b && !b.disabled && b.getAttribute('aria-disabled')!=='true')b.click();})();",
+            null,
+        )
+        requestMediaReport(300L)
+        requestMediaReport(1_000L)
     }
 
     fun closePopup() {
@@ -437,6 +624,7 @@ class SpotifySession(context: Context) {
     fun stopAndReset() {
         closePopup()
         stopService()
+        releaseMediaSession()
         webView?.let { wv ->
             wv.keepAliveInBackground = false
             flushCookies()
@@ -460,6 +648,7 @@ class SpotifySession(context: Context) {
 
     fun destroy() {
         stopAndReset()
+        mainHandler.removeCallbacksAndMessages(null)
         cookieScope.cancel()
         onOpenExternal = null
         onExternalStop = null
@@ -507,40 +696,526 @@ class SpotifySession(context: Context) {
         }
     }
 
+    private fun ensureMediaSession(): MediaSession? {
+        mediaSession?.let { return it }
+        val session = runCatching {
+            MediaSession(appContext, MEDIA_SESSION_TAG).apply {
+                // Bind to STREAM_MUSIC without requesting AUDIOFOCUS_GAIN separately: Chromium
+                // WebView manages its own AudioFocusDelegateAndroid, and a second listener in the
+                // same process would steal focus from WebView and immediately pause Spotify.
+                setPlaybackToLocal(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)?.let { launch ->
+                    setSessionActivity(
+                        PendingIntent.getActivity(
+                            appContext,
+                            MEDIA_SESSION_ACTIVITY_REQ,
+                            launch,
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        ),
+                    )
+                }
+                setCallback(
+                    object : MediaSession.Callback() {
+                        override fun onPlay() = play()
+                        override fun onPause() = pause()
+                        override fun onSkipToNext() = skipNext()
+                        override fun onSkipToPrevious() = skipPrevious()
+                        override fun onStop() = handleExternalStop()
+                    },
+                    mainHandler,
+                )
+            }
+        }.getOrNull() ?: return null
+        mediaSession = session
+        SpotifyPlaybackService.mediaSessionToken = session.sessionToken
+        if (!noisyRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    appContext,
+                    noisyReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                noisyRegistered = true
+            }
+        }
+        return session
+    }
+
+    private fun releaseMediaSession() {
+        mainHandler.removeCallbacksAndMessages(null)
+        lastMediaSnapshot = null
+        lastNotifiedSnapshot = null
+        lastMediaPushElapsedMs = 0L
+        lastOptimisticUntilMs = 0L
+        SpotifyPlaybackService.mediaSessionToken = null
+        mediaSession?.let { ms ->
+            runCatching {
+                ms.setPlaybackState(
+                    PlaybackState.Builder()
+                        .setState(PlaybackState.STATE_STOPPED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f)
+                        .setActions(0L)
+                        .build(),
+                )
+                ms.isActive = false
+                ms.release()
+            }
+        }
+        mediaSession = null
+        if (noisyRegistered) {
+            runCatching { appContext.unregisterReceiver(noisyReceiver) }
+            noisyRegistered = false
+        }
+    }
+
+    private fun extrapolatedPositionMs(snapshot: SpotifyUrl.MediaSnapshot, nowElapsedMs: Long): Long {
+        if (snapshot.positionMs < 0L) return -1L
+        val dt = if (snapshot.playing && lastMediaPushElapsedMs > 0L) {
+            (nowElapsedMs - lastMediaPushElapsedMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val pos = snapshot.positionMs + dt
+        return if (snapshot.durationMs > 0L) pos.coerceAtMost(snapshot.durationMs) else pos
+    }
+
+    private fun pushMediaSessionState(ms: MediaSession, snapshot: SpotifyUrl.MediaSnapshot, nowElapsedMs: Long) {
+        val meta = snapshot.metadata
+        val md = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, meta.title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, meta.artist)
+            .apply {
+                if (meta.album.isNotEmpty()) putString(MediaMetadata.METADATA_KEY_ALBUM, meta.album)
+                if (snapshot.durationMs > 0L) putLong(MediaMetadata.METADATA_KEY_DURATION, snapshot.durationMs)
+            }
+            .build()
+        ms.setMetadata(md)
+
+        var actions = PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_STOP
+        if (snapshot.canPrev) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if (snapshot.canNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+
+        val stateCode = if (snapshot.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        val pos = if (snapshot.positionMs >= 0L) snapshot.positionMs else PlaybackState.PLAYBACK_POSITION_UNKNOWN
+        val speed = if (snapshot.playing) 1f else 0f
+        ms.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(actions)
+                .setState(stateCode, pos, speed, nowElapsedMs)
+                .build(),
+        )
+        lastMediaPushElapsedMs = nowElapsedMs
+    }
+
+    private fun toServiceState(snapshot: SpotifyUrl.MediaSnapshot): SpotifyPlaybackService.MediaState {
+        val subtitle = if (snapshot.metadata.hasTrack) {
+            snapshot.metadata.artist
+        } else {
+            appContext.getString(
+                if (snapshot.playing) R.string.spotify_notification_subtitle
+                else R.string.spotify_notification_paused,
+            )
+        }
+        return SpotifyPlaybackService.MediaState(
+            title = snapshot.metadata.title,
+            subtitle = subtitle,
+            playing = snapshot.playing,
+            canPrev = snapshot.canPrev,
+            canNext = snapshot.canNext,
+        )
+    }
+
+    private fun buildFallbackSnapshot(playing: Boolean): SpotifyUrl.MediaSnapshot {
+        val spotifyName = appContext.getString(R.string.spotify)
+        val defaultArtist = "${appContext.getString(R.string.app_name)} · $spotifyName"
+        val meta = SpotifyUrl.parseTrackMetadata(
+            rawTitle = title,
+            metaTitle = null,
+            metaArtist = null,
+            metaAlbum = null,
+            fallbackTitle = spotifyName,
+            fallbackArtist = defaultArtist,
+        )
+        return SpotifyUrl.MediaSnapshot(playing = playing, metadata = meta)
+    }
+
+    private fun applyMediaSnapshot(snapshot: SpotifyUrl.MediaSnapshot, forceSession: Boolean = false) {
+        val prev = lastMediaSnapshot
+        val now = SystemClock.elapsedRealtime()
+        val hasRelevantMedia = snapshot.playing || snapshot.metadata.hasTrack
+        if (hasRelevantMedia && !isOnAuthPage && !stoppedWithoutBg) {
+            val ms = ensureMediaSession()
+            if (ms != null) {
+                if (forceSession || SpotifyUrl.shouldPushMediaSessionUpdate(prev, lastMediaPushElapsedMs, snapshot, now)) {
+                    pushMediaSessionState(ms, snapshot, now)
+                }
+                if (!ms.isActive) ms.isActive = true
+            }
+        } else if (mediaSession != null && prev != null && (prev.playing != snapshot.playing || forceSession)) {
+            mediaSession?.let { pushMediaSessionState(it, snapshot, now) }
+        }
+        lastMediaSnapshot = snapshot
+
+        if (!started || !backgroundPlayback) return
+        if (!serviceStarted) {
+            if (hasRelevantMedia && !isOnAuthPage) {
+                ensureServiceStarted()
+            }
+            return
+        }
+        if (SpotifyUrl.shouldUpdateNotification(lastNotifiedSnapshot, snapshot)) {
+            lastNotifiedSnapshot = snapshot
+            SpotifyPlaybackService.update(appContext, toServiceState(snapshot))
+        }
+    }
+
+    private fun handleJsMediaState(
+        playingState: Int,
+        metaTitle: String?,
+        metaArtist: String?,
+        metaAlbum: String?,
+        positionMs: Double,
+        durationMs: Double,
+        canPrev: Boolean,
+        canNext: Boolean,
+    ) {
+        if (!started || webView == null || !SpotifyUrl.isWebPlayerUrl(currentUrl)) return
+        val now = SystemClock.elapsedRealtime()
+        val playing = when (playingState) {
+            1 -> true
+            0 -> false
+            else -> when {
+                SpotifyUrl.hasTrackTitle(title) -> true
+                now < lastOptimisticUntilMs -> lastMediaSnapshot?.playing ?: false
+                else -> false
+            }
+        }
+        val spotifyName = appContext.getString(R.string.spotify)
+        val defaultArtist = "${appContext.getString(R.string.app_name)} · $spotifyName"
+        val parsed = SpotifyUrl.parseTrackMetadata(
+            rawTitle = title,
+            metaTitle = metaTitle,
+            metaArtist = metaArtist,
+            metaAlbum = metaAlbum,
+            fallbackTitle = spotifyName,
+            fallbackArtist = defaultArtist,
+        )
+        // When Spotify is paused it clears document.title back to "Spotify – ..."; keep the last
+        // known structured track title/artist if the DOM metadata briefly reads empty.
+        val prev = lastMediaSnapshot
+        val effectiveMeta = if (!parsed.hasTrack && !playing && prev != null && prev.metadata.hasTrack) {
+            prev.metadata
+        } else {
+            parsed
+        }
+        val safePos = if (positionMs.isFinite() && positionMs >= 0.0) {
+            positionMs.toLong().coerceAtMost(MAX_MEDIA_DURATION_MS)
+        } else {
+            -1L
+        }
+        val safeDur = if (durationMs.isFinite() && durationMs > 0.0) {
+            durationMs.toLong().coerceAtMost(MAX_MEDIA_DURATION_MS)
+        } else if (!parsed.hasTrack && prev != null) {
+            prev.durationMs
+        } else {
+            0L
+        }
+        applyMediaSnapshot(
+            SpotifyUrl.MediaSnapshot(
+                playing = playing,
+                metadata = effectiveMeta,
+                positionMs = safePos,
+                durationMs = safeDur,
+                canPrev = canPrev,
+                canNext = canNext,
+            ),
+        )
+    }
+
+    private fun requestMediaReport(delayMs: Long) {
+        val run = Runnable {
+            val wv = webView ?: return@Runnable
+            if (stoppedWithoutBg || !SpotifyUrl.isWebPlayerUrl(currentUrl)) return@Runnable
+            wv.evaluateJavascript(
+                "if(typeof window.__nitepadMediaReport==='function')window.__nitepadMediaReport();",
+                null,
+            )
+        }
+        if (delayMs <= 0L) mainHandler.post(run) else mainHandler.postDelayed(run, delayMs)
+    }
+
+    /**
+     * Installs an idempotent, event-driven playback/metadata observer strictly on
+     * `https://open.spotify.com` so Android's `MediaSession` tracks play/pause, track metadata,
+     * and seek position for Bluetooth earbuds and wearables without continuous polling.
+     */
+    private fun applyMediaObserver(view: WebView?, url: String?) {
+        val wv = view ?: return
+        if (!SpotifyUrl.isWebPlayerUrl(url)) return
+        val js = """
+            (function(){
+              if (window.__nitepadMediaHooked) {
+                if (typeof window.__nitepadAttachFooter === 'function') window.__nitepadAttachFooter();
+                if (typeof window.__nitepadMediaReport === 'function') window.__nitepadMediaReport();
+                return;
+              }
+              window.__nitepadMediaHooked = true;
+              var lastPosSec = -1;
+              var lastDurSec = 0;
+              var lastPosAt = 0;
+              var lastRate = 1;
+              var timer = null;
+              var footerObs = null;
+              var observedFooter = null;
+
+              function parseClock(txt) {
+                if (!txt) return -1;
+                var parts = String(txt).trim().split(':');
+                if (parts.length < 2 || parts.length > 3) return -1;
+                var sec = 0;
+                for (var i = 0; i < parts.length; i++) {
+                  var n = parseInt(parts[i], 10);
+                  if (!isFinite(n) || n < 0) return -1;
+                  sec = sec * 60 + n;
+                }
+                return sec * 1000;
+              }
+
+              function isEnabled(btn) {
+                if (!btn) return true;
+                return !btn.disabled && btn.getAttribute('aria-disabled') !== 'true';
+              }
+
+              function detectPlaying() {
+                try {
+                  var ms = navigator.mediaSession;
+                  if (ms) {
+                    if (ms.playbackState === 'playing') return true;
+                    if (ms.playbackState === 'paused') return false;
+                  }
+                } catch (e) {}
+                var media = document.querySelectorAll('audio, video');
+                var sawReady = false;
+                for (var i = 0; i < media.length; i++) {
+                  var m = media[i];
+                  if (m.readyState > 0 || m.currentSrc || m.src) {
+                    sawReady = true;
+                    if (!m.paused && !m.ended) return true;
+                  }
+                }
+                if (sawReady) return false;
+                var btn = document.querySelector('button[data-testid="control-button-playpause"]');
+                if (btn) {
+                  var lbl = (btn.getAttribute('aria-label') || '').trim().toLowerCase();
+                  if (lbl === 'pause') return true;
+                  if (lbl === 'play') return false;
+                }
+                return null;
+              }
+              window.__nitepadDetectPlaying = detectPlaying;
+
+              function report() {
+                timer = null;
+                if (!window.NitepadMedia || typeof window.NitepadMedia.onState !== 'function') return;
+                var p = detectPlaying();
+                var pCode = (p === true) ? 1 : (p === false ? 0 : -1);
+                var mTitle = '';
+                var mArtist = '';
+                var mAlbum = '';
+                try {
+                  var md = navigator.mediaSession && navigator.mediaSession.metadata;
+                  if (md) {
+                    if (md.title) mTitle = String(md.title);
+                    if (md.artist) mArtist = String(md.artist);
+                    if (md.album) mAlbum = String(md.album);
+                  }
+                } catch (e) {}
+                if (!mTitle) {
+                  var tEl = document.querySelector('[data-testid="context-item-info-title"]');
+                  if (tEl && tEl.textContent) mTitle = tEl.textContent.trim();
+                }
+                if (!mArtist) {
+                  var aEls = document.querySelectorAll('[data-testid="context-item-info-subtitles"] a');
+                  if (aEls && aEls.length > 0) {
+                    var names = [];
+                    for (var j = 0; j < aEls.length; j++) {
+                      var nm = (aEls[j].textContent || '').trim();
+                      if (nm) names.push(nm);
+                    }
+                    mArtist = names.join(', ');
+                  }
+                }
+                var posMs = -1;
+                var durMs = 0;
+                var media = document.querySelectorAll('audio, video');
+                for (var k = 0; k < media.length; k++) {
+                  var el = media[k];
+                  if (isFinite(el.duration) && el.duration > 0) {
+                    durMs = el.duration * 1000;
+                    if (isFinite(el.currentTime) && el.currentTime >= 0) posMs = el.currentTime * 1000;
+                    break;
+                  }
+                }
+                if (durMs <= 0 && lastDurSec > 0) {
+                  durMs = lastDurSec * 1000;
+                  if (lastPosSec >= 0) {
+                    var elapsed = (p === true && lastPosAt > 0) ? Math.max(0, (Date.now() - lastPosAt) / 1000) * lastRate : 0;
+                    posMs = Math.min(lastDurSec, lastPosSec + elapsed) * 1000;
+                  }
+                }
+                if (durMs <= 0) {
+                  var pEl = document.querySelector('[data-testid="playback-position"]');
+                  var dEl = document.querySelector('[data-testid="playback-duration"]');
+                  var dp = pEl ? parseClock(pEl.textContent) : -1;
+                  var dd = dEl ? parseClock(dEl.textContent) : -1;
+                  if (dd > 0) durMs = dd;
+                  if (dp >= 0) posMs = dp;
+                }
+                var prevBtn = document.querySelector('button[data-testid="control-button-skip-back"]');
+                var nextBtn = document.querySelector('button[data-testid="control-button-skip-forward"]');
+                try {
+                  window.NitepadMedia.onState(pCode, mTitle, mArtist, mAlbum, posMs, durMs, isEnabled(prevBtn), isEnabled(nextBtn));
+                } catch (e) {}
+              }
+              window.__nitepadMediaReport = report;
+
+              function schedule() {
+                if (timer !== null) return;
+                timer = setTimeout(report, 140);
+              }
+
+              try {
+                var ms = navigator.mediaSession;
+                if (ms) {
+                  var proto = Object.getPrototypeOf(ms);
+                  ['metadata', 'playbackState'].forEach(function(prop) {
+                    try {
+                      var desc = Object.getOwnPropertyDescriptor(proto, prop);
+                      if (desc && desc.set && desc.configurable !== false) {
+                        Object.defineProperty(ms, prop, {
+                          configurable: true,
+                          get: function() { return desc.get ? desc.get.call(this) : undefined; },
+                          set: function(v) { desc.set.call(this, v); schedule(); }
+                        });
+                      }
+                    } catch (e) {}
+                  });
+                  if (typeof ms.setPositionState === 'function') {
+                    var origPos = ms.setPositionState.bind(ms);
+                    ms.setPositionState = function(st) {
+                      try {
+                        if (st && isFinite(st.duration) && st.duration > 0) {
+                          lastDurSec = st.duration;
+                          lastPosSec = (isFinite(st.position) && st.position >= 0) ? st.position : 0;
+                          lastRate = (isFinite(st.playbackRate) && st.playbackRate >= 0) ? st.playbackRate : 1;
+                          lastPosAt = Date.now();
+                          schedule();
+                        }
+                      } catch (e) {}
+                      return origPos(st);
+                    };
+                  }
+                }
+              } catch (e) {}
+
+              ['play', 'pause', 'ended', 'loadedmetadata', 'seeked'].forEach(function(ev) {
+                document.addEventListener(ev, schedule, true);
+              });
+
+              var head = document.head || document.documentElement;
+              if (head && typeof MutationObserver === 'function') {
+                try {
+                  new MutationObserver(schedule).observe(head, { childList: true, subtree: true, characterData: true });
+                } catch (e) {}
+              }
+
+              function attachFooter() {
+                if (typeof MutationObserver !== 'function') return false;
+                var footer = document.querySelector('footer[data-testid="now-playing-bar"]') || document.querySelector('footer');
+                if (!footer || footer === observedFooter) return !!footer;
+                if (footerObs) footerObs.disconnect();
+                observedFooter = footer;
+                footerObs = new MutationObserver(schedule);
+                try {
+                  footerObs.observe(footer, { attributes: true, attributeFilter: ['aria-label', 'aria-disabled', 'disabled'], childList: true, subtree: true, characterData: true });
+                } catch (e) {}
+                return true;
+              }
+              window.__nitepadAttachFooter = attachFooter;
+
+              if (!attachFooter()) {
+                var tries = 0;
+                var finder = setInterval(function() {
+                  tries++;
+                  if (attachFooter() || tries >= 40) {
+                    clearInterval(finder);
+                    schedule();
+                  }
+                }, 500);
+              }
+              report();
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+
     private fun ensureServiceStarted() {
+        ensureMediaSession()?.let { ms ->
+            val snap = lastMediaSnapshot ?: buildFallbackSnapshot(playing = SpotifyUrl.hasTrackTitle(title))
+            if (lastMediaSnapshot == null) {
+                lastMediaSnapshot = snap
+                pushMediaSessionState(ms, snap, SystemClock.elapsedRealtime())
+            }
+            if (!ms.isActive && !stoppedWithoutBg) ms.isActive = true
+        }
+        val state = toServiceState(lastMediaSnapshot ?: buildFallbackSnapshot(playing = SpotifyUrl.hasTrackTitle(title)))
         SpotifyPlaybackService.bridge = SpotifyPlaybackService.Bridge(
+            onPlay = ::play,
+            onPause = ::pause,
             onPlayPause = ::togglePlayPause,
             onNext = ::skipNext,
-            onStop = {
-                val external = onExternalStop
-                if (external != null) external() else stopAndReset()
-            },
+            onPrevious = ::skipPrevious,
+            onStop = ::handleExternalStop,
         )
-        SpotifyPlaybackService.start(appContext, title)
-        lastNotifiedTitle = title
+        SpotifyPlaybackService.start(appContext, state)
+        lastNotifiedSnapshot = lastMediaSnapshot
         serviceStarted = true
     }
 
     private fun stopService() {
         serviceStarted = false
-        lastNotifiedTitle = null
+        lastNotifiedSnapshot = null
         SpotifyPlaybackService.bridge = null
         SpotifyPlaybackService.stop(appContext)
     }
 
     private fun syncNotificationTitle() {
-        if (!started || !backgroundPlayback) return
-        if (!serviceStarted) {
-            // Avoid showing an ongoing "Playing in background" notification before the user starts
-            // a track; start it as soon as Spotify reports an actual track/episode title.
-            if (SpotifyUrl.hasTrackTitle(title) && !isOnAuthPage) {
-                ensureServiceStarted()
-            }
-            return
-        }
-        if (title != lastNotifiedTitle) {
-            lastNotifiedTitle = title
-            SpotifyPlaybackService.update(appContext, title)
+        if (!started) return
+        val hasTrack = SpotifyUrl.hasTrackTitle(title)
+        if (hasTrack && !isOnAuthPage) {
+            val prev = lastMediaSnapshot
+            val spotifyName = appContext.getString(R.string.spotify)
+            val defaultArtist = "${appContext.getString(R.string.app_name)} · $spotifyName"
+            val parsed = SpotifyUrl.parseTrackMetadata(title, null, null, null, spotifyName, defaultArtist)
+            val snap = SpotifyUrl.MediaSnapshot(
+                playing = true,
+                metadata = parsed,
+                positionMs = if (prev?.metadata?.title == parsed.title) prev.positionMs else -1L,
+                durationMs = if (prev?.metadata?.title == parsed.title) prev.durationMs else 0L,
+                canPrev = prev?.canPrev ?: true,
+                canNext = prev?.canNext ?: true,
+            )
+            applyMediaSnapshot(snap)
+        } else if (SpotifyUrl.isWebPlayerUrl(currentUrl)) {
+            requestMediaReport(0L)
         }
     }
 
@@ -585,6 +1260,7 @@ class SpotifySession(context: Context) {
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(wv, true)
         }
+        wv.addJavascriptInterface(mediaBridge, MEDIA_BRIDGE_NAME)
         refreshAuthState()
 
         wv.webViewClient = object : WebViewClient() {
@@ -608,7 +1284,13 @@ class SpotifySession(context: Context) {
                 loading = true
                 progress = 10
                 errorText = null
-                if (!url.isNullOrBlank()) currentUrl = url
+                if (!url.isNullOrBlank()) {
+                    currentUrl = url
+                    if (SpotifyUrl.isAuthPage(url)) {
+                        stopService()
+                        releaseMediaSession()
+                    }
+                }
                 syncNav(view)
             }
 
@@ -623,7 +1305,9 @@ class SpotifySession(context: Context) {
                 refreshAuthState(force = true)
                 syncNotificationTitle()
                 syncNav(view)
-                applySplitViewport(view, url ?: currentUrl, force = true)
+                val targetUrl = url ?: currentUrl
+                applySplitViewport(view, targetUrl, force = true)
+                applyMediaObserver(view, targetUrl)
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -632,7 +1316,9 @@ class SpotifySession(context: Context) {
                 refreshAuthState()
                 syncNotificationTitle()
                 syncNav(view)
-                applySplitViewport(view, url ?: currentUrl, force = false)
+                val targetUrl = url ?: currentUrl
+                applySplitViewport(view, targetUrl, force = false)
+                applyMediaObserver(view, targetUrl)
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -646,6 +1332,7 @@ class SpotifySession(context: Context) {
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                 if (view === webView) {
                     stopService()
+                    releaseMediaSession()
                     webView = null
                     webViewAlive = false
                     lastAppliedViewportKey = null
