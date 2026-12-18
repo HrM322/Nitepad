@@ -102,6 +102,12 @@ interface TextEditHost {
 
     /** Mirror the active field's highlighted substring (normalized) so the bar can offer Quick Search. */
     fun updateEditingSelection(text: String?) {}
+
+    /** Link touching the active field's caret or overlapping its selection, or null. */
+    val activeEditingLink: String? get() = null
+
+    /** Mirror the link touching the active field's caret/selection so the bar can offer Open link. */
+    fun updateEditingLink(uri: String?) {}
 }
 
 /**
@@ -126,9 +132,17 @@ fun TextEditorOverlay(editor: TextEditHost, field: EditingField) {
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        editor.updateEditingLink(
+            com.xnotes.core.pdf.LinkFinder.findInSpan(value.text, value.selection.min, value.selection.max),
+        )
+    }
     androidx.compose.runtime.DisposableEffect(editor) {
-        onDispose { editor.updateEditingSelection(null) }
+        onDispose {
+            editor.updateEditingSelection(null)
+            editor.updateEditingLink(null)
+        }
     }
 
     // Content-space geometry: the field lays its text out on the box's own pixel grid (the
@@ -164,6 +178,7 @@ fun TextEditorOverlay(editor: TextEditHost, field: EditingField) {
                     com.xnotes.platform.normalizeSearchQuery(it.text.substring(start, end))
                 }
                 editor.updateEditingSelection(highlighted)
+                editor.updateEditingLink(com.xnotes.core.pdf.LinkFinder.findInSpan(it.text, sel.min, sel.max))
             },
             modifier = Modifier
                 .then(NoBringIntoViewElement)

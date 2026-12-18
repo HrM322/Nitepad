@@ -1124,8 +1124,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 tableMenu = null
             }
         },
-        onTextEditStart = { field -> selectedEditingText = null; editingField = field; refreshTextBar() },
-        onTextEditEnd = { selectedEditingText = null; editingField = null; refreshTextBar() },
+        onTextEditStart = { field -> selectedEditingText = null; activeEditingLink = null; editingField = field; refreshTextBar() },
+        onTextEditEnd = { selectedEditingText = null; activeEditingLink = null; editingField = null; refreshTextBar() },
         onSelectionMenu = { rect -> selectionMenu = rect },
         onScreenshotMenu = { rect -> screenshotMenu = rect },
         onContextMenu = { vp, content, locked -> contextMenu = ContextMenuTarget(vp.x, vp.y, content, locked) },
@@ -1177,6 +1177,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 val at = ctrl.selection.normalized().start
                 at.para == d.para && at.offset > d.offset
             }
+            flowLinkDismissed = flowLinkDismissed?.takeIf { d ->
+                val cur = if (ctrl.active && ctrl.selection.collapsed) {
+                    com.xnotes.core.pdf.FlowLinks.atOffset(ctrl.surface.flow, ctrl.selection.start)
+                } else {
+                    null
+                }
+                cur != null && d.first == cur.para && d.second == cur.start && d.third == cur.uri
+            }
             // Typing re-filters the menu, so any arrowed-to row stops meaning anything.
             slashSelected = -1
             emojiSelected = -1
@@ -1223,6 +1231,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     var flowSelTick by mutableStateOf(0)
         private set
 
+    /** Bumped on pan/zoom while a flow editing session is open so anchored link chrome tracks the text. */
+    var flowViewTick by mutableStateOf(0)
+        private set
+
     /** The text the caret is in: a text box's while one is being typed in, else the note's own. */
     private val liveFlow: com.xnotes.core.text.TextFlow get() = flowText.surface.flow
 
@@ -1267,8 +1279,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         ctrl.onHaptic = {
             runCatching { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
         }
-        ctrl.onSettled = { pdfTextMenu = ctrl.menuAnchor() }
-        ctrl.onCleared = { pdfTextMenu = null }
+        ctrl.onSettled = { openPdfTextMenu(ctrl.menuAnchor()) }
+        ctrl.onCleared = { clearPdfTextMenu() }
         ctrl.onMarked = { sel -> controller.configFor(Tool.MARKUP).markupMode.type?.let { markSelection(sel, it) } }
         ctrl.drawMark = { r, page, quads ->
             val cfg = controller.configFor(Tool.MARKUP)
@@ -1531,23 +1543,46 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     var pdfTextMenu by mutableStateOf<Rect?>(null)
         private set
 
+    /** First link inside the current PDF text selection (resolved once the menu settles), or null. */
+    var pdfSelectedLink by mutableStateOf<String?>(null)
+        private set
+
     /** Whether a pointer is on the canvas; the PDF text menu waits for none before it shows again. */
     private var canvasTouched = false
 
     private val showPdfTextMenu = Runnable {
-        if (!canvasTouched && pdfText.selection != null) pdfTextMenu = pdfText.menuAnchor()
+        if (!canvasTouched && pdfText.selection != null) openPdfTextMenu(pdfText.menuAnchor())
+    }
+
+    private fun openPdfTextMenu(anchor: Rect?) {
+        pdfTextMenu = anchor
+        val sel = pdfText.selection
+        if (anchor == null || sel == null) {
+            pdfSelectedLink = null
+            return
+        }
+        withPdfSelectionText { text ->
+            if (pdfText.selection == sel && pdfTextMenu != null) {
+                pdfSelectedLink = com.xnotes.core.pdf.LinkFinder.find(text).firstOrNull()?.uri
+            }
+        }
+    }
+
+    private fun clearPdfTextMenu() {
+        pdfTextMenu = null
+        pdfSelectedLink = null
     }
 
     /** Hides the PDF text menu while the view moves under it, showing it again once it settles. */
     private fun settlePdfTextMenu() {
         if (pdfText.selection == null) return
-        pdfTextMenu = null
+        clearPdfTextMenu()
         view.removeCallbacks(showPdfTextMenu)
         view.postDelayed(showPdfTextMenu, PDF_TEXT_MENU_SETTLE_MS)
     }
 
     fun dismissPdfTextMenu() {
-        pdfTextMenu = null
+        clearPdfTextMenu()
     }
 
     /**
@@ -1566,6 +1601,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             val text = withContext(Dispatchers.IO) { sel.text { page -> pdfPages[page]?.let { src.text.get(it) } } }
             if (pdfSource === src) use(text)
         }
+    }
+
+    /** Opens the first link inside the currently selected PDF text in its supporting app or browser. */
+    fun openPdfSelectedLink() {
+        val url = pdfSelectedLink ?: return
+        com.xnotes.platform.openExternalLink(appContext, url)
+        pdfText.clear()
     }
 
     /** Opens the user's default browser searching the currently selected PDF text. */
@@ -1783,6 +1825,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             flowInput.startSession()
         } else {
             flowContextMenu = null
+            flowLinkDismissed = null
             flowInput.endSession()
             // A session ended from outside (Escape) while a box was being typed in ends that typing too.
             if (controller.editingItem != null) controller.commitTextEdit(select = true)
@@ -1816,7 +1859,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 android.view.MotionEvent.ACTION_DOWN -> {
                     flowContextMenu = null
                     tableMenu = null
-                    pdfTextMenu = null
+                    clearPdfTextMenu()
                     markupMenu = null
                     canvasTouched = true
                     onCanvasPress?.invoke()
@@ -2681,26 +2724,20 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val page = state.document.pages.getOrNull(pageIndex) ?: return null
         // A text box lies over the note's own text, and its links are its own.
         (page.items.lastOrNull { it is TextItem && it.contains(pageLocal) } as? TextItem)?.let { box ->
-            box.content.frame.linkAt(0, Pt(pageLocal.x - box.pos.x, pageLocal.y - box.pos.y), slop)?.let { return it }
+            val c = box.content
+            val boxLocal = Pt(pageLocal.x - box.pos.x, pageLocal.y - box.pos.y)
+            c.frame.linkAt(0, boxLocal, slop)?.let { return it }
+            com.xnotes.core.pdf.FlowLinks.atPoint(c.frozen, c.frame, 0, boxLocal, slop)?.let { return it }
         }
         val pf = publishedFlow ?: return null
         val idx = pf.indexOf[page] ?: return null
-        return pf.frame.linkAt(idx, pageLocal, slop)
+        pf.frame.linkAt(idx, pageLocal, slop)?.let { return it }
+        return com.xnotes.core.pdf.FlowLinks.atPoint(state.document.flow, pf.frame, idx, pageLocal, slop)
     }
 
-    /** Open an external web/mail URL in the system handler. Restricted to safe schemes; never throws. */
+    /** Open an external web/mail URL in its supporting app or browser. Restricted to safe schemes; never throws. */
     private fun openUrl(url: String) {
-        val u = url.trim()
-        val ok = u.startsWith("http://", ignoreCase = true) ||
-            u.startsWith("https://", ignoreCase = true) ||
-            u.startsWith("mailto:", ignoreCase = true)
-        if (!ok) return
-        runCatching {
-            appContext.startActivity(
-                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
+        com.xnotes.platform.openExternalLink(appContext, url)
     }
 
     fun insertImage(bytes: ByteArray) = insertImageAt(bytes, null)
@@ -3360,6 +3397,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     private fun refreshView() {
         if (editingTable != null || tableMenu != null) tableChromeTick++
+        if (flowEditingActive) flowViewTick++
         followNotePeek()
         if (!canvasTouched) settlePdfTextMenu()
         zoomPercent = (state.zoom * 100).roundToInt()
@@ -3403,8 +3441,15 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     override var selectedEditingText by mutableStateOf<String?>(null)
         private set
 
+    override var activeEditingLink by mutableStateOf<String?>(null)
+        private set
+
     override fun updateEditingSelection(text: String?) {
         selectedEditingText = text
+    }
+
+    override fun updateEditingLink(uri: String?) {
+        activeEditingLink = uri
     }
 
     override fun updateEditingText(text: String) {
@@ -3413,6 +3458,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     override fun commitText(text: String?) {
         selectedEditingText = null
+        activeEditingLink = null
         controller.commitTextEdit(text, select = true)
     }
 
@@ -10531,6 +10577,42 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun flowQuickSearch() {
         val query = flowSelectedSearchText() ?: return
         com.xnotes.platform.openQuickWebSearch(appContext, query)
+    }
+
+    private var flowLinkDismissed: Triple<Int, Int, String>? = null
+
+    /** The link at the active flow caret or overlapping the active selection, or null. */
+    fun flowActiveLink(respectDismissed: Boolean = false): com.xnotes.core.pdf.FlowLinks.ActiveLink? {
+        if (!flowText.active) return null
+        val link = com.xnotes.core.pdf.FlowLinks.inRange(liveFlow, flowText.selection) ?: return null
+        if (respectDismissed && flowLinkDismissed == Triple(link.para, link.start, link.uri)) return null
+        return link
+    }
+
+    /** Hides the floating link chip for [link] until the caret moves off it or the session ends. */
+    fun dismissFlowLink(link: com.xnotes.core.pdf.FlowLinks.ActiveLink) {
+        flowLinkDismissed = Triple(link.para, link.start, link.uri)
+        flowSelTick++
+    }
+
+    /** Viewport bounds of [link] for anchoring the floating open-link chip. */
+    fun flowLinkAnchor(link: com.xnotes.core.pdf.FlowLinks.ActiveLink): Rect? {
+        val surface = flowText.surface
+        val frame = surface.frame ?: return flowText.caretViewportRect()
+        val range = com.xnotes.core.text.FlowRange(
+            com.xnotes.core.text.FlowPos(link.para, link.start),
+            com.xnotes.core.text.FlowPos(link.para, link.end),
+        )
+        val rects = frame.selectionRects(range).mapNotNull { (pi, r) -> surface.toContent(pi, r) }
+        if (rects.isEmpty()) return flowText.caretViewportRect()
+        val tl = state.contentToViewport(Pt(rects.minOf { it.left }, rects.minOf { it.top }))
+        val br = state.contentToViewport(Pt(rects.maxOf { it.right }, rects.maxOf { it.bottom }))
+        return Rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y)
+    }
+
+    /** Opens a link from the active flow text in its supporting app (when installed) or browser. */
+    fun openFlowLink(url: String, preferPackage: String? = null) {
+        com.xnotes.platform.openExternalLink(appContext, url, preferPackage)
     }
 
     fun flowDeleteSelection() {

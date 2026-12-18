@@ -2,6 +2,24 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.9.1] - 2026-12-15 (versionCode 88)
+
+### Added (Supported app links & one-tap opening in notes)
+- **Bare & short app-link detection (`LinkFinder`, `MarkdownParser`, `InputRules`, `FlowTextController`):**
+  - Detects bare domains and popular app/short-link hosts (e.g., `ig.me`, `instagr.am`, `wa.me`, `t.me`, `fb.me`, `m.me`, `youtu.be`, `open.spotify.com`, `spoti.fi`, `maps.app.goo.gl`, `amzn.in`, `notion.so`, `x.com`, `discord.gg`) alongside `http://`, `https://`, `www.`, and `mailto:`.
+  - Handles auto-capitalized hosts (`Ig.me`, `IG.ME/M/User`) while preserving path case, distinguishes `@` in URL paths (`youtube.com/@mkbhd`) from email addresses (`user@ig.me`), and avoids false positives on filenames (`notes.txt`, `docs/a.md`, `lib.so`), version numbers (`v1.9.0`), missing-space sentence breaks (`Hello.In`), and ambiguous two-letter word TLDs without a known host, subdomain, or path (`done.in`, `read.it`).
+  - Accepts bare links in Markdown syntax (`[insta](ig.me)`) and auto-links trailing URLs on **Enter** and when ending a typing session (in addition to **Space**) without carrying link formatting onto the next line.
+- **One-tap open chip & menu actions (`FlowLinks`, `CanvasMenus`, `Editor`, `EditorActivity`, `TextFormatBar`, `TextStyleBar`, `TextEditorOverlay`, `InfiniteEditor`):**
+  - Added a non-focusable floating `FlowLinkChip` anchored to the link whenever the typing caret touches a link (including right as it is typed, before pressing Space), resolving the installed supporting app's label and icon off the main thread (e.g., **Open in Instagram · `ig.me`**) with a dismiss (`×`) button while keeping the keyboard open and tracking pan/zoom.
+  - Added **Open link** actions to the flow selection bar (`FlowEditMenu`), bottom text format bar (`TextFormatBar`), selected text-box/label menu (`SelectionMenu`), PDF text selection menu (`PdfSelectionMenu`), and shape/connector label bar (`TextStyleBar`, on both paged notes and infinite canvases).
+  - Extended tap-to-open (`Editor.flowLinkAt`) with `FlowLinks.atPoint` so unstyled or plain-pasted links in both inline notes and text boxes also open on tap outside editing mode (skipping code and math).
+- **Android App Link dispatch & manifest (`ExternalLinks`, `AndroidManifest.xml`, `strings.xml`):**
+  - Restricts external links to `http`, `https`, and `mailto`, respects `QuickSearchGuard` during active protected mock exams, and normalizes bare `http(s)://host` URLs with `/` so `pathPrefix="/"` intent filters match reliably.
+  - Prefers `Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER` (API 30+), falls back to a single installed non-browser app declaring `ACTION_VIEW` + `CATEGORY_BROWSABLE` support for the URL, and otherwise opens the default browser or email client.
+  - Added `http` (`VIEW` + `BROWSABLE`) and `mailto` (`VIEW`) entries to `<queries>` in `AndroidManifest.xml`, plus `open_in_app` and `send_email` string resources.
+- **Notepad ZUI (`com.zui.notes`):** Continues using the `+2,000,000,000` offset (`versionCode = 2000000088`; `nitepad` and `notepad` use `88`).
+- **Tests:** Added/updated `LinkFinderTest`, `FlowLinksTest`, `InputRulesTest`, `MarkdownParserTest`, and `ExternalLinksTest`.
+
 ## [1.9.0] - 2026-12-15 (versionCode 87) — Final Release
 
 ### Fixed & Improved (Mock Tests — Answer Key, Solutions & lag-free option selection)
