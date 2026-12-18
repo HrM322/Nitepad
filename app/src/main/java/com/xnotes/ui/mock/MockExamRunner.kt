@@ -555,7 +555,7 @@ internal fun MockRunnerScreen(
                             onVerifyExamSide = onVerifyExamSide,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = isPaused && !securityBlocked && humanChallenge == null,
                             enter = fadeIn(MockMotion.mediumTween(220)) + scaleIn(initialScale = 0.96f, animationSpec = MockMotion.snappySpring()),
                             exit = fadeOut(MockMotion.fastTween(160)) + scaleOut(targetScale = 0.97f, animationSpec = MockMotion.fastTween(160)),
