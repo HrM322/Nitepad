@@ -987,6 +987,7 @@ class MockExamTest {
             number = 1,
             sectionIndex = 0,
             sectionCode = "PHY-A",
+            sectionTitle = "Section A",
             subject = JeeSubject.PHYSICS,
             kind = QuestionKind.SINGLE_MCQ,
             maxAttemptInSection = 20,
