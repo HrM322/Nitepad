@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -308,7 +309,11 @@ internal fun ExamShieldBlockerOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(c.canvas.copy(alpha = 0.97f))
-            .clickable(enabled = true, onClick = {})
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .padding(20.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -426,7 +431,11 @@ internal fun HumanCheckOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(c.canvas.copy(alpha = 0.96f))
-            .clickable(enabled = true, onClick = {})
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .padding(20.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -555,8 +555,82 @@ private fun sha256Bytes(input: String): ByteArray =
 private fun sha256Hex(input: String): String =
     sha256Bytes(input).joinToString("") { "%02x".format(Locale.US, it) }
 
+internal enum class AccessibilityVerdict {
+    ALLOW,
+    WARN,
+    BLOCK,
+}
+
 /** Android runtime security probes & view hardening used by [MockExamSession] and [com.xnotes.EditorActivity]. */
 internal object MockExamSecurityProbe {
+
+    private val CAPTURE_DISPLAY_KEYWORDS = arrayOf(
+        "capture", "cast", "mirror", "scrcpy", "projection", "record",
+        "displaylink", "screenrecord", "miracast", "chromecast", "vysor",
+        "anydesk", "teamviewer", "airplay", "hdmi", "wireless", "stream",
+        "secondscreen", "second_screen", "wfd", "virtual_display",
+    )
+
+    private val KNOWN_ASSISTIVE_PACKAGES = setOf(
+        "com.google.android.marvin.talkback",
+        "com.samsung.android.accessibility.talkback",
+        "com.google.android.apps.accessibility.voiceaccess",
+        "com.google.android.apps.accessibility.switchaccess",
+        "com.android.talkback",
+        "com.nirenr.talkman",
+        "com.bjbyhd.screenreader_huawei",
+        "com.google.android.accessibility.soundamplifier",
+        "com.google.android.accessibility.accessibilitymenu",
+    )
+
+    fun isCaptureDisplayName(name: String?): Boolean {
+        val lower = name?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (lower.isEmpty()) return false
+        return CAPTURE_DISPLAY_KEYWORDS.any { it in lower }
+    }
+
+    fun shouldFlagDisplay(
+        isDefault: Boolean,
+        isActiveState: Boolean,
+        isPresentation: Boolean,
+        isPrivate: Boolean,
+        isSecure: Boolean,
+        name: String?,
+    ): Boolean {
+        if (isDefault || !isActiveState) return false
+        // OEM tablets (e.g. ZUI/OneUI) and Play Services can keep private internal displays alive;
+        // only block a private display when its name indicates casting, mirroring, or capture.
+        if (isPrivate) return isCaptureDisplayName(name)
+        return isPresentation || !isSecure
+    }
+
+    fun classifyAccessibilityService(
+        sdkInt: Int,
+        isSystem: Boolean,
+        isDeclaredTool: Boolean,
+        packageName: String,
+        canGestures: Boolean,
+        canRead: Boolean,
+        canScreenshot: Boolean,
+    ): AccessibilityVerdict {
+        if (isSystem) return AccessibilityVerdict.ALLOW
+        if (!canGestures && !canRead && !canScreenshot) return AccessibilityVerdict.ALLOW
+        if (packageName.lowercase(Locale.ROOT) in KNOWN_ASSISTIVE_PACKAGES) {
+            return if (canGestures || canScreenshot) AccessibilityVerdict.WARN else AccessibilityVerdict.ALLOW
+        }
+        return if (sdkInt >= Build.VERSION_CODES.S) {
+            when {
+                !isDeclaredTool -> AccessibilityVerdict.BLOCK
+                canGestures || canScreenshot -> AccessibilityVerdict.WARN
+                else -> AccessibilityVerdict.ALLOW
+            }
+        } else {
+            // Android 8–11 lacks `AccessibilityServiceInfo.isAccessibilityTool`, so avoid blocking
+            // read-only helpers (e.g. password managers or screen-reading utilities) while still
+            // blocking services capable of injecting gestures or taking screenshots.
+            if (canGestures || canScreenshot) AccessibilityVerdict.BLOCK else AccessibilityVerdict.WARN
+        }
+    }
 
     fun inspectEnvironment(
         context: Context,
@@ -594,12 +668,19 @@ internal object MockExamSecurityProbe {
         runCatching {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return@runCatching
             for (d in dm.displays) {
-                if (d.displayId == Display.DEFAULT_DISPLAY) continue
-                if (d.state == Display.STATE_OFF) continue
+                val activeState = d.state == Display.STATE_ON ||
+                    d.state == Display.STATE_DOZE ||
+                    d.state == Display.STATE_DOZE_SUSPEND ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && d.state == Display.STATE_ON_SUSPEND)
                 val flags = d.flags
-                val suspicious = (flags and Display.FLAG_PRESENTATION) != 0 ||
-                    (flags and Display.FLAG_PRIVATE) != 0 ||
-                    (flags and Display.FLAG_SECURE) == 0
+                val suspicious = shouldFlagDisplay(
+                    isDefault = d.displayId == Display.DEFAULT_DISPLAY,
+                    isActiveState = activeState,
+                    isPresentation = (flags and Display.FLAG_PRESENTATION) != 0,
+                    isPrivate = (flags and Display.FLAG_PRIVATE) != 0,
+                    isSecure = (flags and Display.FLAG_SECURE) != 0,
+                    name = d.name,
+                )
                 if (suspicious) {
                     val label = d.name?.takeIf { it.isNotBlank() } ?: "Display #${d.displayId}"
                     findings.add(
@@ -627,19 +708,27 @@ internal object MockExamSecurityProbe {
                 if (svcInfo.packageName == appPkg) continue
                 val appFlags = svcInfo.applicationInfo?.flags ?: 0
                 val isSystem = (appFlags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
-                if (isSystem) continue
                 val caps = info.capabilities
                 val canGestures = (caps and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES) != 0
                 val canRead = (caps and AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT) != 0
                 val canScreenshot = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                     (caps and AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT) != 0
-                if (!canGestures && !canRead && !canScreenshot) continue
                 val isDeclaredTool = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && info.isAccessibilityTool
+                val verdict = classifyAccessibilityService(
+                    sdkInt = Build.VERSION.SDK_INT,
+                    isSystem = isSystem,
+                    isDeclaredTool = isDeclaredTool,
+                    packageName = svcInfo.packageName,
+                    canGestures = canGestures,
+                    canRead = canRead,
+                    canScreenshot = canScreenshot,
+                )
+                if (verdict == AccessibilityVerdict.ALLOW) continue
                 val label = runCatching { svcInfo.loadLabel(pm)?.toString() }.getOrNull()
                     ?.takeIf { it.isNotBlank() } ?: svcInfo.packageName
-                if (!isDeclaredTool) {
+                if (verdict == AccessibilityVerdict.BLOCK) {
                     blockingNames.add(label)
-                } else if (canGestures || canScreenshot) {
+                } else {
                     warnNames.add(label)
                 }
             }

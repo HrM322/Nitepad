@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.ui.ExamSideUrl
 import com.xnotes.ui.ExplorerIcon
 import com.xnotes.ui.Tooltip
 import com.xnotes.ui.icons.XnotesIcons
@@ -169,6 +170,14 @@ internal fun MockExamPane(
                 handleBack = handleBack,
                 onOpenThemePicker = { showThemePicker = true },
                 onOpenRoughSheet = onOpenRoughSheet,
+                onVerifyExamSide = onOpenExamSideUrl?.let { open ->
+                    {
+                        // Pause without recording a leave and open the ExamSIDE home page (never q.url)
+                        // so the user can pass Cloudflare verification without exposing solutions.
+                        session.pauseExam(recordLeave = false)
+                        open(ExamSideUrl.HOME_URL)
+                    }
+                },
                 onSwapSides = onSwapSides,
                 onExpand = onExpand,
                 onClose = onClose,

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.xnotes.R
+import com.xnotes.ui.ExamSideUrl
 import com.xnotes.ui.ExplorerIcon
 import com.xnotes.ui.SheetButton
 import com.xnotes.ui.SheetDialog
@@ -82,6 +83,7 @@ internal fun MockRunnerScreen(
     handleBack: Boolean,
     onOpenThemePicker: () -> Unit = {},
     onOpenRoughSheet: (() -> Unit)?,
+    onVerifyExamSide: (() -> Unit)? = null,
     onSwapSides: (() -> Unit)?,
     onExpand: (() -> Unit)?,
     onClose: (() -> Unit)?,
@@ -103,10 +105,11 @@ internal fun MockRunnerScreen(
     val securityBlocked = session.securitySnapshot.hasBlocker
     val humanChallenge = session.pendingHumanChallenge
     val inputsEnabled = !isPaused && !securityBlocked && humanChallenge == null
+    val webMounted = mounted && inputsEnabled
     var showShieldDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(attempt.attemptId, attempt.currentIndex, mounted) {
-        if (mounted && attempt.phase == AttemptPhase.RUNNING) {
+    LaunchedEffect(attempt.attemptId, attempt.currentIndex, attempt.phase, webMounted) {
+        if (webMounted && attempt.phase == AttemptPhase.RUNNING) {
             session.ensureQuestionLoaded(attempt, attempt.currentIndex, reveal = false)
         }
     }
@@ -114,6 +117,7 @@ internal fun MockRunnerScreen(
     BackHandler(enabled = handleBack) {
         when {
             paletteDrawerOpen -> paletteDrawerOpen = false
+            showShieldDialog -> showShieldDialog = false
             showSubmitDialog -> showSubmitDialog = false
             showInfoDialog -> showInfoDialog = false
             showExitDialog -> showExitDialog = false
@@ -387,7 +391,8 @@ internal fun MockRunnerScreen(
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         MockQuestionWebView(
                             session = session,
-                            mounted = mounted && !isPaused && !securityBlocked && humanChallenge == null,
+                            mounted = webMounted,
+                            onVerifyExamSide = onVerifyExamSide,
                             modifier = Modifier.fillMaxSize(),
                         )
                         if (isPaused && !securityBlocked && humanChallenge == null) {
@@ -395,7 +400,11 @@ internal fun MockRunnerScreen(
                                 Modifier
                                     .fillMaxSize()
                                     .background(c.canvas.copy(alpha = 0.98f))
-                                    .clickable(enabled = false) {},
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(
@@ -1100,7 +1109,7 @@ internal fun MockReviewScreen(
     var filter by remember(attempt.attemptId) { mutableStateOf(ReviewFilter.ALL) }
     var reviewIndex by remember(attempt.attemptId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(tab, reviewIndex, mounted) {
+    LaunchedEffect(attempt.attemptId, tab, reviewIndex, mounted) {
         if (mounted && tab == ReviewTab.SOLUTIONS && reviewIndex in attempt.questions.indices) {
             session.jumpTo(reviewIndex)
         }
@@ -1419,6 +1428,7 @@ internal fun MockReviewScreen(
                     MockQuestionWebView(
                         session = session,
                         mounted = mounted,
+                        onVerifyExamSide = onOpenExamSideUrl?.let { open -> { open(ExamSideUrl.HOME_URL) } },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
@@ -1502,6 +1512,7 @@ internal fun MockQuestionWebView(
     session: MockExamSession,
     mounted: Boolean,
     modifier: Modifier = Modifier,
+    onVerifyExamSide: (() -> Unit)? = null,
 ) {
     val c = mockColors()
     Box(modifier.background(c.canvas)) {
@@ -1550,8 +1561,15 @@ internal fun MockQuestionWebView(
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.mock_question_challenge_body), color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
                 Spacer(Modifier.height(12.dp))
-                MockButton(stringResource(R.string.examside_retry), primary = true) {
-                    session.reloadCurrentQuestion()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onVerifyExamSide != null) {
+                        MockButton(stringResource(R.string.mock_open_examside_btn), primary = false) {
+                            onVerifyExamSide()
+                        }
+                    }
+                    MockButton(stringResource(R.string.examside_retry), primary = true) {
+                        session.reloadCurrentQuestion()
+                    }
                 }
             }
         } else if (session.questionIsolationFailed) {
@@ -1565,6 +1583,20 @@ internal fun MockQuestionWebView(
                 Text(stringResource(R.string.mock_question_isolate_error_title), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.mock_question_isolate_error_body), color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
+                val diag = session.questionDiagnostic
+                if (!diag.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        diag,
+                        color = c.inkSubtle,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(max = 340.dp),
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 MockButton(stringResource(R.string.examside_retry), primary = true) {
                     session.reloadCurrentQuestion()

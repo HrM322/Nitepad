@@ -1054,12 +1054,123 @@ class MockExamTest {
     }
 
     @Test
+    fun parserStopsAtTrailingMatchListAndColumnBoundaries() {
+        val html = """
+            <html><body>
+            <div>JEE Main 2025 (Online) 22nd January Morning Shift</div>
+            <div>MCQ (Single Correct Answer)+4−1</div>
+            <p>Select the correct statement.</p>
+            <h2>Explanation</h2><p>Therefore the correct answer is (B).</p>
+            <div>Match List</div>
+            <p>Match the Column below. Correct answer is (D).</p>
+            <h2>Explanation</h2><p>Correct answer is (D).</p>
+            </body></html>
+        """.trimIndent()
+        val meta = MockExamParser.extractFirstQuestionFromHtml(html, QuestionKind.SINGLE_MCQ)
+        assertEquals(QuestionKind.SINGLE_MCQ, meta.kind)
+        assertEquals(AnswerKey.Options(setOf("B")), meta.answerKey)
+
+        val matchHtml = """
+            <html><body>
+            <div>JEE Advanced 2024 Paper 1</div>
+            <div>Match the Column+4−1</div>
+            <p>Match entries in List I and List II.</p>
+            <h2>Answer</h2><p>Correct answer is (A)</p>
+            <h2>Explanation</h2><p>Row-by-row matching gives (A).</p>
+            <div>Match the Column</div>
+            <h2>Answer</h2><p>Correct answer is (C)</p>
+            </body></html>
+        """.trimIndent()
+        val matchMeta = MockExamParser.extractFirstQuestionFromHtml(matchHtml, QuestionKind.MATCH_LIST)
+        assertEquals(QuestionKind.MATCH_LIST, matchMeta.kind)
+        assertEquals(AnswerKey.Options(setOf("A")), matchMeta.answerKey)
+    }
+
+    @Test
+    fun examShieldDisplayAndAccessibilityHeuristicsAvoidFalsePositives() {
+        assertFalse(MockExamSecurityProbe.isCaptureDisplayName(null))
+        assertFalse(MockExamSecurityProbe.isCaptureDisplayName(""))
+        assertFalse(MockExamSecurityProbe.isCaptureDisplayName("Built-in Screen"))
+        assertFalse(MockExamSecurityProbe.isCaptureDisplayName("ZUI Internal Panel"))
+        assertTrue(MockExamSecurityProbe.isCaptureDisplayName("scrcpy"))
+        assertTrue(MockExamSecurityProbe.isCaptureDisplayName("Chromecast Living Room"))
+        assertTrue(MockExamSecurityProbe.isCaptureDisplayName("ScreenRecord_01"))
+        assertTrue(MockExamSecurityProbe.isCaptureDisplayName("HDMI-1"))
+        assertTrue(MockExamSecurityProbe.isCaptureDisplayName("my_virtual_display"))
+
+        // Default and inactive displays are never flagged.
+        assertFalse(MockExamSecurityProbe.shouldFlagDisplay(isDefault = true, isActiveState = true, isPresentation = true, isPrivate = false, isSecure = false, name = "scrcpy"))
+        assertFalse(MockExamSecurityProbe.shouldFlagDisplay(isDefault = false, isActiveState = false, isPresentation = true, isPrivate = false, isSecure = false, name = "scrcpy"))
+        // FLAG_PRIVATE is evaluated before !FLAG_SECURE so OEM/GMS internal private displays don't block.
+        assertFalse(MockExamSecurityProbe.shouldFlagDisplay(isDefault = false, isActiveState = true, isPresentation = false, isPrivate = true, isSecure = false, name = "ZUI Overlay"))
+        assertFalse(MockExamSecurityProbe.shouldFlagDisplay(isDefault = false, isActiveState = true, isPresentation = false, isPrivate = true, isSecure = false, name = null))
+        assertTrue(MockExamSecurityProbe.shouldFlagDisplay(isDefault = false, isActiveState = true, isPresentation = false, isPrivate = true, isSecure = true, name = "scrcpy-mirror"))
+        // Public displays still flag on presentation or non-secure.
+        assertTrue(MockExamSecurityProbe.shouldFlagDisplay(isDefault = false, isActiveState = true, isPresentation = true, isPrivate = false, isSecure = true, name = "External"))
+        assertTrue(MockExamSecurityProbe.shouldFlagDisplay(isDefault = false, isActiveState = true, isPresentation = false, isPrivate = false, isSecure = false, name = "External"))
+        assertFalse(MockExamSecurityProbe.shouldFlagDisplay(isDefault = false, isActiveState = true, isPresentation = false, isPrivate = false, isSecure = true, name = "Secure Display"))
+
+        // System apps and capability-free services are always allowed.
+        assertEquals(
+            AccessibilityVerdict.ALLOW,
+            MockExamSecurityProbe.classifyAccessibilityService(34, isSystem = true, isDeclaredTool = false, packageName = "com.oem.sys", canGestures = true, canRead = true, canScreenshot = true),
+        )
+        assertEquals(
+            AccessibilityVerdict.ALLOW,
+            MockExamSecurityProbe.classifyAccessibilityService(34, isSystem = false, isDeclaredTool = false, packageName = "com.example.idle", canGestures = false, canRead = false, canScreenshot = false),
+        )
+        // Known assistive packages (e.g. TalkBack) warn instead of blocking even on API < 31.
+        assertEquals(
+            AccessibilityVerdict.ALLOW,
+            MockExamSecurityProbe.classifyAccessibilityService(30, isSystem = false, isDeclaredTool = false, packageName = "com.google.android.marvin.talkback", canGestures = false, canRead = true, canScreenshot = false),
+        )
+        assertEquals(
+            AccessibilityVerdict.WARN,
+            MockExamSecurityProbe.classifyAccessibilityService(30, isSystem = false, isDeclaredTool = false, packageName = "com.google.android.marvin.talkback", canGestures = true, canRead = true, canScreenshot = false),
+        )
+        // Android 12+ (API 31+) honors isAccessibilityTool.
+        assertEquals(
+            AccessibilityVerdict.BLOCK,
+            MockExamSecurityProbe.classifyAccessibilityService(31, isSystem = false, isDeclaredTool = false, packageName = "com.bot.clicker", canGestures = false, canRead = true, canScreenshot = false),
+        )
+        assertEquals(
+            AccessibilityVerdict.ALLOW,
+            MockExamSecurityProbe.classifyAccessibilityService(34, isSystem = false, isDeclaredTool = true, packageName = "com.example.reader", canGestures = false, canRead = true, canScreenshot = false),
+        )
+        assertEquals(
+            AccessibilityVerdict.WARN,
+            MockExamSecurityProbe.classifyAccessibilityService(34, isSystem = false, isDeclaredTool = true, packageName = "com.example.switch", canGestures = true, canRead = true, canScreenshot = false),
+        )
+        // Android 8–11 (API < 31) blocks gesture/screenshot capable apps, warns read-only helpers.
+        assertEquals(
+            AccessibilityVerdict.WARN,
+            MockExamSecurityProbe.classifyAccessibilityService(29, isSystem = false, isDeclaredTool = false, packageName = "com.example.autofill", canGestures = false, canRead = true, canScreenshot = false),
+        )
+        assertEquals(
+            AccessibilityVerdict.BLOCK,
+            MockExamSecurityProbe.classifyAccessibilityService(29, isSystem = false, isDeclaredTool = false, packageName = "com.bot.clicker", canGestures = true, canRead = false, canScreenshot = false),
+        )
+        assertEquals(
+            AccessibilityVerdict.BLOCK,
+            MockExamSecurityProbe.classifyAccessibilityService(30, isSystem = false, isDeclaredTool = false, packageName = "com.bot.snap", canGestures = false, canRead = false, canScreenshot = true),
+        )
+    }
+
+    @Test
     fun examModeJsMaintainsStrictEs5AndNoBodyFallbackInvariants() {
         assertTrue(EXAM_MODE_JS.isNotBlank())
+        assertTrue(
+            "EXAM_MODE_JS must stay comfortably below the 65,535-byte JVM CONSTANT_Utf8 limit",
+            EXAM_MODE_JS.toByteArray(Charsets.UTF_8).size < 62_000,
+        )
         assertFalse("EXAM_MODE_JS must not fall back to document.body", EXAM_MODE_JS.contains("card || document.body"))
         assertFalse("EXAM_MODE_JS must not contain template backticks", EXAM_MODE_JS.contains('`'))
         assertTrue("EXAM_MODE_JS must install a MutationObserver", EXAM_MODE_JS.contains("MutationObserver"))
         assertTrue("EXAM_MODE_JS must enforce data-np-hide marker", EXAM_MODE_JS.contains("data-np-hide"))
+        assertTrue("EXAM_MODE_JS must scope header/footer CSS to top-level chrome", EXAM_MODE_JS.contains("body > header, body > footer"))
+        assertTrue("EXAM_MODE_JS must include Tier 3 anchorless fallback and multi_unanchored guard", EXAM_MODE_JS.contains("multi_unanchored"))
+        assertTrue("EXAM_MODE_JS must check dom_loading strictly", EXAM_MODE_JS.contains("document.readyState === 'loading'"))
+        assertTrue("EXAM_MODE_JS must return result payload synchronously", EXAM_MODE_JS.contains("return resultJson;"))
         assertFalse(
             "EXAM_MODE_JS must avoid Kotlin raw-string template interpolation tokens",
             Regex("""\$[A-Za-z_{]""").containsMatchIn(EXAM_MODE_JS),
