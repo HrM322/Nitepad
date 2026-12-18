@@ -2,7 +2,7 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
-## [1.2.2] - Unreleased
+## [1.2.2] - 2026-12-18
 
 ### Added
 - **Four build variants (`Nitepad` & `Notepad` × With / Without Spotify):** Added a Gradle `brand` flavor dimension (`nitepad` default + `notepad`) alongside `edition` (`spotify` + `nospotify`). The `notepad` variants use the **Notepad** app name, `applicationId = "com.nitepad.notepad"` (installable side by side with `com.nitepad`), and an original golden-yellow adaptive notepad default launcher icon (with monochrome themed layer). Both `spotify` and `nospotify` within each brand share that brand's package ID so switching editions keeps notes intact.
