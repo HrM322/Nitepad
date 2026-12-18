@@ -2,13 +2,18 @@ package com.xnotes.ui.mock
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -880,6 +886,36 @@ internal fun <T> MockSegmented(
     }
 }
 
+/** Shared motion tokens for smooth, cohesive 60/120 Hz Mock Test animations. */
+internal object MockMotion {
+    val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    fun <T> snappySpring() = spring<T>(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+    fun <T> gentleSpring() = spring<T>(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow)
+    fun <T> pressSpring() = spring<T>(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium)
+    fun <T> fastTween(ms: Int = 180) = tween<T>(durationMillis = ms, easing = EaseOut)
+    fun <T> mediumTween(ms: Int = 260) = tween<T>(durationMillis = ms, easing = EaseOut)
+}
+
+/** GPU-composited spring press scale with zero relayout. */
+@Composable
+internal fun Modifier.mockPressScale(
+    interactionSource: InteractionSource,
+    enabled: Boolean = true,
+    pressedScale: Float = 0.96f,
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && pressed) pressedScale else 1f,
+        animationSpec = MockMotion.pressSpring(),
+        label = "pressScale",
+    )
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
 /** Borderless-when-selected filter / choice chip matching Nitepad's tonal selection fill. */
 @Composable
 internal fun MockChip(
@@ -890,25 +926,32 @@ internal fun MockChip(
 ) {
     val c = mockColors()
     val shape = MaterialTheme.shapes.small
+    val interactionSource = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
         targetValue = if (selected) c.selBg else c.chipFill,
-        animationSpec = tween(140),
+        animationSpec = MockMotion.fastTween(180),
         label = "chipBg",
     )
     val fg by animateColorAsState(
         targetValue = if (selected) c.selFg else c.ink,
-        animationSpec = tween(140),
+        animationSpec = MockMotion.fastTween(180),
         label = "chipFg",
+    )
+    val borderCol by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else c.borderSubtle,
+        animationSpec = MockMotion.fastTween(180),
+        label = "chipBorder",
     )
     Box(
         modifier = modifier
+            .mockPressScale(interactionSource, pressedScale = 0.955f)
             .heightIn(min = 32.dp)
             .clip(shape)
             .background(bg)
-            .then(if (!selected) Modifier.border(1.dp, c.borderSubtle, shape) else Modifier)
+            .border(1.dp, borderCol, shape)
             .semantics { this.selected = selected }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -942,34 +985,54 @@ internal fun MockButton(
 ) {
     val c = mockColors()
     val shape = MaterialTheme.shapes.small
-    val fill = if (primary) (tint ?: c.accent) else Color.Transparent
-    val fg = when {
+    val interactionSource = remember { MutableInteractionSource() }
+    val targetFill = if (primary) (tint ?: c.accent) else Color.Transparent
+    val targetFg = when {
         primary && tint != null -> if (tint.luminance() > 0.45f) Color(0xFF0E1410) else Color.White
         primary -> c.onAccent
         tint != null -> tint
         else -> c.ink
     }
-    val border = when {
+    val targetBorder = when {
         primary -> Color.Transparent
         tint != null -> tint.copy(alpha = 0.45f)
         else -> c.borderStrong
     }
+    val fill by animateColorAsState(
+        targetValue = if (enabled) targetFill else targetFill.copy(alpha = 0.35f),
+        animationSpec = MockMotion.fastTween(170),
+        label = "btnFill",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (enabled) targetFg else c.inkMuted.copy(alpha = 0.55f),
+        animationSpec = MockMotion.fastTween(170),
+        label = "btnFg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (enabled) targetBorder else targetBorder.copy(alpha = 0.30f),
+        animationSpec = MockMotion.fastTween(170),
+        label = "btnBorder",
+    )
     Box(
         modifier = modifier
+            .mockPressScale(interactionSource, enabled = enabled, pressedScale = if (compact) 0.96f else 0.965f)
             .heightIn(min = if (compact) 34.dp else 38.dp)
             .clip(shape)
-            .background(if (enabled) fill else fill.copy(alpha = 0.35f))
-            .then(
-                if (!primary) Modifier.border(1.dp, if (enabled) border else border.copy(alpha = 0.3f), shape)
-                else Modifier
+            .background(fill)
+            .then(if (!primary) Modifier.border(1.dp, border, shape) else Modifier)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
             )
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = horizontalPadding, vertical = if (compact) 6.dp else 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (enabled) fg else c.inkMuted.copy(alpha = 0.55f),
+            color = fg,
             fontSize = if (compact) 12.5.sp else 13.sp,
             fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,

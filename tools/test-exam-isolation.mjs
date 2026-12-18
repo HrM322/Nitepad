@@ -245,6 +245,15 @@ class Element {
     this._notify('childList');
     return node;
   }
+  removeChild(node) {
+    const idx = this.childNodes.indexOf(node);
+    if (idx >= 0) {
+      this.childNodes.splice(idx, 1);
+      node.parentElement = null;
+      this._notify('childList');
+    }
+    return node;
+  }
   getAttribute(k) {
     return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null;
   }
@@ -372,6 +381,7 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
   const readyEvents = [];
   const secEvents = [];
   const optionToggles = [];
+  const optionElims = [];
   const win = {
     location: { pathname },
     ...(getComputedStyle ? { getComputedStyle } : {}),
@@ -379,6 +389,7 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
       onQuestionReady(json) { readyEvents.push(JSON.parse(json)); },
       onSecurityEvent(k, d) { secEvents.push({ k, d }); },
       onOptionToggle(letter, seq) { optionToggles.push({ letter, seq }); },
+      onOptionEliminate(letter, seq) { optionElims.push({ letter, seq }); },
     },
   };
 
@@ -448,7 +459,7 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
     return parts.join(' ').replace(/\s+/g, ' ').trim();
   };
 
-  return { doc, win, h, run, readyEvents, secEvents, optionToggles, advanceTimers, isNodeHidden, visibleText };
+  return { doc, win, h, run, readyEvents, secEvents, optionToggles, optionElims, advanceTimers, isNodeHidden, visibleText };
 }
 
 function examGoalPromo(h) {
@@ -1435,6 +1446,130 @@ test('33. Fallback when <4 options bind and Numerical badge guard skips (A)-(D) 
   assert.deepEqual(pNum.boundOptions, []);
   assert.equal(num.doc.getElementById('st-A').getAttribute('data-np-opt'), null);
   assert.equal(num.isNodeHidden(num.doc.getElementById('num-form')), true);
+});
+
+test('34. Optimistic single/multi MCQ toggle, Kotlin reconciliation, press feedback, ripple pulse, and badge/CSS tokens', () => {
+  const buildMcq = (h, doc) => {
+    doc.body.appendChild(h('main',
+      h('div', { id: 'q-1', class: 'question-card' },
+        h('div', 'JEE Main 2025 27th Jan'),
+        h('div', 'MCQ (Single Correct Answer) +4−1'),
+        h('p', 'Which value equals two plus two?'),
+        h('div', { id: 'opts' },
+          h('div', { id: 'o-A' }, h('span', { id: 'b-A' }, 'A'), h('span', 'Three')),
+          h('div', { id: 'o-B' }, h('span', { id: 'b-B' }, 'B'), h('span', 'Four')),
+          h('div', { id: 'o-C' }, h('span', { id: 'b-C' }, 'C'), h('span', 'Five')),
+          h('div', { id: 'o-D' }, h('span', { id: 'b-D' }, 'D'), h('span', 'Six')),
+        ),
+      ),
+    ));
+  };
+
+  // Single-MCQ optimistic toggle
+  const single = createEnv({ buildBody: buildMcq });
+  const ps = JSON.parse(single.run(false, true, true, 80, true, false));
+  assert.deepEqual(ps.boundOptions, ['A', 'B', 'C', 'D']);
+  assert.equal(single.doc.getElementById('b-A').getAttribute('data-np-badge'), '1');
+  const styleText = single.doc.querySelectorAll('style').map((s) => s.textContent).join('\n');
+  assert.ok(styleText.includes('@keyframes npOptRip'));
+  assert.ok(styleText.includes('prefers-reduced-motion: reduce'));
+  assert.ok(styleText.includes('[data-np-opt]::before'));
+  assert.ok(styleText.includes('--np-opt-sel-glow'));
+  assert.ok(styleText.includes('\\00d7'));
+
+  // Press feedback sets data-np-pressed without preventDefault, and clears on >10px scroll/drag
+  const oB = single.doc.getElementById('o-B');
+  oB.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 50 });
+  const pd = { type: 'pointerdown', target: oB, clientX: 60, clientY: 45 };
+  single.doc.dispatchEvent(pd);
+  assert.equal(pd.defaultPrevented, false);
+  assert.equal(oB.getAttribute('data-np-pressed'), '1');
+  single.doc.dispatchEvent({ type: 'pointermove', target: oB, clientX: 60, clientY: 62 });
+  assert.equal(oB.getAttribute('data-np-pressed'), null);
+
+  // Optimistic click immediately marks B selected + sets ripple pulse & coords, then A replaces B
+  single.doc.dispatchEvent({ type: 'click', target: oB, clientX: 60, clientY: 45 });
+  assert.equal(oB.getAttribute('data-np-selected'), '1');
+  assert.equal(oB.getAttribute('data-np-pulse'), '1');
+  assert.equal(oB.style._vars['--np-rx'], '50px');
+  assert.equal(oB.style._vars['--np-ry'], '25px');
+  single.advanceTimers(500);
+  assert.equal(oB.getAttribute('data-np-pulse'), null);
+
+  single.doc.dispatchEvent({ type: 'click', target: single.doc.getElementById('o-A'), clientX: 0, clientY: 0 });
+  assert.equal(single.doc.getElementById('o-A').getAttribute('data-np-selected'), '1');
+  assert.equal(oB.getAttribute('data-np-selected'), null);
+
+  // Kotlin authoritative reconciliation (e.g. rejected when paused) overrides optimistic state
+  single.win.__npSetSelected(['B'], '#16a34a', []);
+  assert.equal(oB.getAttribute('data-np-selected'), '1');
+  assert.equal(single.doc.getElementById('o-A').getAttribute('data-np-selected'), null);
+  assert.equal(single.doc.documentElement.style._vars['--np-opt-sel-glow'], 'rgba(22,163,74,0.18)');
+
+  // Multi-MCQ optimistic toggle retains multiple selections
+  const multi = createEnv({ buildBody: buildMcq });
+  multi.run(false, true, true, 81, true, true);
+  multi.doc.dispatchEvent({ type: 'click', target: multi.doc.getElementById('o-A') });
+  multi.doc.dispatchEvent({ type: 'click', target: multi.doc.getElementById('o-C') });
+  assert.equal(multi.doc.getElementById('o-A').getAttribute('data-np-selected'), '1');
+  assert.equal(multi.doc.getElementById('o-C').getAttribute('data-np-selected'), '1');
+  multi.doc.dispatchEvent({ type: 'click', target: multi.doc.getElementById('o-A') });
+  assert.equal(multi.doc.getElementById('o-A').getAttribute('data-np-selected'), null);
+  assert.equal(multi.doc.getElementById('o-C').getAttribute('data-np-selected'), '1');
+});
+
+test('35. Option elimination button is text-free, toggles data-np-elim without selecting, clears on select, and does not duplicate', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q-1' },
+          h('div', 'JEE Main 2025 28th Jan'),
+          h('div', 'MCQ (Single Correct Answer) +4−1'),
+          h('p', 'Pick the prime number from the choices below.'),
+          h('div', { id: 'opts' },
+            h('div', { id: 'o-A' }, h('span', 'A'), h('span', 'Four')),
+            h('div', { id: 'o-B' }, h('span', 'B'), h('span', 'Six')),
+            h('div', { id: 'o-C' }, h('span', 'C'), h('span', 'Seven')),
+            h('div', { id: 'o-D' }, h('span', 'D'), h('span', 'Nine')),
+          ),
+        ),
+      ));
+    },
+  });
+  env.run(false, true, true, 90, true, false);
+  const eBtns = env.doc.querySelectorAll('[data-np-elim-btn]');
+  assert.equal(eBtns.length, 4);
+  for (const b of eBtns) assert.equal(b.textContent, '');
+
+  // Select A, then eliminate A -> clears selection and calls onOptionEliminate without extra onOptionToggle
+  env.doc.dispatchEvent({ type: 'click', target: env.doc.getElementById('o-A') });
+  assert.equal(env.doc.getElementById('o-A').getAttribute('data-np-selected'), '1');
+  assert.equal(env.optionToggles.length, 1);
+
+  const elimA = env.doc.querySelectorAll('[data-np-elim-btn="A"]')[0];
+  env.doc.dispatchEvent({ type: 'click', target: elimA });
+  assert.equal(env.doc.getElementById('o-A').getAttribute('data-np-selected'), null);
+  assert.equal(env.doc.getElementById('o-A').getAttribute('data-np-elim'), '1');
+  assert.equal(env.optionToggles.length, 1);
+  assert.deepEqual(env.optionElims, [{ letter: 'A', seq: 90 }]);
+
+  // Tapping eliminated option A selects it and clears data-np-elim
+  env.doc.dispatchEvent({ type: 'click', target: env.doc.getElementById('o-A') });
+  assert.equal(env.doc.getElementById('o-A').getAttribute('data-np-selected'), '1');
+  assert.equal(env.doc.getElementById('o-A').getAttribute('data-np-elim'), null);
+
+  // Syncing both selected & eliminated via __npSetSelected
+  env.win.__npSetSelected(['C'], null, ['B', 'D']);
+  assert.equal(env.doc.getElementById('o-C').getAttribute('data-np-selected'), '1');
+  assert.equal(env.doc.getElementById('o-B').getAttribute('data-np-elim'), '1');
+  assert.equal(env.doc.getElementById('o-D').getAttribute('data-np-elim'), '1');
+
+  // Re-applying isolation does not duplicate [data-np-elim-btn] and preserves state on same seq; reveal removes UI buttons
+  env.run(false, false, true, 90, true, false);
+  assert.equal(env.doc.querySelectorAll('[data-np-elim-btn]').length, 4);
+  assert.equal(env.doc.getElementById('o-B').getAttribute('data-np-elim'), '1');
+  env.run(true, false, false, 90, false, false);
+  assert.equal(env.doc.querySelectorAll('[data-np-ui="1"]').length, 0);
 });
 
 console.log(`\nAll ${passed} EXAM_MODE_JS isolation & security tests passed!`);

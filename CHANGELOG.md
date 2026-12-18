@@ -2,6 +2,24 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.2.5] - 2026-12-15 (versionCode 86)
+
+### Added & Improved (Mock Tests — smooth animations & exam UX upgrades)
+- **Buttery-smooth inline MCQ option selection (`EXAM_MODE_JS` + `MockExamSession`):**
+  - Added instant `pointerdown` press-down feedback (`data-np-pressed="1"`, scale `0.982`, cancelled automatically on > 10 px scroll/drag or `pointercancel`/`scroll` without ever calling `preventDefault()`), keeping native scrolling and tap synthesis smooth.
+  - Added zero-latency optimistic selection toggling for both single-MCQ and multi-MCQ questions (6th `isMulti` argument), while keeping Kotlin's `MockExamBridge.onOptionToggle` authoritative so `syncSelectedOptionsToWebView()` immediately reconciles state (including reverting taps when paused or blocked).
+  - Replaced abrupt inset `box-shadow` snaps with GPU-composited animations: a spring-overshoot sliding left accent bar (`::before` `scaleY` + `opacity`), an expanding radial tap wash (`::after` `@keyframes npOptRip` positioned at tap coordinates), smooth background/border/soft-glow/opacity transitions, an animated letter-chip highlight (`data-np-badge="1"`), a light native Compose haptic tick on option toggle/elimination, and `@media (prefers-reduced-motion: reduce)` support.
+- **Cohesive native Mock Test animations (`MockMotion`, `Modifier.mockPressScale`):**
+  - Replaced abrupt WebView `alpha` snaps with `hideWebViewImmediate` / `revealWebViewSmooth` (220 ms `DecelerateInterpolator(1.8f)` fade + subtle 8 dp vertical settle, cancelling cleanly on rapid navigation and teardown).
+  - Added `AnimatedVisibility` fade/scale for the paused overlay, `AnimatedContent` for loading/error/challenge/isolation overlays inside `MockQuestionWebView`, damped-spring progress fill on the 2 dp answered-progress rail, `animateContentSize` + `AnimatedContent` for the bottom response bar and selected-answer pill, smooth numeric keypad expand/collapse, smooth countdown color interpolation + gentle final-60 s pulse, split scrim-fade + right-edge horizontal slide on the palette drawer, `animateColorAsState` + GPU spring press-scale (`graphicsLayer`) on `MockButton`, `MockChip`, `PaletteBadgeTile`, review question tiles, numeric keypad keys, and fallback `A–D` pills, direction-aware `AnimatedContent` across Hub (`Builder`/`History`) and Review (`Summary`/`Answer key`/`Solutions`) tabs, phase-bucketed `AnimatedContent` across Hub/Instructions/Runner/Review (grouping `RUNNING`/`PAUSED` so 1 s ticks never trigger transitions), and staggered animated score/subject/trend bars in Analysis.
+- **5 new Mock Test UX features:**
+  - **Option elimination (strikethrough):** Subtle text-free `×` toggle button (`data-np-elim-btn`, rendered via CSS `::before` so DOM text/extraction stays untouched and cleaned up on re-apply/reveal) on each inline MCQ option — plus long-press on fallback `A–D` pills — to smoothly dim and strike out ruled-out choices; tapping a crossed-out option selects it and clears the strike.
+  - **Live per-question timer pill + tap-to-hide main timer:** Upgraded the per-question elapsed readout into a color-transitioning pill (neutral `< 3 min`, amber `3–5 min`, danger `>= 5 min`), and made the main countdown chip tap-to-hide (persisted in `mock_tests_prefs`).
+  - **Persisted question text-size controls (`A−` / `A+`):** Added a compact `A−` / `A+` control pill (85%–150%, with tap-to-reset `%` indicator when customized) in the runner metadata bar and Solutions header, persisted to `mock_tests_prefs`.
+  - **Palette quick filters:** Added `All`, `Left` (unanswered/not visited/unanswered-marked), and `Marked` quick-filter chips with live counts inside `QuestionPalettePanel`.
+  - **1-tap "Retry wrong & skipped" drill:** Wired `MockAnalysisTab` to `MockExamSession.startMistakeDrill(attempt, includeSkipped = true)` whenever unattempted questions exist (labeled `Retry skipped (N)` when wrong count is 0, or `Retry wrong & skipped (N)` otherwise).
+- **Tests:** Extended `tools/test-exam-isolation.mjs` to 35 passing Node DOM tests (covering `removeChild`, optimistic single/multi toggle, Kotlin reconciliation, press-down drag cancel, ripple coordinates/pulse cleanup, badge/reduced-motion CSS, and option elimination lifecycle) and updated `MockExamTest.kt`.
+
 ## [1.2.4] - 2026-12-15 (versionCode 85)
 
 ### Changed & Fixed (Mock Tests — cleaner live exam & direct inline option selection)

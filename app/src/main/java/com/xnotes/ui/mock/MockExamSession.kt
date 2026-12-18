@@ -11,6 +11,7 @@ import android.util.Log
 import android.view.ActionMode
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -116,6 +117,7 @@ class MockExamBridge(
     private val onHtmlCaptured: (Int, String) -> Unit,
     private val onSecurity: (String, String) -> Unit = { _, _ -> },
     private val onOptionSelect: (String, Int) -> Unit = { _, _ -> },
+    private val onOptionElim: (String, Int) -> Unit = { _, _ -> },
 ) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -133,6 +135,15 @@ class MockExamBridge(
         if (clean.length != 1 || clean[0] !in 'A'..'D') return
         main.post {
             runCatching { if (isTrustedOrigin()) onOptionSelect(clean, seq) }
+        }
+    }
+
+    @JavascriptInterface
+    fun onOptionEliminate(letter: String, seq: Int) {
+        val clean = letter.trim().uppercase(Locale.US)
+        if (clean.length != 1 || clean[0] !in 'A'..'D') return
+        main.post {
+            runCatching { if (isTrustedOrigin()) onOptionElim(clean, seq) }
         }
     }
 
@@ -201,10 +212,34 @@ class MockExamSession(context: Context) {
     internal var themeStyle by mutableStateOf(MockThemeStyle.fromId(prefs.getString("theme_style", null)))
         private set
 
+    internal var questionTextZoom by mutableIntStateOf(prefs.getInt("question_text_zoom", 100).coerceIn(85, 150))
+        private set
+
+    internal var hideMainTimer by mutableStateOf(prefs.getBoolean("hide_main_timer", false))
+        private set
+
     internal fun setThemeStyle(style: MockThemeStyle) {
         if (themeStyle == style) return
         themeStyle = style
         runCatching { prefs.edit().putString("theme_style", style.id).apply() }
+    }
+
+    internal fun adjustQuestionTextZoom(delta: Int) {
+        val next = (questionTextZoom + delta).coerceIn(85, 150)
+        if (next == questionTextZoom) return
+        questionTextZoom = next
+        runCatching { prefs.edit().putInt("question_text_zoom", next).apply() }
+        runCatching { webView?.settings?.textZoom = next }
+    }
+
+    internal fun resetQuestionTextZoom() {
+        adjustQuestionTextZoom(100 - questionTextZoom)
+    }
+
+    internal fun toggleHideMainTimer() {
+        val next = !hideMainTimer
+        hideMainTimer = next
+        runCatching { prefs.edit().putBoolean("hide_main_timer", next).apply() }
     }
 
     internal fun toggleThemeStyle() {
@@ -265,6 +300,10 @@ class MockExamSession(context: Context) {
     var questionReady by mutableStateOf(false)
         private set
     var questionInlineOptions by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var eliminatedOptions by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+        private set
+    internal var optionHapticTick by mutableIntStateOf(0)
         private set
     private var lastAccentHex: String? = null
     var questionIsolationFailed by mutableStateOf(false)
@@ -1222,7 +1261,7 @@ class MockExamSession(context: Context) {
         questionIsolationFailed = false
         questionNeedsChallenge = false
         questionDiagnostic = null
-        webView?.alpha = 0f
+        hideWebViewImmediate(webView)
     }
 
     private fun openFreshAttempt(attempt: MockAttempt) {
@@ -1234,6 +1273,7 @@ class MockExamSession(context: Context) {
         currentAttempt = attempt
         resumableAttempt = attempt
         draftResponse = UserResponse()
+        eliminatedOptions = emptyMap()
         persistActiveAsync(attempt)
         syncExamLockFlags()
         refreshSecurityEnvironment()
@@ -1413,6 +1453,7 @@ class MockExamSession(context: Context) {
             currentAttempt = null
         }
         resumableAttempt = null
+        eliminatedOptions = emptyMap()
         pendingHumanChallenge = null
         ledger = null
         activeIntegrity = IntegrityReport.EMPTY
@@ -1488,10 +1529,14 @@ class MockExamSession(context: Context) {
 
     fun toggleOption(letter: String) {
         val a = currentAttempt ?: return
-        if (!canMutateActiveAttempt(a)) return
+        if (!canMutateActiveAttempt(a)) {
+            syncSelectedOptionsToWebView()
+            return
+        }
         val q = a.questions.getOrNull(a.currentIndex) ?: return
         val upper = letter.uppercase(Locale.US)
-        draftResponse = when (q.kind) {
+        if (upper.length != 1 || upper[0] !in 'A'..'D') return
+        val nextResp = when (q.kind) {
             QuestionKind.MULTI_MCQ -> {
                 val next = draftResponse.selectedOptions.toMutableSet()
                 if (!next.add(upper)) next.remove(upper)
@@ -1503,7 +1548,45 @@ class MockExamSession(context: Context) {
             }
             QuestionKind.NUMERICAL -> draftResponse
         }
+        if (nextResp != draftResponse) {
+            draftResponse = nextResp
+            if (upper in nextResp.selectedOptions) {
+                val curElim = eliminatedOptions[q.id]
+                if (curElim != null && upper in curElim) {
+                    val trimmed = curElim - upper
+                    eliminatedOptions = if (trimmed.isEmpty()) eliminatedOptions - q.id else eliminatedOptions + (q.id to trimmed)
+                }
+            }
+            optionHapticTick++
+        }
         syncSelectedOptionsToWebView()
+    }
+
+    fun toggleEliminateOption(letter: String) {
+        val a = currentAttempt ?: return
+        if (!canMutateActiveAttempt(a)) {
+            syncSelectedOptionsToWebView()
+            return
+        }
+        val q = a.questions.getOrNull(a.currentIndex) ?: return
+        if (q.kind == QuestionKind.NUMERICAL) return
+        val upper = letter.uppercase(Locale.US)
+        if (upper.length != 1 || upper[0] !in 'A'..'D') return
+        val cur = eliminatedOptions[q.id].orEmpty()
+        val nowElim = upper !in cur
+        val updated = if (nowElim) cur + upper else cur - upper
+        eliminatedOptions = if (updated.isEmpty()) eliminatedOptions - q.id else eliminatedOptions + (q.id to updated)
+        if (nowElim && upper in draftResponse.selectedOptions) {
+            draftResponse = UserResponse(selectedOptions = draftResponse.selectedOptions - upper)
+        }
+        optionHapticTick++
+        syncSelectedOptionsToWebView()
+    }
+
+    internal fun currentEliminatedOptions(): Set<String> {
+        val a = currentAttempt ?: return emptySet()
+        val q = a.questions.getOrNull(a.currentIndex) ?: return emptySet()
+        return eliminatedOptions[q.id].orEmpty()
     }
 
     fun appendNumericChar(ch: Char) {
@@ -1683,6 +1766,7 @@ class MockExamSession(context: Context) {
         val a = currentAttempt ?: return
         if (a.phase == AttemptPhase.SUBMITTED) return
         stopTimer()
+        eliminatedOptions = emptyMap()
         val updated = a.questions.toMutableList()
         val cur = a.currentIndex
         if (cur in updated.indices && draftResponse != updated[cur].response) {
@@ -1924,6 +2008,32 @@ class MockExamSession(context: Context) {
         }
     }
 
+    private fun hideWebViewImmediate(wv: WebView?) {
+        wv ?: return
+        wv.animate().cancel()
+        wv.alpha = 0f
+        wv.translationY = 0f
+    }
+
+    private fun revealWebViewSmooth(wv: WebView?, animate: Boolean) {
+        wv ?: return
+        wv.animate().cancel()
+        if (!animate || wv.alpha >= 0.99f) {
+            wv.alpha = 1f
+            wv.translationY = 0f
+            return
+        }
+        val shift = wv.resources.displayMetrics.density * 8f
+        wv.alpha = 0f
+        wv.translationY = shift
+        wv.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(220L)
+            .setInterpolator(DecelerateInterpolator(1.8f))
+            .start()
+    }
+
     fun toggleNightInvert() {
         nightInvert = !nightInvert
         webView?.let { applyInvertCss(it, nightInvert, webTint) }
@@ -1960,7 +2070,11 @@ class MockExamSession(context: Context) {
         wv.translationY = 0f
         wv.scaleX = 1f
         wv.scaleY = 1f
-        wv.alpha = if (questionReady && questionError == null && !questionIsolationFailed && !questionNeedsChallenge) 1f else 0f
+        if (questionReady && questionError == null && !questionIsolationFailed && !questionNeedsChallenge) {
+            revealWebViewSmooth(wv, animate = false)
+        } else {
+            hideWebViewImmediate(wv)
+        }
         wv.onResume()
         val token = ++hostToken
         mainHandler.post {
@@ -2028,7 +2142,7 @@ class MockExamSession(context: Context) {
                     injectExamMode(wv, reveal, hideMeta, lockWeb, loadSeq)
                     scheduleHydrationGuard(wv, q.id, reveal, hideMeta, lockWeb, loadSeq)
                 }
-                if (!questionLoading && questionReady) wv.alpha = 1f
+                if (!questionLoading && questionReady) revealWebViewSmooth(wv, animate = false)
                 return
             }
             // Recover an in-flight or stuck load (e.g. interrupted by pause/resume or Rough Sheet switch).
@@ -2040,7 +2154,7 @@ class MockExamSession(context: Context) {
             if (sameLoaded && (wv.progress >= 100 || pageFinishedAtMs > 0L)) {
                 if (pageFinishedAtMs == 0L) pageFinishedAtMs = SystemClock.elapsedRealtime()
                 questionLoading = true
-                wv.alpha = 0f
+                hideWebViewImmediate(wv)
                 injectExamMode(wv, reveal, hideMeta, lockWeb, loadSeq)
                 scheduleHydrationGuard(wv, q.id, reveal, hideMeta, lockWeb, loadSeq)
                 startRevealWatchdog(wv, loadSeq, reveal, hideMeta, lockWeb, postFinish = true)
@@ -2076,7 +2190,7 @@ class MockExamSession(context: Context) {
         isolationRetryJob?.cancel()
         hydrationGuardJob?.cancel()
         // Keep the WebView hidden until single-question isolation succeeds (never flash Q2–Q4 or answers).
-        wv.alpha = 0f
+        hideWebViewImmediate(wv)
         wv.loadUrl(q.url)
         startRevealWatchdog(wv, seq, reveal, hideMeta, lockWeb, postFinish = false)
     }
@@ -2097,9 +2211,10 @@ class MockExamSession(context: Context) {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
             setSupportMultipleWindows(false)
+            textZoom = questionTextZoom
         }
         wv.setBackgroundColor(bgArgb)
-        wv.alpha = 0f
+        hideWebViewImmediate(wv)
         val lockWeb = isSecurityLocked && !loadedReveal
         wv.examLocked = lockWeb
         MockExamSecurityProbe.applyWebViewProtection(wv, locked = lockWeb)
@@ -2116,6 +2231,11 @@ class MockExamSession(context: Context) {
             onOptionSelect = { letter, seq ->
                 if (seq == loadSeq && !loadedReveal && questionReady) {
                     toggleOption(letter)
+                }
+            },
+            onOptionElim = { letter, seq ->
+                if (seq == loadSeq && !loadedReveal && questionReady) {
+                    toggleEliminateOption(letter)
                 }
             },
         )
@@ -2160,7 +2280,7 @@ class MockExamSession(context: Context) {
                 lastReadySig = ""
                 isolationRetryJob?.cancel()
                 hydrationGuardJob?.cancel()
-                target.alpha = 0f
+                hideWebViewImmediate(target)
                 startRevealWatchdog(target, loadSeq, loadedReveal, loadedHideMeta, !loadedReveal, postFinish = false)
             }
 
@@ -2216,7 +2336,7 @@ class MockExamSession(context: Context) {
                     questionNeedsChallenge = false
                     questionDiagnostic = null
                     questionError = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: ""
-                    view?.alpha = 0f
+                    hideWebViewImmediate(view)
                 }
             }
 
@@ -2297,7 +2417,7 @@ class MockExamSession(context: Context) {
         questionIsolationFailed = false
         questionNeedsChallenge = true
         questionDiagnostic = null
-        webView?.alpha = 0f
+        hideWebViewImmediate(webView)
         Log.w(LOG_TAG, "Question requires ExamSIDE verification (seq=$loadSeq, reason=$reason)")
     }
 
@@ -2313,7 +2433,7 @@ class MockExamSession(context: Context) {
         questionReady = false
         questionInlineOptions = emptySet()
         questionNeedsChallenge = false
-        webView?.alpha = 0f
+        hideWebViewImmediate(webView)
         if (lastHttpErrorStatus == 404 || lastHttpErrorStatus == 410 || lastHttpErrorStatus == 429 || lastHttpErrorStatus in 500..599) {
             questionIsolationFailed = false
             questionDiagnostic = null
@@ -2403,7 +2523,7 @@ class MockExamSession(context: Context) {
         }
         val readySig = "$seq|${if (loadedReveal) 1 else 0}|${if (loadedHideMeta) 1 else 0}|$badge|${answerText.length}|${explanationText.length}|${parsed.optJSONArray("options")?.toString().orEmpty()}|${parsedBound.sorted().joinToString(",")}"
         if (questionReady && readySig == lastReadySig) {
-            webView?.alpha = 1f
+            revealWebViewSmooth(webView, animate = false)
             return
         }
         lastReadySig = readySig
@@ -2480,7 +2600,7 @@ class MockExamSession(context: Context) {
         }
         webView?.let { wv ->
             if (!wasReady) wv.scrollTo(0, 0)
-            wv.alpha = 1f
+            revealWebViewSmooth(wv, animate = !wasReady)
         }
     }
 
@@ -2518,7 +2638,11 @@ class MockExamSession(context: Context) {
         syncSelectedOptionsToWebView(selected, lastAccentHex)
     }
 
-    internal fun syncSelectedOptionsToWebView(selected: Set<String>, accentHex: String?) {
+    internal fun syncSelectedOptionsToWebView(
+        selected: Set<String>,
+        accentHex: String?,
+        eliminated: Set<String> = currentEliminatedOptions(),
+    ) {
         val safeHex = accentHex?.takeIf { HEX_COLOR_RE.matches(it) }
         lastAccentHex = safeHex
         val wv = webView ?: return
@@ -2528,15 +2652,22 @@ class MockExamSession(context: Context) {
             .filter { it.length == 1 && it[0] in 'A'..'D' }
             .sorted()
             .joinToString(",") { "'$it'" }
+        val elimClean = eliminated.asSequence()
+            .map { it.trim().uppercase(Locale.US) }
+            .filter { it.length == 1 && it[0] in 'A'..'D' }
+            .sorted()
+            .joinToString(",") { "'$it'" }
         val hexArg = safeHex?.let { "'$it'" } ?: "null"
         runCatching {
-            wv.evaluateJavascript("(function(){try{if(window.__npSetSelected)window.__npSetSelected([$clean],$hexArg);}catch(e){}})();", null)
+            wv.evaluateJavascript("(function(){try{if(window.__npSetSelected)window.__npSetSelected([$clean],$hexArg,[$elimClean]);}catch(e){}})();", null)
         }
     }
 
     private fun injectExamMode(wv: WebView, revealSolution: Boolean, hideMeta: Boolean, lockInput: Boolean, seq: Int) {
-        val allowSelect = !revealSolution && lockInput && currentLoadedKind() != QuestionKind.NUMERICAL
-        val script = "($EXAM_MODE_JS)(${if (revealSolution) "true" else "false"}, ${if (hideMeta) "true" else "false"}, ${if (lockInput) "true" else "false"}, $seq, ${if (allowSelect) "true" else "false"});"
+        val kind = currentLoadedKind()
+        val allowSelect = !revealSolution && lockInput && kind != QuestionKind.NUMERICAL
+        val isMulti = kind == QuestionKind.MULTI_MCQ
+        val script = "($EXAM_MODE_JS)(${if (revealSolution) "true" else "false"}, ${if (hideMeta) "true" else "false"}, ${if (lockInput) "true" else "false"}, $seq, ${if (allowSelect) "true" else "false"}, ${if (isMulti) "true" else "false"});"
         runCatching {
             wv.evaluateJavascript(script) { raw ->
                 if (seq != loadSeq || webView !== wv) return@evaluateJavascript
@@ -2860,6 +2991,7 @@ class MockExamSession(context: Context) {
         scope.cancel()
         webView?.let { wv ->
             runCatching {
+                wv.animate().cancel()
                 wv.stopLoading()
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.destroy()
@@ -2882,7 +3014,7 @@ class MockExamSession(context: Context) {
  * [MockExamBridge.onQuestionReady]. Never falls back to revealing `document.body`.
  */
 internal val EXAM_MODE_JS_PART1 = """
-function(reveal, hideMeta, lockInput, seq, allowSelect) {
+function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
   try {
     var root = document.documentElement;
     var styleId = 'nitepad-mock-exam-style';
@@ -2897,10 +3029,25 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
         'html.nitepad-exam-locked .nitepad-exam-spoiler, html.nitepad-exam-locked [data-np-spoiler="1"] { display: none !important; visibility: hidden !important; }',
         'html.nitepad-exam-locked, html.nitepad-exam-locked * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }',
         'html.nitepad-exam-locked .nitepad-exam-nolick, html.nitepad-exam-locked .nitepad-mock-card a { pointer-events: none !important; }',
+        '@keyframes npOptRip { 0% { opacity: 0.28; transform: translate3d(-50%,-50%,0) scale(0.06); } 100% { opacity: 0; transform: translate3d(-50%,-50%,0) scale(1); } }',
         'html.nitepad-exam-locked .nitepad-exam-nolick { background: var(--np-opt-bg, #f8fafc) !important; border-color: var(--np-opt-border, #cbd5e1) !important; box-shadow: none !important; }',
-        'html.nitepad-exam-locked [data-np-opt] { pointer-events: auto !important; cursor: pointer !important; -webkit-tap-highlight-color: transparent !important; background: var(--np-opt-bg, #f8fafc) !important; border: 1.5px solid var(--np-opt-border, #cbd5e1) !important; border-radius: 10px !important; box-shadow: none !important; outline: none !important; transition: background-color 120ms ease, border-color 120ms ease !important; }',
+        'html.nitepad-exam-locked [data-np-opt] { position: relative !important; overflow: hidden !important; pointer-events: auto !important; cursor: pointer !important; -webkit-tap-highlight-color: transparent !important; background-color: var(--np-opt-bg, #f8fafc) !important; background-image: none !important; border: 1.5px solid var(--np-opt-border, #cbd5e1) !important; border-radius: 12px !important; padding-right: 44px !important; box-shadow: 0 0 0 0 transparent !important; outline: none !important; transform: translate3d(0,0,0) scale(1) !important; opacity: 1 !important; transition: transform 220ms cubic-bezier(0.22,1,0.36,1), background-color 220ms cubic-bezier(0.22,1,0.36,1), border-color 220ms cubic-bezier(0.22,1,0.36,1), box-shadow 260ms cubic-bezier(0.22,1,0.36,1), opacity 220ms ease, filter 220ms ease !important; }',
+        'html.nitepad-exam-locked [data-np-opt]::before { content: "" !important; position: absolute !important; left: 0 !important; top: 8px !important; bottom: 8px !important; width: 4px !important; border-radius: 0 4px 4px 0 !important; background-color: var(--np-opt-sel-border, #2563eb) !important; opacity: 0 !important; transform: translate3d(-4px,0,0) scaleY(0.2) !important; transform-origin: center !important; pointer-events: none !important; transition: transform 280ms cubic-bezier(0.34,1.56,0.64,1), opacity 180ms ease !important; }',
+        'html.nitepad-exam-locked [data-np-opt]::after { content: "" !important; position: absolute !important; left: var(--np-rx, 50%) !important; top: var(--np-ry, 50%) !important; width: 520px !important; height: 520px !important; border-radius: 50% !important; background-color: var(--np-opt-sel-border, #2563eb) !important; opacity: 0 !important; pointer-events: none !important; transform: translate3d(-50%,-50%,0) scale(0.06) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-pulse="1"]::after { animation: npOptRip 460ms cubic-bezier(0.22,1,0.36,1) forwards !important; }',
         'html.nitepad-exam-locked [data-np-opt] * { pointer-events: none !important; }',
-        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"] { background: var(--np-opt-sel-bg, rgba(37,99,235,0.13)) !important; border-color: var(--np-opt-sel-border, #2563eb) !important; box-shadow: inset 4px 0 0 var(--np-opt-sel-border, #2563eb) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-pressed="1"] { transform: translate3d(0,0,0) scale(0.982) !important; transition-duration: 90ms !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"] { background-color: var(--np-opt-sel-bg, rgba(37,99,235,0.13)) !important; border-color: var(--np-opt-sel-border, #2563eb) !important; box-shadow: 0 2px 10px var(--np-opt-sel-glow, rgba(37,99,235,0.18)) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"]::before { opacity: 1 !important; transform: translate3d(0,0,0) scaleY(1) !important; }',
+        'html.nitepad-exam-locked [data-np-opt] [data-np-badge="1"] { border-radius: 6px !important; transition: background-color 200ms cubic-bezier(0.22,1,0.36,1), color 200ms ease, border-color 200ms ease, transform 260ms cubic-bezier(0.34,1.56,0.64,1) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"] [data-np-badge="1"] { background-color: var(--np-opt-sel-border, #2563eb) !important; border-color: var(--np-opt-sel-border, #2563eb) !important; color: #ffffff !important; transform: scale(1.06) !important; }',
+        'html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn] { pointer-events: auto !important; position: absolute !important; right: 8px !important; top: 50% !important; width: 28px !important; height: 28px !important; margin-top: -14px !important; border-radius: 50% !important; display: flex !important; align-items: center !important; justify-content: center !important; color: #64748b !important; background-color: transparent !important; opacity: 0.58 !important; font-size: 16px !important; line-height: 1 !important; font-weight: 500 !important; z-index: 2 !important; text-decoration: none !important; transition: opacity 180ms ease, background-color 180ms ease, transform 220ms cubic-bezier(0.34,1.56,0.64,1), color 180ms ease !important; }',
+        'html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn]::before { content: "\\00d7" !important; display: block !important; line-height: 1 !important; }',
+        'html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn]:active { background-color: rgba(100,116,139,0.18) !important; transform: scale(0.86) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-elim="1"] { opacity: 0.42 !important; filter: grayscale(0.55) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-elim="1"] * { text-decoration: line-through !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-elim="1"] [data-np-elim-btn] { opacity: 0.92 !important; text-decoration: none !important; transform: rotate(45deg) !important; }',
+        '@media (prefers-reduced-motion: reduce) { html.nitepad-exam-locked [data-np-opt], html.nitepad-exam-locked [data-np-opt]::before, html.nitepad-exam-locked [data-np-opt] [data-np-badge="1"], html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn] { transition-duration: 1ms !important; } html.nitepad-exam-locked [data-np-opt][data-np-pulse="1"]::after { animation: none !important; } }',
         'html.nitepad-exam-revealed .nitepad-exam-solution { display: block !important; visibility: visible !important; opacity: 1 !important; max-height: none !important; height: auto !important; overflow: visible !important; }',
         'html.nitepad-exam-revealed .nitepad-exam-stale, html.nitepad-exam-revealed [data-np-stale="1"] { display: none !important; }',
         'nav, aside, body > header, body > footer { display: none !important; }',
@@ -2918,6 +3065,7 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
       hideMeta: !!hideMeta,
       lockInput: lockVal,
       allowSelect: allowSelect === undefined ? (!reveal && lockVal) : (!!allowSelect && !reveal && lockVal),
+      isMulti: !!isMulti,
       seq: typeof seq === 'number' ? seq : (prevCfg ? prevCfg.seq : 0),
       lastSig: (prevCfg && prevCfg.seq === seq && prevCfg.reveal === !!reveal && prevCfg.hideMeta === !!hideMeta && prevCfg.allowSelect === (allowSelect === undefined ? (!reveal && lockVal) : (!!allowSelect && !reveal && lockVal))) ? prevCfg.lastSig : '',
       scrubbed: (prevCfg && prevCfg.seq === seq && prevCfg.reveal === !!reveal) ? prevCfg.scrubbed : false,
@@ -2925,27 +3073,40 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
       lastSecAt: prevCfg ? prevCfg.lastSecAt : 0
     };
     window.__npMockCfg = cfg;
-    if (!window.__npSelected || !prevCfg || prevCfg.seq !== cfg.seq || cfg.reveal) window.__npSelected = {};
+    var freshQ = !prevCfg || prevCfg.seq !== cfg.seq || cfg.reveal;
+    if (!window.__npSelected || freshQ) window.__npSelected = {};
+    if (!window.__npElim || freshQ) window.__npElim = {};
     var gcs = (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') ? window.getComputedStyle : null;
 
     function applySelection() {
       var c = window.__npMockCfg;
       if (!c || c.reveal) return;
       var sel = window.__npSelected || {};
+      var elim = window.__npElim || {};
       var wasApplying = !!window.__npMockApplying;
       window.__npMockApplying = true;
       try {
         var nodes = document.querySelectorAll('[data-np-opt]');
         for (var i = 0; i < nodes.length; i++) {
           var lt = nodes[i].getAttribute('data-np-opt');
-          if (sel[lt]) nodes[i].setAttribute('data-np-selected', '1');
+          var isSel = !!sel[lt];
+          var isEl = !!elim[lt] && !isSel;
+          if (isSel) nodes[i].setAttribute('data-np-selected', '1');
           else nodes[i].removeAttribute('data-np-selected');
+          if (isEl) nodes[i].setAttribute('data-np-elim', '1');
+          else nodes[i].removeAttribute('data-np-elim');
+          if (nodes[i].setAttribute) nodes[i].setAttribute('aria-pressed', isSel ? 'true' : 'false');
+        }
+        var ebtns = document.querySelectorAll('[data-np-elim-btn]');
+        for (var j = 0; j < ebtns.length; j++) {
+          var elt = ebtns[j].getAttribute('data-np-elim-btn');
+          if (ebtns[j].setAttribute) ebtns[j].setAttribute('aria-pressed', (elim[elt] && !sel[elt]) ? 'true' : 'false');
         }
       } finally {
         window.__npMockApplying = wasApplying;
       }
     }
-    window.__npSetSelected = function(list, accentHex) {
+    window.__npSetSelected = function(list, accentHex, elimList) {
       var next = {};
       if (list && list.length) {
         for (var i = 0; i < list.length; i++) {
@@ -2954,14 +3115,32 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
         }
       }
       window.__npSelected = next;
+      if (elimList !== undefined) {
+        var nextElim = {};
+        if (elimList && elimList.length) {
+          for (var j = 0; j < elimList.length; j++) {
+            var elt = String(elimList[j] || '').toUpperCase();
+            if (/^[A-D]$/.test(elt) && !next[elt]) nextElim[elt] = 1;
+          }
+        }
+        window.__npElim = nextElim;
+      }
       if (root && root.style && root.style.setProperty) {
-        if (accentHex && /^#[0-9a-fA-F]{6}$/.test(accentHex)) {
-          var rgb = parseInt(accentHex.slice(1, 3), 16) + ',' + parseInt(accentHex.slice(3, 5), 16) + ',' + parseInt(accentHex.slice(5, 7), 16);
-          root.style.setProperty('--np-opt-sel-border', accentHex);
-          root.style.setProperty('--np-opt-sel-bg', 'rgba(' + rgb + ',0.13)');
-        } else if (root.style.removeProperty) {
-          root.style.removeProperty('--np-opt-sel-border');
-          root.style.removeProperty('--np-opt-sel-bg');
+        var wasApp = !!window.__npMockApplying;
+        window.__npMockApplying = true;
+        try {
+          if (accentHex && /^#[0-9a-fA-F]{6}$/.test(accentHex)) {
+            var rgb = parseInt(accentHex.slice(1, 3), 16) + ',' + parseInt(accentHex.slice(3, 5), 16) + ',' + parseInt(accentHex.slice(5, 7), 16);
+            root.style.setProperty('--np-opt-sel-border', accentHex);
+            root.style.setProperty('--np-opt-sel-bg', 'rgba(' + rgb + ',0.13)');
+            root.style.setProperty('--np-opt-sel-glow', 'rgba(' + rgb + ',0.18)');
+          } else if (root.style.removeProperty) {
+            root.style.removeProperty('--np-opt-sel-border');
+            root.style.removeProperty('--np-opt-sel-bg');
+            root.style.removeProperty('--np-opt-sel-glow');
+          }
+        } finally {
+          window.__npMockApplying = wasApp;
         }
       }
       applySelection();
@@ -2998,6 +3177,14 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
         }
         return null;
       }
+      function findElimTarget(t) {
+        var el = t;
+        while (el && el !== root && el !== document) {
+          if (el.getAttribute && el.getAttribute('data-np-elim-btn')) return el;
+          el = el.parentElement || el.parentNode;
+        }
+        return null;
+      }
       function isInteractiveNode(t) {
         var el = t;
         while (el && el !== root && el !== document) {
@@ -3014,20 +3201,113 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
         if (e.stopPropagation) e.stopPropagation();
         if (e.stopImmediatePropagation) e.stopImmediatePropagation();
       }
-      function toggleOptNode(opt, c) {
+      var pressedEl = null, pressX = 0, pressY = 0;
+      function clearPressed() {
+        if (pressedEl && pressedEl.removeAttribute) pressedEl.removeAttribute('data-np-pressed');
+        pressedEl = null;
+      }
+      function triggerOptPulse(opt, e) {
+        if (!opt || !opt.setAttribute) return;
+        var rx = '50%', ry = '50%';
+        if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number' && (e.clientX !== 0 || e.clientY !== 0) && opt.getBoundingClientRect) {
+          try {
+            var r = opt.getBoundingClientRect();
+            if (r && r.width > 0 && r.height > 0) {
+              rx = Math.max(0, Math.min(r.width, e.clientX - r.left)) + 'px';
+              ry = Math.max(0, Math.min(r.height, e.clientY - r.top)) + 'px';
+            }
+          } catch (re) {}
+        }
+        var wasApp = !!window.__npMockApplying;
+        window.__npMockApplying = true;
+        try {
+          if (opt.style && opt.style.setProperty) {
+            opt.style.setProperty('--np-rx', rx);
+            opt.style.setProperty('--np-ry', ry);
+          }
+          if (opt.__npPulseTimer) clearTimeout(opt.__npPulseTimer);
+          opt.removeAttribute('data-np-pulse');
+          if (typeof opt.offsetWidth === 'number') { var _rf = opt.offsetWidth; }
+          opt.setAttribute('data-np-pulse', '1');
+          opt.__npPulseTimer = setTimeout(function() {
+            opt.__npPulseTimer = 0;
+            if (opt.removeAttribute) opt.removeAttribute('data-np-pulse');
+          }, 480);
+        } finally {
+          window.__npMockApplying = wasApp;
+        }
+      }
+      function toggleOptNode(opt, c, e) {
+        clearPressed();
         var lt = opt.getAttribute('data-np-opt');
         if (!/^[A-D]$/.test(lt)) return;
+        var cur = window.__npSelected || {};
+        var next = {};
+        if (c.isMulti) {
+          for (var k in cur) { if (cur[k]) next[k] = 1; }
+          if (next[lt]) delete next[lt]; else next[lt] = 1;
+        } else {
+          if (!cur[lt]) next[lt] = 1;
+        }
+        window.__npSelected = next;
+        if (next[lt] && window.__npElim && window.__npElim[lt]) delete window.__npElim[lt];
+        applySelection();
+        if (next[lt]) triggerOptPulse(opt, e);
         try {
           if (window.NitepadMock && window.NitepadMock.onOptionToggle) window.NitepadMock.onOptionToggle(lt, c.seq);
         } catch (be) {}
       }
+      function toggleElimNode(btn, c) {
+        clearPressed();
+        var lt = btn.getAttribute('data-np-elim-btn');
+        if (!/^[A-D]$/.test(lt)) return;
+        if (!window.__npElim) window.__npElim = {};
+        if (window.__npElim[lt]) {
+          delete window.__npElim[lt];
+        } else {
+          window.__npElim[lt] = 1;
+          if (window.__npSelected && window.__npSelected[lt]) delete window.__npSelected[lt];
+        }
+        applySelection();
+        try {
+          if (window.NitepadMock && window.NitepadMock.onOptionEliminate) window.NitepadMock.onOptionEliminate(lt, c.seq);
+        } catch (be) {}
+      }
+      document.addEventListener('pointerdown', function(e) {
+        var c = window.__npMockCfg;
+        if (!c || !c.lockInput || c.reveal || !c.allowSelect) return;
+        if (findElimTarget(e.target)) return;
+        var opt = findOptTarget(e.target);
+        if (opt) {
+          clearPressed();
+          pressedEl = opt;
+          pressX = typeof e.clientX === 'number' ? e.clientX : 0;
+          pressY = typeof e.clientY === 'number' ? e.clientY : 0;
+          if (opt.setAttribute) opt.setAttribute('data-np-pressed', '1');
+        }
+      }, true);
+      document.addEventListener('pointermove', function(e) {
+        if (!pressedEl) return;
+        var dx = Math.abs((typeof e.clientX === 'number' ? e.clientX : pressX) - pressX);
+        var dy = Math.abs((typeof e.clientY === 'number' ? e.clientY : pressY) - pressY);
+        if (dx > 10 || dy > 10) clearPressed();
+      }, true);
+      document.addEventListener('pointercancel', clearPressed, true);
+      document.addEventListener('scroll', clearPressed, true);
       document.addEventListener('click', function(e) {
+        clearPressed();
         var c = window.__npMockCfg;
         if (!c || !c.lockInput || c.reveal) return;
+        var eb = findElimTarget(e.target);
+        if (eb) {
+          killEv(e);
+          if (c.allowSelect) toggleElimNode(eb, c);
+          return false;
+        }
         var opt = findOptTarget(e.target);
         if (opt) {
           killEv(e);
-          if (c.allowSelect) toggleOptNode(opt, c);
+          if (c.allowSelect) toggleOptNode(opt, c, e);
           return false;
         }
         var t = e.target;
@@ -3040,9 +3320,10 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
       var ptrEvs = ['mousedown', 'mouseup', 'pointerup'];
       for (var pe = 0; pe < ptrEvs.length; pe++) {
         document.addEventListener(ptrEvs[pe], function(e) {
+          if (e.type === 'pointerup' || e.type === 'mouseup') clearPressed();
           var c = window.__npMockCfg;
           if (!c || !c.lockInput || c.reveal) return;
-          if (findOptTarget(e.target) || isInteractiveNode(e.target)) {
+          if (findOptTarget(e.target) || findElimTarget(e.target) || isInteractiveNode(e.target)) {
             if (e.stopPropagation) e.stopPropagation();
             if (e.stopImmediatePropagation) e.stopImmediatePropagation();
           }
@@ -3070,10 +3351,16 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
         }
         if (!c.reveal && !mod && (k === 'enter' || k === ' ')) {
           var kt = e.target || document.activeElement;
+          var kElim = findElimTarget(kt);
+          if (kElim) {
+            killEv(e);
+            if (c.allowSelect) toggleElimNode(kElim, c);
+            return false;
+          }
           var kOpt = findOptTarget(kt);
           if (kOpt) {
             killEv(e);
-            if (c.allowSelect) toggleOptNode(kOpt, c);
+            if (c.allowSelect) toggleOptNode(kOpt, c, e);
             return false;
           }
           if (isInteractiveNode(kt)) { killEv(e); return false; }
@@ -3186,10 +3473,20 @@ function(reveal, hideMeta, lockInput, seq, allowSelect) {
         var ns = document.querySelectorAll('.' + cls[ci]);
         for (var ni = 0; ni < ns.length; ni++) ns[ni].classList.remove(cls[ci]);
       }
-      var attrs = ['data-np-hide', 'data-np-spoiler', 'data-np-stale', 'data-np-opt', 'data-np-selected'];
+      var uiNodes = document.querySelectorAll('[data-np-ui="1"]');
+      for (var ui = 0; ui < uiNodes.length; ui++) {
+        var un = uiNodes[ui];
+        var up = un.parentElement || un.parentNode;
+        if (up && up.removeChild) up.removeChild(un);
+        else if (un.remove) un.remove();
+      }
+      var attrs = ['data-np-hide', 'data-np-spoiler', 'data-np-stale', 'data-np-opt', 'data-np-selected', 'data-np-pressed', 'data-np-pulse', 'data-np-elim', 'data-np-badge'];
       for (var ai = 0; ai < attrs.length; ai++) {
         var an = document.querySelectorAll('[' + attrs[ai] + ']');
-        for (var aj = 0; aj < an.length; aj++) an[aj].removeAttribute(attrs[ai]);
+        for (var aj = 0; aj < an.length; aj++) {
+          if (an[aj].__npPulseTimer) { clearTimeout(an[aj].__npPulseTimer); an[aj].__npPulseTimer = 0; }
+          an[aj].removeAttribute(attrs[ai]);
+        }
       }
     }
 
@@ -4081,12 +4378,34 @@ internal val EXAM_MODE_JS_PART2 = """
             }
           }
           if (distinctNodes) {
+            var badgeRe = /^\(?\s*([A-D])\s*[.):]?\s*$/i;
             for (var lk = 0; lk < 4; lk++) {
               var lch = letters[lk], node = optMap[lch];
               node.classList.remove('nitepad-exam-nolick');
               if (node.setAttribute) {
                 node.setAttribute('data-np-opt', lch);
                 if (node.tagName !== 'BUTTON' && !node.getAttribute('tabindex')) node.setAttribute('tabindex', '0');
+                if (node.querySelectorAll) {
+                  var bKids2 = node.querySelectorAll('span, div, p, strong, b, label');
+                  for (var bki = 0; bki < bKids2.length; bki++) {
+                    var bc = bKids2[bki];
+                    if (bc.children && bc.children.length > 0) continue;
+                    var bm = badgeRe.exec(String(bc.textContent || ''));
+                    if (bm && bm[1].toUpperCase() === lch) {
+                      bc.setAttribute('data-np-badge', '1');
+                      break;
+                    }
+                  }
+                }
+                if (document.createElement && node.appendChild) {
+                  var eb = document.createElement('span');
+                  eb.setAttribute('data-np-elim-btn', lch);
+                  eb.setAttribute('data-np-ui', '1');
+                  eb.setAttribute('role', 'button');
+                  eb.setAttribute('tabindex', '0');
+                  eb.setAttribute('aria-label', 'Eliminate option ' + lch);
+                  node.appendChild(eb);
+                }
               }
               boundOptions.push(lch);
             }

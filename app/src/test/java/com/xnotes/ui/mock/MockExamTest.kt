@@ -1174,6 +1174,8 @@ class MockExamTest {
         assertTrue("EXAM_MODE_JS must hide Check Answer and non-option actions during live tests", EXAM_MODE_JS.contains("spoilerActionRe"))
         assertTrue("EXAM_MODE_JS must bind inline options via data-np-opt and report boundOptions", EXAM_MODE_JS.contains("data-np-opt") && EXAM_MODE_JS.contains("boundOptions"))
         assertTrue("EXAM_MODE_JS must expose __npSetSelected and call onOptionToggle", EXAM_MODE_JS.contains("__npSetSelected") && EXAM_MODE_JS.contains("onOptionToggle"))
+        assertTrue("EXAM_MODE_JS must support smooth option animations and reduced motion", EXAM_MODE_JS.contains("npOptRip") && EXAM_MODE_JS.contains("data-np-badge") && EXAM_MODE_JS.contains("prefers-reduced-motion"))
+        assertTrue("EXAM_MODE_JS must support option elimination via data-np-elim-btn and onOptionEliminate", EXAM_MODE_JS.contains("data-np-elim-btn") && EXAM_MODE_JS.contains("onOptionEliminate"))
         assertTrue("EXAM_MODE_JS must scope header/footer CSS to top-level chrome", EXAM_MODE_JS.contains("body > header, body > footer"))
         assertTrue("EXAM_MODE_JS must include Tier 3 anchorless fallback and multi_unanchored guard", EXAM_MODE_JS.contains("multi_unanchored"))
         assertTrue("EXAM_MODE_JS must check dom_loading strictly", EXAM_MODE_JS.contains("document.readyState === 'loading'"))

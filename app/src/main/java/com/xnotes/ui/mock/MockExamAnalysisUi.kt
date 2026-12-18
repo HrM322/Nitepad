@@ -1,5 +1,7 @@
 package com.xnotes.ui.mock
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +32,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +89,7 @@ internal fun MockAnalysisTab(
     onReviewPending: () -> Unit,
     onReviewWrong: () -> Unit,
     onRetryWrong: () -> Unit,
+    onRetryWrongAndSkipped: (() -> Unit)? = null,
     onOpenSolutions: () -> Unit,
     onDrillSubject: (JeeSubject, Set<String>) -> Unit,
     onDrillChapters: (Set<String>) -> Unit,
@@ -95,6 +99,8 @@ internal fun MockAnalysisTab(
     val attempt = analytics.attempt
     val comp = analytics.comparison
     val bColor = bandColor(analytics.performanceBand, c)
+    var barsRevealed by remember(attempt.attemptId) { mutableStateOf(false) }
+    LaunchedEffect(attempt.attemptId) { barsRevealed = true }
 
     Column(
         Modifier
@@ -180,8 +186,14 @@ internal fun MockAnalysisTab(
                         }
                     }
 
+                    val targetScoreFrac = (report.scorePct / 100.0).toFloat().coerceIn(0f, 1f)
+                    val animatedScoreFrac by animateFloatAsState(
+                        targetValue = if (barsRevealed) targetScoreFrac else 0f,
+                        animationSpec = tween(durationMillis = 560, easing = MockMotion.EaseOut),
+                        label = "overallScoreBar",
+                    )
                     LinearProgressIndicator(
-                        progress = { (report.scorePct / 100.0).toFloat().coerceIn(0f, 1f) },
+                        progress = { animatedScoreFrac },
                         modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
                         color = c.accent,
                         trackColor = c.track,
@@ -227,6 +239,19 @@ internal fun MockAnalysisTab(
                         if (report.wrong > 0) {
                             MockButton(stringResource(R.string.mock_review_wrong_fmt, report.wrong), primary = false, compact = true, onClick = onReviewWrong)
                             MockButton(stringResource(R.string.mock_retry_wrong_fmt, report.wrong), primary = false, compact = true, onClick = onRetryWrong)
+                        }
+                        if (report.unattempted > 0 && onRetryWrongAndSkipped != null) {
+                            val totalDrill = report.wrong + report.unattempted
+                            MockButton(
+                                label = if (report.wrong == 0) {
+                                    stringResource(R.string.mock_retry_skipped_fmt, report.unattempted)
+                                } else {
+                                    stringResource(R.string.mock_retry_wrong_skipped_fmt, totalDrill)
+                                },
+                                primary = false,
+                                compact = true,
+                                onClick = onRetryWrongAndSkipped,
+                            )
                         }
                     }
                 }
@@ -520,13 +545,24 @@ internal fun ScoreTrendChart(points: List<MockTrendPoint>) {
             color = c.inkMuted,
             fontSize = 11.5.sp,
         )
+        var trendRevealed by remember(points.size, points.lastOrNull()?.shortLabel) { mutableStateOf(false) }
+        LaunchedEffect(points.size, points.lastOrNull()?.shortLabel) { trendRevealed = true }
         Row(
             Modifier.fillMaxWidth().height(104.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            for (pt in points) {
+            points.forEachIndexed { idx, pt ->
                 val frac = (pt.scorePct.coerceAtLeast(0.0) / maxPct).toFloat().coerceIn(0.06f, 1f)
+                val animFrac by animateFloatAsState(
+                    targetValue = if (trendRevealed) frac else 0.02f,
+                    animationSpec = tween(
+                        durationMillis = 480,
+                        delayMillis = (idx * 35).coerceAtMost(280),
+                        easing = MockMotion.EaseOut,
+                    ),
+                    label = "trendBar",
+                )
                 val barColor = when {
                     pt.isCurrent -> c.accent
                     pt.scorePct < 0 -> c.danger.copy(alpha = 0.7f)
@@ -550,7 +586,7 @@ internal fun ScoreTrendChart(points: List<MockTrendPoint>) {
                             Modifier
                                 .widthIn(max = 28.dp)
                                 .fillMaxWidth(0.68f)
-                                .fillMaxHeight(frac)
+                                .fillMaxHeight(animFrac)
                                 .clip(TrendBarShape)
                                 .background(barColor),
                         )
@@ -642,8 +678,15 @@ private fun SubjectPrioritiesBody(
                         )
                     }
 
+                    var subjRevealed by remember(sa.subject) { mutableStateOf(false) }
+                    LaunchedEffect(sa.subject) { subjRevealed = true }
+                    val animSubjFrac by animateFloatAsState(
+                        targetValue = if (subjRevealed) (sa.scorePct / 100.0).toFloat().coerceIn(0f, 1f) else 0f,
+                        animationSpec = tween(durationMillis = 520, easing = MockMotion.EaseOut),
+                        label = "subjectScoreBar",
+                    )
                     LinearProgressIndicator(
-                        progress = { (sa.scorePct / 100.0).toFloat().coerceIn(0f, 1f) },
+                        progress = { animSubjFrac },
                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
                         color = sCol,
                         trackColor = c.track,
