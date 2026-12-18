@@ -787,11 +787,9 @@ internal object MockExamSecurityProbe {
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            webView.accessibilityDataSensitive = if (locked) {
-                View.ACCESSIBILITY_DATA_SENSITIVE_YES
-            } else {
-                View.ACCESSIBILITY_DATA_SENSITIVE_AUTO
-            }
+            webView.setAccessibilityDataSensitive(
+                if (locked) View.ACCESSIBILITY_DATA_SENSITIVE_YES else View.ACCESSIBILITY_DATA_SENSITIVE_AUTO,
+            )
         }
     }
 
