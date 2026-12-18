@@ -1448,7 +1448,7 @@ test('33. Fallback when <4 options bind and Numerical badge guard skips (A)-(D) 
   assert.equal(num.isNodeHidden(num.doc.getElementById('num-form')), true);
 });
 
-test('34. Optimistic single/multi MCQ toggle, Kotlin reconciliation, press feedback, ripple pulse, and badge/CSS tokens', () => {
+test('34. Optimistic single/multi MCQ toggle, Kotlin reconciliation, zero-reflow GPU CSS, and cached accent/DOM writes', () => {
   const buildMcq = (h, doc) => {
     doc.body.appendChild(h('main',
       h('div', { id: 'q-1', class: 'question-card' },
@@ -1471,15 +1471,18 @@ test('34. Optimistic single/multi MCQ toggle, Kotlin reconciliation, press feedb
   assert.deepEqual(ps.boundOptions, ['A', 'B', 'C', 'D']);
   assert.equal(single.doc.getElementById('b-A').getAttribute('data-np-badge'), '1');
   const styleText = single.doc.querySelectorAll('style').map((s) => s.textContent).join('\n');
-  assert.ok(styleText.includes('@keyframes npOptRip'));
+  assert.ok(!styleText.includes('@keyframes npOptRip'), '520px ripple keyframes must be removed');
+  assert.ok(!styleText.includes('filter: grayscale'), 'main-thread grayscale filter must be removed');
+  assert.ok(styleText.includes('contain: layout style paint'));
   assert.ok(styleText.includes('prefers-reduced-motion: reduce'));
   assert.ok(styleText.includes('[data-np-opt]::before'));
-  assert.ok(styleText.includes('--np-opt-sel-glow'));
+  assert.ok(styleText.includes('[data-np-opt]::after'));
   assert.ok(styleText.includes('\\00d7'));
 
   // Press feedback sets data-np-pressed without preventDefault, and clears on >10px scroll/drag
   const oB = single.doc.getElementById('o-B');
-  oB.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 50 });
+  let rectReads = 0;
+  oB.getBoundingClientRect = () => { rectReads++; return { left: 10, top: 20, width: 200, height: 50 }; };
   const pd = { type: 'pointerdown', target: oB, clientX: 60, clientY: 45 };
   single.doc.dispatchEvent(pd);
   assert.equal(pd.defaultPrevented, false);
@@ -1487,24 +1490,33 @@ test('34. Optimistic single/multi MCQ toggle, Kotlin reconciliation, press feedb
   single.doc.dispatchEvent({ type: 'pointermove', target: oB, clientX: 60, clientY: 62 });
   assert.equal(oB.getAttribute('data-np-pressed'), null);
 
-  // Optimistic click immediately marks B selected + sets ripple pulse & coords, then A replaces B
+  // Optimistic click immediately marks B selected with zero getBoundingClientRect / reflow pulse, then A replaces B
   single.doc.dispatchEvent({ type: 'click', target: oB, clientX: 60, clientY: 45 });
   assert.equal(oB.getAttribute('data-np-selected'), '1');
-  assert.equal(oB.getAttribute('data-np-pulse'), '1');
-  assert.equal(oB.style._vars['--np-rx'], '50px');
-  assert.equal(oB.style._vars['--np-ry'], '25px');
-  single.advanceTimers(500);
   assert.equal(oB.getAttribute('data-np-pulse'), null);
+  assert.equal(rectReads, 0, 'option tap must not trigger getBoundingClientRect reflow');
 
   single.doc.dispatchEvent({ type: 'click', target: single.doc.getElementById('o-A'), clientX: 0, clientY: 0 });
   assert.equal(single.doc.getElementById('o-A').getAttribute('data-np-selected'), '1');
   assert.equal(oB.getAttribute('data-np-selected'), null);
 
-  // Kotlin authoritative reconciliation (e.g. rejected when paused) overrides optimistic state
+  // Kotlin authoritative reconciliation overrides optimistic state, and accent CSS vars are cached
+  let accentWrites = 0;
+  const origSetProp = single.doc.documentElement.style.setProperty.bind(single.doc.documentElement.style);
+  single.doc.documentElement.style.setProperty = (k, v) => { accentWrites++; origSetProp(k, v); };
   single.win.__npSetSelected(['B'], '#16a34a', []);
   assert.equal(oB.getAttribute('data-np-selected'), '1');
   assert.equal(single.doc.getElementById('o-A').getAttribute('data-np-selected'), null);
-  assert.equal(single.doc.documentElement.style._vars['--np-opt-sel-glow'], 'rgba(22,163,74,0.18)');
+  assert.equal(single.doc.documentElement.style._vars['--np-opt-sel-border'], '#16a34a');
+  const firstWrites = accentWrites;
+  assert.ok(firstWrites > 0);
+  // Repeating the same state & accent skips root style writes and option DOM writes
+  let attrWrites = 0;
+  const origSetAttr = oB.setAttribute.bind(oB);
+  oB.setAttribute = (k, v) => { attrWrites++; origSetAttr(k, v); };
+  single.win.__npSetSelected(['B'], '#16a34a', []);
+  assert.equal(accentWrites, firstWrites, 'unchanged accentHex must not rewrite root CSS vars');
+  assert.equal(attrWrites, 0, 'unchanged selection must not rewrite option attributes');
 
   // Multi-MCQ optimistic toggle retains multiple selections
   const multi = createEnv({ buildBody: buildMcq });
@@ -1570,6 +1582,113 @@ test('35. Option elimination button is text-free, toggles data-np-elim without s
   assert.equal(env.doc.getElementById('o-B').getAttribute('data-np-elim'), '1');
   env.run(true, false, false, 90, false, false);
   assert.equal(env.doc.querySelectorAll('[data-np-ui="1"]').length, 0);
+});
+
+test('36. Reveal mode extracts non-heading Answer/Solution, keeps open <details> open, expands aria-expanded, detects correct class, and tags review options', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q-1', class: 'question-card' },
+          h('div', 'JEE Main 2025 29th Jan'),
+          h('div', 'MCQ (Single Correct Answer) +4−1'),
+          h('p', 'What is the SI unit of force?'),
+          h('div', { id: 'opts' },
+            h('div', { id: 'o-A', 'data-option': 'A', class: 'opt-item' }, h('span', 'A'), h('span', 'Joule')),
+            h('div', { id: 'o-B', 'data-option': 'B', class: 'opt-item correct-option' }, h('span', 'B'), h('span', 'Newton')),
+            h('div', { id: 'o-C', 'data-option': 'C', class: 'opt-item incorrect-option' }, h('span', 'C'), h('span', 'Watt')),
+            h('div', { id: 'o-D', 'data-option': 'D', class: 'opt-item' }, h('span', 'D'), h('span', 'Pascal')),
+          ),
+          h('button', { id: 'btn-acc', 'aria-expanded': 'false', 'aria-label': 'Expand detailed solution' }, 'Details'),
+          h('button', { id: 'btn-bm' }, 'Bookmark'),
+          h('details', { id: 'det-1' },
+            h('summary', { id: 'sum-1' }, 'Solution'),
+            h('p', 'Force equals mass times acceleration, measured in Newtons.'),
+          ),
+          h('div', { id: 'ans-box' }, h('div', 'Answer'), h('span', '(b)')),
+          h('div', { id: 'sol-box' }, h('div', 'Explanation'), h('p', 'F = m a gives kg m/s^2 = N.')),
+        ),
+      ));
+    },
+  });
+  const det = env.doc.getElementById('det-1');
+  const sum = env.doc.getElementById('sum-1');
+  const origSumClick = sum.click.bind(sum);
+  sum.click = () => { origSumClick(); det.open = !det.open; };
+
+  const p = JSON.parse(env.run(true, false, false, 95, false, false));
+  assert.equal(p.isolated, true);
+  assert.equal(p.hasRevOpts, true);
+  assert.deepEqual(p.boundOptions, []);
+  assert.deepEqual(p.options, ['B']);
+  assert.match(p.answer, /\(b\)/i);
+  assert.match(p.explanation, /F = m a/);
+  assert.equal(env.doc.getElementById('btn-acc').clicks, 1);
+  assert.equal(sum.clicks, 0, 'must not click <summary> inside an already-opened <details>');
+  assert.equal(det.open, true);
+  assert.equal(env.doc.getElementById('btn-bm').getAttribute('data-np-rev-hide'), '1');
+  assert.equal(env.doc.getElementById('o-B').getAttribute('data-np-opt'), null);
+  assert.equal(env.doc.getElementById('o-B').getAttribute('data-np-rev-opt'), 'B');
+  assert.match(p.optionTexts.B, /Newton/);
+});
+
+test('37. __npSetReview highlights chosen/correct/wrong/pending options with text-free badges and clean re-apply', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q-1' },
+          h('div', 'JEE Main 2025 30th Jan'),
+          h('div', 'MCQ (Single Correct Answer) +4−1'),
+          h('p', 'Select the lightest halogen.'),
+          h('div', { id: 'opts' },
+            h('div', { id: 'o-A' }, h('span', 'A'), h('span', 'Fluorine')),
+            h('div', { id: 'o-B' }, h('span', 'B'), h('span', 'Chlorine')),
+            h('div', { id: 'o-C' }, h('span', 'C'), h('span', 'Bromine')),
+            h('div', { id: 'o-D' }, h('span', 'D'), h('span', 'Iodine')),
+          ),
+        ),
+      ));
+    },
+  });
+  env.run(true, false, false, 96, false, false);
+  // Wrong pick (B) vs correct (A)
+  env.win.__npSetReview(['B'], ['A'], '#2563eb');
+  assert.equal(env.doc.getElementById('o-A').getAttribute('data-np-rev'), 'correct');
+  assert.equal(env.doc.getElementById('o-B').getAttribute('data-np-rev'), 'wrong');
+  assert.equal(env.doc.getElementById('o-C').getAttribute('data-np-rev'), null);
+  const tags = env.doc.querySelectorAll('[data-np-rev-tag]');
+  assert.equal(tags.length, 2);
+  for (const t of tags) assert.equal(t.textContent, '', 'review tags must be CSS-rendered & text-free');
+
+  // Pending key (chosen B, no correct key yet)
+  env.win.__npSetReview(['B'], [], '#2563eb');
+  assert.equal(env.doc.getElementById('o-B').getAttribute('data-np-rev'), 'chosen');
+  assert.equal(env.doc.getElementById('o-A').getAttribute('data-np-rev'), null);
+
+  // Correct pick (A === A)
+  env.win.__npSetReview(['A'], ['A'], '#2563eb');
+  assert.equal(env.doc.getElementById('o-A').getAttribute('data-np-rev'), 'correct');
+  assert.equal(env.doc.querySelectorAll('[data-np-rev-tag]')[0].getAttribute('data-np-rev-tone'), 'correct');
+});
+
+test('38. Bridge emit signature tracks answer content changes (not only .length)', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q-1' },
+          h('div', 'JEE Main 2025 31st Jan'),
+          h('div', 'MCQ (Single Correct Answer) +4−1'),
+          h('p', 'Which letter is first?'),
+          h('p', { id: 'ans' }, 'Correct Answer: (A)'),
+        ),
+      ));
+    },
+  });
+  env.run(true, false, false, 97, false, false);
+  const before = env.readyEvents.length;
+  env.doc.getElementById('ans').childNodes[0].data = 'Correct Answer: (B)';
+  env.run(true, false, false, 97, false, false);
+  assert.equal(env.readyEvents.length, before + 1, 'same-length answer text change must re-emit');
+  assert.match(env.readyEvents[env.readyEvents.length - 1].answer, /\(B\)/);
 });
 
 console.log(`\nAll ${passed} EXAM_MODE_JS isolation & security tests passed!`);

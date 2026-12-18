@@ -1174,7 +1174,9 @@ class MockExamTest {
         assertTrue("EXAM_MODE_JS must hide Check Answer and non-option actions during live tests", EXAM_MODE_JS.contains("spoilerActionRe"))
         assertTrue("EXAM_MODE_JS must bind inline options via data-np-opt and report boundOptions", EXAM_MODE_JS.contains("data-np-opt") && EXAM_MODE_JS.contains("boundOptions"))
         assertTrue("EXAM_MODE_JS must expose __npSetSelected and call onOptionToggle", EXAM_MODE_JS.contains("__npSetSelected") && EXAM_MODE_JS.contains("onOptionToggle"))
-        assertTrue("EXAM_MODE_JS must support smooth option animations and reduced motion", EXAM_MODE_JS.contains("npOptRip") && EXAM_MODE_JS.contains("data-np-badge") && EXAM_MODE_JS.contains("prefers-reduced-motion"))
+        assertTrue("EXAM_MODE_JS must use GPU-composited option transitions and containment", EXAM_MODE_JS.contains("contain: layout style paint") && EXAM_MODE_JS.contains("data-np-badge") && EXAM_MODE_JS.contains("prefers-reduced-motion"))
+        assertFalse("EXAM_MODE_JS must avoid 520px ripple keyframes and offsetWidth forced reflows", EXAM_MODE_JS.contains("npOptRip") || EXAM_MODE_JS.contains("offsetWidth"))
+        assertTrue("EXAM_MODE_JS must expose __npSetReview and __npScrollToSolution", EXAM_MODE_JS.contains("__npSetReview") && EXAM_MODE_JS.contains("__npScrollToSolution"))
         assertTrue("EXAM_MODE_JS must support option elimination via data-np-elim-btn and onOptionEliminate", EXAM_MODE_JS.contains("data-np-elim-btn") && EXAM_MODE_JS.contains("onOptionEliminate"))
         assertTrue("EXAM_MODE_JS must scope header/footer CSS to top-level chrome", EXAM_MODE_JS.contains("body > header, body > footer"))
         assertTrue("EXAM_MODE_JS must include Tier 3 anchorless fallback and multi_unanchored guard", EXAM_MODE_JS.contains("multi_unanchored"))
@@ -1183,6 +1185,74 @@ class MockExamTest {
         assertFalse(
             "EXAM_MODE_JS must avoid Kotlin raw-string template interpolation tokens",
             Regex("""\$[A-Za-z_{]""").containsMatchIn(EXAM_MODE_JS),
+        )
+    }
+
+    @Test
+    fun parseAnswerKeyAndScriptExtractionCoverWideFormats() {
+        assertEquals(
+            AnswerKey.Options(setOf("A")),
+            MockExamParser.parseAnswerKey(QuestionKind.SINGLE_MCQ, emptyList(), "Correct Answer: (a)", ""),
+        )
+        assertEquals(
+            AnswerKey.Options(setOf("B")),
+            MockExamParser.parseAnswerKey(QuestionKind.SINGLE_MCQ, emptyList(), "Ans (B)", ""),
+        )
+        assertEquals(
+            AnswerKey.Options(setOf("C")),
+            MockExamParser.parseAnswerKey(QuestionKind.SINGLE_MCQ, emptyList(), "Option (3)", ""),
+        )
+        assertEquals(
+            AnswerKey.Options(setOf("B")),
+            MockExamParser.parseAnswerKey(
+                QuestionKind.SINGLE_MCQ,
+                emptyList(),
+                "Answer: 42 m/s",
+                "",
+                optionTexts = mapOf("A" to "A 12 m/s", "B" to "B 42 m/s", "C" to "C 0 m/s", "D" to "D 9 m/s"),
+            ),
+        )
+        assertEquals(
+            AnswerKey.Numerical(42.0, 42.0),
+            MockExamParser.parseAnswerKey(QuestionKind.NUMERICAL, emptyList(), "Answer 42", ""),
+        )
+        assertEquals(
+            AnswerKey.Numerical(2.4, 2.6),
+            MockExamParser.parseAnswerKey(QuestionKind.NUMERICAL, emptyList(), "Answer: between 2.4 and 2.6", ""),
+        )
+        assertEquals(
+            AnswerKey.Numerical(5.0, 5.0),
+            MockExamParser.parseAnswerKey(QuestionKind.NUMERICAL, emptyList(), "", "Integrate from 0 to 1. Final answer is 5."),
+        )
+        assertEquals(
+            AnswerKey.Numerical(2.4, 2.6),
+            MockExamParser.parseManualNumericalKey("2.4 to 2.6"),
+        )
+        val nonHeadHtml = """
+            <html><body>
+              <div>JEE Main 2025 22nd Jan</div>
+              <div>MCQ (Single Correct Answer) +4−1</div>
+              <div>Answer</div><div>(B)</div>
+              <div>Solution</div><div>Using conservation of momentum we obtain B.</div>
+            </body></html>
+        """.trimIndent()
+        val nonHeadMeta = MockExamParser.extractFirstQuestionFromHtml(nonHeadHtml, QuestionKind.SINGLE_MCQ)
+        assertEquals(AnswerKey.Options(setOf("B")), nonHeadMeta.answerKey)
+
+        val rscHtml = """
+            <html><body>
+              <div>JEE Main 2025 22nd Jan</div>
+              <div>MCQ (Single Correct Answer) +4−1</div>
+              <script>self.__next_f.push([1,"{\"slug\":\"q-alpha-1\",\"correct_option\":\"C\"} /past-years/jee/question/q-beta-2 {\"correct_option\":\"D\"}"])</script>
+            </body></html>
+        """.trimIndent()
+        val rscMeta = MockExamParser.extractFirstQuestionFromHtml(rscHtml, QuestionKind.SINGLE_MCQ, questionId = "q-alpha-1")
+        assertEquals(AnswerKey.Options(setOf("C")), rscMeta.answerKey)
+
+        val optObjScript = """{"id":"q-gamma-9","options":[{"identifier":"A","is_correct":false},{"identifier":"D","is_correct":true}]}"""
+        assertEquals(
+            AnswerKey.Options(setOf("D")),
+            MockExamParser.extractAnswerFromScript(optObjScript, "q-gamma-9", QuestionKind.SINGLE_MCQ),
         )
     }
 }
