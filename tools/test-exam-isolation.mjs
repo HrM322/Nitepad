@@ -5,9 +5,10 @@
  * Extracts the exact `internal val EXAM_MODE_JS` Kotlin raw string, verifies:
  *  1. Zero Kotlin raw-string template interpolation hazards (`$identifier` or `${...}`).
  *  2. Valid ES5 syntax (no `let`, `const`, `=>`, template literals, or `class ` declarations).
- *  3. 29 realistic multi-question ExamSIDE DOM & hydration scenarios ensuring strictly 1 question
- *     is visible per slot, Q2–Q4/promos/related links stay hidden, spoilers are locked/scrubbed
- *     during active exams, and solutions auto-expand during review.
+ *  3. 33 realistic multi-question ExamSIDE DOM, inline-selection & hydration scenarios ensuring
+ *     strictly 1 question is visible per slot, Q2–Q4/promos/related links/Check Answer controls
+ *     stay hidden, MCQ options bind directly in-list with capture-phase handler blocking, spoilers
+ *     are locked/scrubbed during active exams, and solutions auto-expand during review.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,9 +19,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sessionPath = path.resolve(__dirname, '../app/src/main/java/com/xnotes/ui/mock/MockExamSession.kt');
 const kt = fs.readFileSync(sessionPath, 'utf8');
 
-const m = kt.match(/internal val EXAM_MODE_JS = """\n([\s\S]*?)\n"""\.trimIndent\(\)/);
-assert.ok(m, 'Could not locate `internal val EXAM_MODE_JS` in MockExamSession.kt');
-const rawJs = m[1];
+const partMatches = [...kt.matchAll(/internal val EXAM_MODE_JS_PART(\d+) = """\n([\s\S]*?)\n"""\.trimIndent\(\)/g)];
+let rawJs = '';
+if (partMatches.length > 0) {
+  partMatches.sort((a, b) => Number(a[1]) - Number(b[1]));
+  for (const pm of partMatches) {
+    const partBytes = Buffer.byteLength(pm[2], 'utf8');
+    assert.ok(partBytes < 55000, `EXAM_MODE_JS_PART${pm[1]} is ${partBytes} UTF-8 bytes; stay well below the 65,535-byte JVM CONSTANT_Utf8 limit`);
+  }
+  rawJs = partMatches.map((pm) => pm[2]).join('\n');
+} else {
+  const m = kt.match(/internal val EXAM_MODE_JS = """\n([\s\S]*?)\n"""\.trimIndent\(\)/);
+  assert.ok(m, 'Could not locate `internal val EXAM_MODE_JS` in MockExamSession.kt');
+  rawJs = m[1];
+  const utf8Bytes = Buffer.byteLength(rawJs, 'utf8');
+  assert.ok(utf8Bytes < 62000, `EXAM_MODE_JS is ${utf8Bytes} UTF-8 bytes; stay well below the 65,535-byte JVM CONSTANT_Utf8 limit`);
+}
 
 // 1. Kotlin interpolation hazard check
 const interpMatch = rawJs.match(/\$[A-Za-z_{]/);
@@ -34,8 +48,6 @@ assert.equal(/\b(?:const|let|class)\b/.test(stripped), false, 'Found non-ES5 key
 assert.equal(/=>/.test(stripped), false, 'Found non-ES5 arrow function in EXAM_MODE_JS');
 assert.equal(/`/.test(rawJs), false, 'Found template literal backtick in EXAM_MODE_JS');
 assert.equal(rawJs.includes('card || document.body'), false, 'EXAM_MODE_JS must not fall back to document.body');
-const utf8Bytes = Buffer.byteLength(rawJs, 'utf8');
-assert.ok(utf8Bytes < 62000, `EXAM_MODE_JS is ${utf8Bytes} UTF-8 bytes; stay well below the 65,535-byte JVM CONSTANT_Utf8 limit`);
 for (const sm of rawJs.matchAll(/(?:querySelector(?:All)?|closest)\(\s*(['"])(.*?)\1\s*\)/g)) {
   assert.equal(/(?::not\(|>| [is]\])/.test(sm[2]), false, `Unsupported JS selector in EXAM_MODE_JS: ${sm[2]}`);
 }
@@ -150,6 +162,7 @@ class TextNode {
   }
   get textContent() { return this.data; }
   set textContent(v) { this.data = String(v); }
+  get nodeValue() { return this.data; }
 }
 
 class Element {
@@ -159,7 +172,11 @@ class Element {
     this.ownerDocument = owner;
     this._attrs = {};
     this.classList = new ClassList(this);
-    this.style = {};
+    this.style = {
+      _vars: {},
+      setProperty(k, v) { this._vars[k] = String(v); this[k] = String(v); },
+      removeProperty(k) { delete this._vars[k]; delete this[k]; },
+    };
     this.childNodes = [];
     this.parentElement = null;
     this.open = false;
@@ -295,6 +312,7 @@ class Element {
 
 function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sample-q1', readyState, getComputedStyle, buildBody }) {
   const listeners = new Map();
+  const bubbleListeners = new Map();
   const observers = [];
   const timers = new Map();
   let nextTimer = 1;
@@ -310,15 +328,28 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
     getElementById(id) { return doc.documentElement.querySelector(`#${id}`); },
     querySelector(sel) { return doc.documentElement.querySelector(sel); },
     querySelectorAll(sel) { return doc.documentElement.querySelectorAll(sel); },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
+    addEventListener(type, fn, capture) {
+      const map = capture ? listeners : bubbleListeners;
+      if (!map.has(type)) map.set(type, []);
+      map.get(type).push(fn);
     },
     dispatchEvent(ev) {
       ev.defaultPrevented = false;
+      ev.stopped = false;
+      ev.immediateStopped = false;
       ev.preventDefault = () => { ev.defaultPrevented = true; };
       ev.stopPropagation = () => { ev.stopped = true; };
-      for (const fn of listeners.get(ev.type) || []) fn(ev);
+      ev.stopImmediatePropagation = () => { ev.immediateStopped = true; ev.stopped = true; };
+      for (const fn of listeners.get(ev.type) || []) {
+        if (ev.immediateStopped) break;
+        fn(ev);
+      }
+      if (!ev.stopped) {
+        for (const fn of bubbleListeners.get(ev.type) || []) {
+          if (ev.immediateStopped) break;
+          fn(ev);
+        }
+      }
       return !ev.defaultPrevented;
     },
     _emitMutation(rec) {
@@ -340,12 +371,14 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
 
   const readyEvents = [];
   const secEvents = [];
+  const optionToggles = [];
   const win = {
     location: { pathname },
     ...(getComputedStyle ? { getComputedStyle } : {}),
     NitepadMock: {
       onQuestionReady(json) { readyEvents.push(JSON.parse(json)); },
       onSecurityEvent(k, d) { secEvents.push({ k, d }); },
+      onOptionToggle(letter, seq) { optionToggles.push({ letter, seq }); },
     },
   };
 
@@ -415,7 +448,7 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
     return parts.join(' ').replace(/\s+/g, ' ').trim();
   };
 
-  return { doc, win, h, run, readyEvents, secEvents, advanceTimers, isNodeHidden, visibleText };
+  return { doc, win, h, run, readyEvents, secEvents, optionToggles, advanceTimers, isNodeHidden, visibleText };
 }
 
 function examGoalPromo(h) {
@@ -1176,6 +1209,232 @@ test('29. Unpaired Q1 meta with unknown badge text is still picked over paired Q
   assert.equal(payload.isolated, true);
   assert.match(env.visibleText(), /Q1 stem with unrecognized badge/);
   assert.doesNotMatch(env.visibleText(), /Q2 must stay completely hidden/);
+});
+
+test('30. Live test hides Check Answer, solution controls, details, action buttons, and non-heading answers; reveal restores them', () => {
+  const build = (h, doc) => {
+    doc.body.appendChild(h('main',
+      h('div', { id: 'q-1', class: 'question-card' },
+        h('div', 'JEE Main 2025 (Online) 22nd Jan'),
+        h('div', 'MCQ (Single Correct Answer)+4−1'),
+        h('p', { id: 'stem-p' }, 'Which compound has zero dipole moment? ', h('a', { id: 'fig-link', href: '#fig' }, 'Fig. 1'), h('button', { id: 'inline-chk' }, 'Check Answer')),
+        h('div', { class: 'options' },
+          h('button', { id: 'oA', 'data-option': 'A' }, 'A NH3'),
+          h('button', { id: 'oB', 'data-option': 'B', 'data-correct': 'true' }, 'B BF3'),
+          h('button', { id: 'oC', 'data-option': 'C' }, 'C H2O'),
+          h('button', { id: 'oD', 'data-option': 'D' }, 'D SO2'),
+        ),
+        h('div', { id: 'action-row' },
+          h('button', { id: 'btn-check' }, 'Check Answer'),
+          h('button', { id: 'btn-check2' }, 'Check'),
+          h('button', { id: 'btn-show' }, 'Show Answer'),
+          h('div', { id: 'btn-role', role: 'button' }, 'View Solution'),
+          h('a', { id: 'lnk-sol', href: '#sol' }, 'Show Explanation'),
+          h('button', { id: 'btn-bm', 'aria-label': 'Bookmark question' }, h('svg', '★')),
+          h('button', { id: 'btn-icon' }, h('svg', '⋮')),
+          h('button', { id: 'btn-rep' }, 'Report Error'),
+          h('button', { id: 'btn-custom' }, 'See Key'),
+        ),
+        h('div', { id: 'bare-check' }, 'Check Answer'),
+        h('span', { id: 'stat-chip' }, 'Accuracy: 64%'),
+        h('div', { id: 'nonhead-ans' }, h('div', 'Answer'), h('p', 'B')),
+        h('p', { id: 'inline-ans' }, 'Correct Answer: B'),
+        h('details', { id: 'det-sol', open: true },
+          h('summary', { id: 'sum-sol' }, 'Solution'),
+          h('p', 'BF3 is trigonal planar.'),
+        ),
+      ),
+    ));
+  };
+  const live = createEnv({ buildBody: build });
+  live.doc.getElementById('det-sol').open = true;
+  const pLive = JSON.parse(live.run(false, true, true, 40, true));
+  assert.equal(pLive.isolated, true);
+  assert.deepEqual(pLive.boundOptions, ['A', 'B', 'C', 'D']);
+  for (const id of ['inline-chk', 'btn-check', 'btn-check2', 'btn-show', 'btn-role', 'lnk-sol', 'btn-bm', 'btn-icon', 'btn-rep', 'btn-custom', 'action-row', 'bare-check', 'stat-chip', 'nonhead-ans', 'inline-ans', 'det-sol']) {
+    assert.equal(live.isNodeHidden(live.doc.getElementById(id)), true, `Expected #${id} hidden in live test`);
+  }
+  assert.equal(live.doc.getElementById('det-sol').open, false);
+  // Stem paragraph & inline figure link & all 4 options must stay visible
+  assert.equal(live.isNodeHidden(live.doc.getElementById('stem-p')), false);
+  assert.equal(live.isNodeHidden(live.doc.getElementById('fig-link')), false);
+  for (const id of ['oA', 'oB', 'oC', 'oD']) assert.equal(live.isNodeHidden(live.doc.getElementById(id)), false);
+  const vis = live.visibleText();
+  assert.match(vis, /Which compound has zero dipole moment/);
+  assert.doesNotMatch(vis, /Check Answer|Show Answer|View Solution|Bookmark|Report|Accuracy|Correct Answer:|trigonal planar|See Key/i);
+
+  // In reveal mode (Solutions), details open & expand buttons get clicked, options are not bound inline
+  const rev = createEnv({ buildBody: build });
+  const pRev = JSON.parse(rev.run(true, false, false, 41, false));
+  assert.equal(pRev.isolated, true);
+  assert.deepEqual(pRev.boundOptions, []);
+  assert.equal(rev.doc.getElementById('det-sol').open, true);
+  assert.equal(rev.isNodeHidden(rev.doc.getElementById('det-sol')), false);
+  assert.equal(rev.doc.getElementById('btn-show').clicks, 1);
+  assert.equal(rev.doc.getElementById('btn-role').clicks, 1);
+  assert.equal(rev.doc.getElementById('oB').getAttribute('data-np-opt'), null);
+});
+
+test('31. Inline option tap blocks ExamSIDE handlers, fires onOptionToggle, preserves radio labels, and syncs selection/accent', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q-1', class: 'question-card' },
+          h('div', 'JEE Main 2025 23rd Jan'),
+          h('div', 'MCQ (Single Correct Answer)+4−1'),
+          h('p', 'Select the noble gas from the options listed below.'),
+          h('form', { id: 'opt-form' },
+            h('label', { id: 'lbl-A' }, h('input', { id: 'r-A', type: 'radio', value: 'A' }), 'A Oxygen'),
+            h('label', { id: 'lbl-B', 'data-correct': 'true', 'data-state': 'checked' }, h('input', { id: 'r-B', type: 'radio', value: 'B' }), 'B Argon'),
+            h('label', { id: 'lbl-C' }, h('input', { id: 'r-C', type: 'radio', value: 'C' }), 'C Nitrogen'),
+            h('label', { id: 'lbl-D' }, h('input', { id: 'r-D', type: 'radio', value: 'D' }), 'D Chlorine'),
+          ),
+        ),
+      ));
+    },
+  });
+  let siteClicked = 0;
+  env.doc.addEventListener('click', () => { siteClicked++; }, false);
+  const payload = JSON.parse(env.run(false, true, true, 50, true));
+  assert.equal(payload.isolated, true);
+  assert.deepEqual(payload.boundOptions, ['A', 'B', 'C', 'D']);
+  // Radio inputs themselves are hidden, but form & labels remain visible and bound
+  assert.equal(env.isNodeHidden(env.doc.getElementById('opt-form')), false);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('r-A')), true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('lbl-B')), false);
+  assert.equal(env.doc.getElementById('lbl-B').getAttribute('data-np-opt'), 'B');
+  assert.equal(env.doc.getElementById('lbl-B').getAttribute('data-correct'), null);
+  assert.equal(env.doc.getElementById('lbl-B').getAttribute('data-state'), null);
+
+  // Clicking option B (even on inner radio target) invokes NitepadMock.onOptionToggle & blocks ExamSIDE bubble listener
+  const clickEv = { type: 'click', target: env.doc.getElementById('r-B') };
+  assert.equal(env.doc.dispatchEvent(clickEv), false);
+  assert.equal(clickEv.stopped, true);
+  assert.equal(siteClicked, 0);
+  assert.deepEqual(env.optionToggles, [{ letter: 'B', seq: 50 }]);
+
+  // Syncing selection sets data-np-selected and CSS accent variables; persists across same-seq re-apply
+  env.win.__npSetSelected(['B'], '#059669');
+  assert.equal(env.doc.getElementById('lbl-B').getAttribute('data-np-selected'), '1');
+  assert.equal(env.doc.getElementById('lbl-A').getAttribute('data-np-selected'), null);
+  assert.equal(env.doc.documentElement.style._vars['--np-opt-sel-border'], '#059669');
+  assert.equal(env.doc.documentElement.style._vars['--np-opt-sel-bg'], 'rgba(5,150,105,0.13)');
+
+  env.run(false, false, true, 50, true);
+  assert.equal(env.doc.getElementById('lbl-B').getAttribute('data-np-selected'), '1');
+
+  // New seq clears previous selection & null accent clears custom CSS vars (for night invert)
+  env.run(false, true, true, 51, true);
+  assert.equal(env.doc.getElementById('lbl-B').getAttribute('data-np-selected'), null);
+  env.win.__npSetSelected(['C'], null);
+  assert.equal(env.doc.getElementById('lbl-C').getAttribute('data-np-selected'), '1');
+  assert.equal(env.doc.documentElement.style._vars['--np-opt-sel-border'], undefined);
+});
+
+test('32. Plain nested div options, 2x2 grid, Match List ordering, stray click blocking, and keyboard Enter/Space', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q-1', class: 'question-card' },
+          h('div', 'JEE Main 2025 24th Jan'),
+          h('div', 'Match the List MCQ+4−1'),
+          h('p', 'Match List I with List II and pick the correct code.'),
+          h('div', { id: 'list-i' },
+            h('div', { id: 'li-A' }, h('span', 'A'), h('span', 'First prompt')),
+            h('div', { id: 'li-B' }, h('span', 'B'), h('span', 'Second prompt')),
+            h('div', { id: 'li-C' }, h('span', 'C'), h('span', 'Third prompt')),
+            h('div', { id: 'li-D' }, h('span', 'D'), h('span', 'Fourth prompt')),
+          ),
+          h('div', { id: 'grid-2x2' },
+            h('div', { class: 'row' },
+              h('div', { id: 'g-A' }, h('div', { class: 'flex' }, h('div', { class: 'badge' }, 'A'), h('span', { id: 'g-A-txt' }, 'A-II, B-I'))),
+              h('div', { id: 'g-B' }, h('div', { class: 'flex' }, h('div', { class: 'badge' }, 'B'), h('span', 'A-I, B-II'))),
+            ),
+            h('div', { class: 'row' },
+              h('div', { id: 'g-C' }, h('div', { class: 'flex' }, h('div', { class: 'badge' }, 'C'), h('span', 'A-III, B-IV'))),
+              h('div', { id: 'g-D' }, h('div', { class: 'flex' }, h('div', { class: 'badge' }, 'D'), h('span', 'A-IV, B-III'))),
+            ),
+          ),
+          h('div', { id: 'stray-div' }, 'Random ExamSIDE wrapper'),
+        ),
+      ));
+    },
+  });
+  let siteClicked = 0;
+  env.doc.addEventListener('click', () => { siteClicked++; }, false);
+  const payload = JSON.parse(env.run(false, true, true, 60, true));
+  assert.equal(payload.isolated, true);
+  assert.deepEqual(payload.boundOptions, ['A', 'B', 'C', 'D']);
+  // Last matching A-D group (the 2x2 answer options) wins over the earlier List I prompt
+  assert.equal(env.doc.getElementById('li-A').getAttribute('data-np-opt'), null);
+  assert.equal(env.doc.getElementById('g-A').getAttribute('data-np-opt'), 'A');
+  assert.equal(env.doc.getElementById('g-D').getAttribute('data-np-opt'), 'D');
+  assert.equal(env.doc.getElementById('g-A').getAttribute('tabindex'), '0');
+
+  // Clicking nested span inside g-A toggles A; clicking stray div is blocked with no toggle
+  env.doc.dispatchEvent({ type: 'click', target: env.doc.getElementById('g-A-txt') });
+  assert.deepEqual(env.optionToggles, [{ letter: 'A', seq: 60 }]);
+  const strayEv = { type: 'click', target: env.doc.getElementById('stray-div') };
+  assert.equal(env.doc.dispatchEvent(strayEv), false);
+  assert.equal(strayEv.stopped, true);
+  assert.equal(siteClicked, 0);
+  assert.equal(env.optionToggles.length, 1);
+
+  // Keyboard Enter on g-D toggles D
+  const keyEv = { type: 'keydown', key: 'Enter', target: env.doc.getElementById('g-D') };
+  assert.equal(env.doc.dispatchEvent(keyEv), false);
+  assert.deepEqual(env.optionToggles, [{ letter: 'A', seq: 60 }, { letter: 'D', seq: 60 }]);
+});
+
+test('33. Fallback when <4 options bind and Numerical badge guard skips (A)-(D) statement lists', () => {
+  const partial = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q-1' },
+          h('div', 'JEE Main 2025 25th Jan'),
+          h('div', 'MCQ (Single Correct Answer)+4−1'),
+          h('p', 'All four options are inside a single figure below.'),
+          h('img', { src: 'https://cdn.examside.com/q.png' }),
+          h('button', { id: 'only-A', 'data-option': 'A' }, 'A First'),
+          h('button', { id: 'only-B', 'data-option': 'B' }, 'B Second'),
+        ),
+      ));
+    },
+  });
+  const pPart = JSON.parse(partial.run(false, true, true, 70, true));
+  assert.equal(pPart.isolated, true);
+  assert.deepEqual(pPart.boundOptions, []);
+  assert.equal(partial.doc.getElementById('only-A').getAttribute('data-np-opt'), null);
+  assert.equal(partial.doc.getElementById('only-A').classList.contains('nitepad-exam-nolick'), true);
+  assert.equal(partial.isNodeHidden(partial.doc.getElementById('only-A')), false);
+
+  // Numerical question listing (A)-(D) statements must NOT bind them as MCQ options
+  const num = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q-1' },
+          h('div', 'JEE Main 2025 26th Jan'),
+          h('div', 'Numerical +4−1'),
+          h('p', 'How many of the following statements are true?'),
+          h('div', { id: 'stmts' },
+            h('div', { id: 'st-A' }, '(A) Statement one'),
+            h('div', { id: 'st-B' }, '(B) Statement two'),
+            h('div', { id: 'st-C' }, '(C) Statement three'),
+            h('div', { id: 'st-D' }, '(D) Statement four'),
+          ),
+          h('form', { id: 'num-form' },
+            h('input', { type: 'number' }),
+            h('button', { type: 'submit' }, 'Check Answer'),
+          ),
+        ),
+      ));
+    },
+  });
+  const pNum = JSON.parse(num.run(false, true, true, 71, true));
+  assert.equal(pNum.isolated, true);
+  assert.deepEqual(pNum.boundOptions, []);
+  assert.equal(num.doc.getElementById('st-A').getAttribute('data-np-opt'), null);
+  assert.equal(num.isNodeHidden(num.doc.getElementById('num-form')), true);
 });
 
 console.log(`\nAll ${passed} EXAM_MODE_JS isolation & security tests passed!`);

@@ -1160,13 +1160,20 @@ class MockExamTest {
     fun examModeJsMaintainsStrictEs5AndNoBodyFallbackInvariants() {
         assertTrue(EXAM_MODE_JS.isNotBlank())
         assertTrue(
-            "EXAM_MODE_JS must stay comfortably below the 65,535-byte JVM CONSTANT_Utf8 limit",
-            EXAM_MODE_JS.toByteArray(Charsets.UTF_8).size < 62_000,
+            "EXAM_MODE_JS_PART1 must stay comfortably below the 65,535-byte JVM CONSTANT_Utf8 limit",
+            EXAM_MODE_JS_PART1.toByteArray(Charsets.UTF_8).size < 55_000,
+        )
+        assertTrue(
+            "EXAM_MODE_JS_PART2 must stay comfortably below the 65,535-byte JVM CONSTANT_Utf8 limit",
+            EXAM_MODE_JS_PART2.toByteArray(Charsets.UTF_8).size < 55_000,
         )
         assertFalse("EXAM_MODE_JS must not fall back to document.body", EXAM_MODE_JS.contains("card || document.body"))
         assertFalse("EXAM_MODE_JS must not contain template backticks", EXAM_MODE_JS.contains('`'))
         assertTrue("EXAM_MODE_JS must install a MutationObserver", EXAM_MODE_JS.contains("MutationObserver"))
         assertTrue("EXAM_MODE_JS must enforce data-np-hide marker", EXAM_MODE_JS.contains("data-np-hide"))
+        assertTrue("EXAM_MODE_JS must hide Check Answer and non-option actions during live tests", EXAM_MODE_JS.contains("spoilerActionRe"))
+        assertTrue("EXAM_MODE_JS must bind inline options via data-np-opt and report boundOptions", EXAM_MODE_JS.contains("data-np-opt") && EXAM_MODE_JS.contains("boundOptions"))
+        assertTrue("EXAM_MODE_JS must expose __npSetSelected and call onOptionToggle", EXAM_MODE_JS.contains("__npSetSelected") && EXAM_MODE_JS.contains("onOptionToggle"))
         assertTrue("EXAM_MODE_JS must scope header/footer CSS to top-level chrome", EXAM_MODE_JS.contains("body > header, body > footer"))
         assertTrue("EXAM_MODE_JS must include Tier 3 anchorless fallback and multi_unanchored guard", EXAM_MODE_JS.contains("multi_unanchored"))
         assertTrue("EXAM_MODE_JS must check dom_loading strictly", EXAM_MODE_JS.contains("document.readyState === 'loading'"))

@@ -2,6 +2,16 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.2.4] - 2026-12-15 (versionCode 85)
+
+### Changed & Fixed (Mock Tests — cleaner live exam & direct inline option selection)
+- **Hid "Check answer" and non-question/non-option controls during live mock tests:** Extended `EXAM_MODE_JS` (now split across `EXAM_MODE_JS_PART1` and `EXAM_MODE_JS_PART2` assembled via `buildString` to stay well below the 65,535-byte JVM `CONSTANT_Utf8` limit, covered by 33 Node DOM tests in `tools/test-exam-isolation.mjs`) so that while `reveal == false`, `Check answer` / `Check` / `Show|View|Reveal Answer|Solution|Explanation` / `Hint` / `Submit` / `Verify` / `Bookmark` / `Report` / `Share` / `Discuss` / icon-only action buttons, `<details>`/`<summary>` blocks (collapsed & hidden), non-heading `Answer`/`Explanation`/`Solution` blocks, accuracy/stats chips, and numerical prompt wrappers are hidden (along with empty wrapper rows, while preserving stem text nodes and inline links). Post-submit **Solutions** review (`reveal == true`) remains unchanged and continues auto-expanding `<details>` and solution toggles.
+- **Direct inline MCQ option selection:**
+  - Bound detected `A–D` options directly on the option list via `data-np-opt` across semantic controls (`button`, `label`, `li`, `[role="radio"]`, `[role="checkbox"]`, `[data-option]`) and a 2nd-pass plain/nested `<div>` & 2×2 grid matcher (preferring the final answer-option group on Match List questions, keeping radio/checkbox `<label>` wrappers visible while hiding raw `<input>` dots, and skipping `(A)–(D)` statement lists on `Numerical`/`Integer` badges).
+  - Installed document capture-phase listeners (`click`, `mousedown`, `mouseup`, `pointerup`, `submit`, `change`, and `Enter`/`Space` `keydown`) to prevent ExamSIDE from grading or revealing answers while routing `[data-np-opt]` taps to the origin-checked `MockExamBridge.onOptionToggle(letter, seq)` method (preserving native scrolling/tap synthesis).
+  - Added neutral `!important` selection styling with leading accent bar (`data-np-selected="1"`) synchronized from Kotlin via `MockExamSession.syncSelectedOptionsToWebView()` and `window.__npSetSelected` (adapting to the active theme accent and night-invert mode, surviving same-question re-applies, and resetting across questions).
+  - Updated `MockRunnerScreen` to hide the separate bottom `A / B / C / D` pill row when all 4 options bind inline (showing only a compact hint + active selection label above the bottom action bar), automatically falling back to the native `A–D` bar when fewer than 4 bind, and keeping the native numeric keypad for `NUMERICAL` questions.
+
 ## [1.2.3] - 2026-12-18 (versionCode 84)
 
 ### Fixed (build 84 — Mock Test reliability & Exam Shield)
