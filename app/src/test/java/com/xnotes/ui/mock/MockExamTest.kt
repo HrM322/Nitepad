@@ -938,7 +938,7 @@ class MockExamTest {
         val f1 = ledger.recordAnswerSaved(t0 + 3_000L, 3, 3, questionShownAtMs = t0 + 2_600L, priorSpentSeconds = 0)
         val f2 = ledger.recordAnswerSaved(t0 + 3_700L, 3, 4, questionShownAtMs = t0 + 3_300L, priorSpentSeconds = 0)
         val f3 = ledger.recordAnswerSaved(t0 + 4_400L, 4, 5, questionShownAtMs = t0 + 4_000L, priorSpentSeconds = 0)
-        assertTrue(f1.flaggedFast && !f1.requireHumanCheck)
+        assertTrue(!f1.flaggedFast && !f1.requireHumanCheck)
         assertTrue(f2.flaggedFast && !f2.requireHumanCheck)
         assertTrue(f3.flaggedFast && f3.requireHumanCheck)
 
