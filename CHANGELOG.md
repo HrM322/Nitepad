@@ -23,6 +23,7 @@ All notable changes to **Nitepad** are documented in this file.
   - Upgraded the **Answer Key** sheet with color-coded `Yours` vs `Correct` pills, signed marks with `gained` / `lost` / `skip` hints, and a tap-to-edit **SetAnswerKeyDialog** supporting `A–D` (single/multi) and numerical values/ranges.
   - Replaced the cramped **Solutions** header line with a clear verdict card showing outcome + exact marks gained/lost, side-by-side **Your answer** vs **Correct** cards (showing `Verified` / `Manual` badge, tap to edit key), and a **Solution ↓** button that scrolls straight to the step-by-step explanation.
 - **Tests:** Expanded `tools/test-exam-isolation.mjs` to 38 passing Node DOM tests and updated `MockExamTest.kt` for GPU-only CSS invariants, wider `parseAnswerKey` formats, non-heading SSR HTML, and Next.js RSC script extraction.
+- **Notepad ZUI (`com.zui.notes`) `versionCode` offset:** Offset `notepadZui` by `+2,000,000,000` (`versionCode = 2000000087`, while `nitepad` and `notepad` stay at `87`) so updating over stock Lenovo Notepad (`66050139+`) no longer fails `INSTALL_FAILED_VERSION_DOWNGRADE` (*"package appears to be invalid"*); CI now asserts per-variant `android:versionCode` in both merged manifests and `tools/verify-apk.sh`. (Unrooted Lenovo tablets still enforce Lenovo's signing key via `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.)
 
 ## [1.2.5] - 2026-12-15 (versionCode 86)
 
