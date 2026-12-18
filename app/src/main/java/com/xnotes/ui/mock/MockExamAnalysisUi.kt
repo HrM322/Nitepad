@@ -128,6 +128,12 @@ internal fun MockAnalysisTab(
                                 if (comp.isNewBest) {
                                     MockTag(stringResource(R.string.mock_new_best), c.positive)
                                 }
+                                if (attempt.integrity.isRecorded) {
+                                    MockTag(
+                                        label = "${attempt.integrity.status.label} ${attempt.integrity.score}",
+                                        color = integrityStatusColor(attempt.integrity.status, c),
+                                    )
+                                }
                             }
                             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
@@ -224,6 +230,13 @@ internal fun MockAnalysisTab(
                         }
                     }
                 }
+            }
+
+            if (attempt.integrity.isRecorded) {
+                IntegrityReportCard(
+                    attemptId = attempt.attemptId,
+                    report = attempt.integrity,
+                )
             }
 
             // 2. Difficulty-wise accuracy breakdown
