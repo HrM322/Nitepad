@@ -105,6 +105,7 @@ private enum class LoaderExtractMode {
     CHAPTER,
     PAPER,
     YEAR_INDEX,
+    QUESTION_KEY,
 }
 
 /**
@@ -287,6 +288,10 @@ class MockExamSession(context: Context) {
         private set
     var keysFetchProgress by mutableStateOf<Pair<Int, Int>?>(null)
         private set
+    var keysFetchBlocked by mutableStateOf(false)
+        private set
+    var keysFetchStatus by mutableStateOf<String?>(null)
+        private set
 
     /** Draft selection while viewing the current question (commits on Save & Next / Mark / Nav). */
     var draftResponse by mutableStateOf(UserResponse())
@@ -306,6 +311,8 @@ class MockExamSession(context: Context) {
     internal var optionHapticTick by mutableIntStateOf(0)
         private set
     private var lastAccentHex: String? = null
+    private var lastSyncedKey: String? = null
+    private var lastSyncedReviewKey: String? = null
     var questionIsolationFailed by mutableStateOf(false)
         private set
     var questionNeedsChallenge by mutableStateOf(false)
@@ -1254,6 +1261,8 @@ class MockExamSession(context: Context) {
         lastHttpErrorStatus = 0
         lastIsolationDiagnostic = null
         lastReadySig = ""
+        lastSyncedKey = null
+        lastSyncedReviewKey = null
         questionLoading = false
         questionReady = false
         questionInlineOptions = emptySet()
@@ -1467,6 +1476,8 @@ class MockExamSession(context: Context) {
         pendingHumanChallenge = null
         ledger = null
         activeIntegrity = attempt.integrity
+        keysFetchBlocked = false
+        keysFetchStatus = null
         currentAttempt = attempt
         syncExamLockFlags()
         // Review opens on the Analysis tab; Solutions loads the selected question when mounted.
@@ -1530,7 +1541,7 @@ class MockExamSession(context: Context) {
     fun toggleOption(letter: String) {
         val a = currentAttempt ?: return
         if (!canMutateActiveAttempt(a)) {
-            syncSelectedOptionsToWebView()
+            syncSelectedOptionsToWebView(force = true)
             return
         }
         val q = a.questions.getOrNull(a.currentIndex) ?: return
@@ -1565,7 +1576,7 @@ class MockExamSession(context: Context) {
     fun toggleEliminateOption(letter: String) {
         val a = currentAttempt ?: return
         if (!canMutateActiveAttempt(a)) {
-            syncSelectedOptionsToWebView()
+            syncSelectedOptionsToWebView(force = true)
             return
         }
         val q = a.questions.getOrNull(a.currentIndex) ?: return
@@ -1815,9 +1826,12 @@ class MockExamSession(context: Context) {
         // Reset cached exam-mode DOM state so opening Solutions performs a fresh spoiler-revealed load
         // once the WebView is mounted (Review opens on Analysis with the WebView detached).
         resetQuestionLoadState()
-        // Automatically harvest keys for any attempted question that wasn't parsed yet.
-        if (submitted.questions.any { it.isAnswered && it.answerKey == null }) {
-            refreshMissingKeys()
+        keysFetchBlocked = false
+        keysFetchStatus = null
+        // Automatically harvest keys for all questions missing one (attempted first so the net score
+        // updates right away, followed by skipped questions so the full Answer Key populates).
+        if (submitted.questions.any { it.answerKey == null }) {
+            refreshMissingKeys(includeUnattempted = true)
         }
     }
 
@@ -1830,71 +1844,220 @@ class MockExamSession(context: Context) {
         commitAttempt(next)
     }
 
-    fun refreshMissingKeys(includeUnattempted: Boolean = false) {
+    fun setManualAnswerKey(questionIndex: Int, key: AnswerKey?) {
+        val a = currentAttempt ?: return
+        if (questionIndex !in a.questions.indices) return
+        val updated = a.questions.toMutableList()
+        updated[questionIndex] = updated[questionIndex].copy(
+            answerKey = key,
+            keyAutoDetected = false,
+            manualOverride = ManualOverride.NONE,
+        )
+        commitAttempt(a.copy(questions = updated))
+        if (loadedReveal && updated[questionIndex].id == loadedQuestionId) {
+            val q = updated[questionIndex]
+            val correct = (q.answerKey as? AnswerKey.Options)?.correct.orEmpty()
+            lastSyncedReviewKey = null
+            syncReviewToWebView(q.response.selectedOptions, correct, lastAccentHex)
+        }
+    }
+
+    private fun applyDetectedKeyToAttempt(
+        targetAttemptId: String,
+        idx: Int,
+        key: AnswerKey,
+        detectedKind: QuestionKind?,
+        markingPair: Pair<Int, Int>?,
+        allowOverwriteAuto: Boolean,
+    ): Boolean {
+        val live = currentAttempt?.takeIf { it.attemptId == targetAttemptId }
+            ?: history.firstOrNull { it.attemptId == targetAttemptId }
+            ?: return false
+        val q = live.questions.getOrNull(idx) ?: return false
+        if (q.answerKey != null && (!allowOverwriteAuto || !q.keyAutoDetected)) return false
+        var nextQ = q.copy(answerKey = key, keyAutoDetected = true)
+        if (':' in q.id && detectedKind != null && detectedKind != q.kind &&
+            !(q.kind == QuestionKind.MATCH_LIST && detectedKind == QuestionKind.SINGLE_MCQ)
+        ) {
+            val isAdv = live.exam == JeeExam.ADVANCED
+            val newMarking = when {
+                isAdv && detectedKind == QuestionKind.MULTI_MCQ ->
+                    if (markingPair != null && markingPair.second == -2) MarkingScheme.ADV_MULTI_2025 else MarkingScheme.ADV_MULTI_2026
+                markingPair != null -> MarkingScheme(markingPair.first, markingPair.second)
+                isAdv && detectedKind == QuestionKind.NUMERICAL -> MarkingScheme.ADV_NUMERICAL
+                isAdv -> MarkingScheme.ADV_SINGLE
+                else -> MarkingScheme.MAIN_STANDARD
+            }
+            nextQ = nextQ.copy(kind = detectedKind, sectionTitle = detectedKind.label, marking = newMarking)
+        }
+        val updated = live.questions.toMutableList()
+        updated[idx] = nextQ
+        val merged = live.copy(questions = updated)
+        if (currentAttempt?.attemptId == targetAttemptId) {
+            commitAttempt(merged)
+        } else {
+            val nextHistory = history.map { if (it.attemptId == targetAttemptId) merged else it }
+            history = nextHistory
+            persistHistoryAsync(nextHistory)
+        }
+        return true
+    }
+
+    private fun parseWebViewQuestionKey(rawJson: String, q: MockQuestion): MockExamParser.ExtractedQuestionMeta? {
+        val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+        val badge = obj.optString("badge")
+        val detectedKind = MockExamParser.detectKindFromBadge(badge)
+        val effKind = detectedKind ?: q.kind
+        val markingPair = MockExamParser.detectMarkingFromBadge(badge)
+        val domOpts = ArrayList<String>()
+        obj.optJSONArray("options")?.let { arr ->
+            for (i in 0 until arr.length()) domOpts.add(arr.optString(i))
+        }
+        val optTexts = LinkedHashMap<String, String>()
+        obj.optJSONObject("optionTexts")?.let { ot ->
+            val keys = ot.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = ot.optString(k)
+                if (v.isNotBlank()) optTexts[k] = v
+            }
+        }
+        val answerText = obj.optString("answer")
+        val expText = obj.optString("explanation")
+        val scriptSnippet = obj.optString("scriptSnippet")
+        val qid = q.id.substringAfterLast(':')
+        val key = MockExamParser.parseAnswerKey(effKind, domOpts, answerText, expText, optTexts)
+            ?: MockExamParser.extractAnswerFromScript(scriptSnippet, qid, effKind)
+        return MockExamParser.ExtractedQuestionMeta(detectedKind, markingPair, key, false)
+    }
+
+    fun refreshMissingKeys(includeUnattempted: Boolean = true, forceRecheck: Boolean = false) {
         val a = currentAttempt ?: return
         if (a.phase != AttemptPhase.SUBMITTED || refreshingKeys) return
         val targets = a.questions.mapIndexedNotNull { i, q ->
-            val eligible = if (includeUnattempted) true else q.isAnswered
-            if (eligible && q.answerKey == null && q.manualOverride == ManualOverride.NONE) i to q else null
+            val eligibleScope = if (includeUnattempted) true else q.isAnswered
+            val eligibleKey = if (forceRecheck) {
+                q.answerKey == null || q.keyAutoDetected
+            } else {
+                q.answerKey == null && q.manualOverride == ManualOverride.NONE
+            }
+            if (eligibleScope && eligibleKey) i to q else null
+        }.sortedByDescending { (_, q) -> q.isAnswered }
+        if (targets.isEmpty()) {
+            keysFetchBlocked = false
+            keysFetchStatus = null
+            return
         }
-        if (targets.isEmpty()) return
         refreshingKeys = true
+        keysFetchBlocked = false
         keysFetchProgress = 0 to targets.size
+        keysFetchStatus = "Checking 0/${targets.size}…"
         val targetAttemptId = a.attemptId
         val done = AtomicInteger(0)
+        val foundCount = AtomicInteger(0)
+        val sawChallenge = AtomicInteger(0)
+        val sawHttpFail = AtomicInteger(0)
+        val needsWebView = java.util.Collections.synchronizedList(ArrayList<Pair<Int, MockQuestion>>())
         refreshKeysJob?.cancel()
         refreshKeysJob = scope.launch {
             try {
+                // Stage 1: fast concurrent streaming SSR fetch (HTML + non-heading labels + bounded Next.js payloads).
                 val sem = Semaphore(MAX_CONCURRENT_FETCHES)
-                val found = coroutineScope {
+                coroutineScope {
                     targets.map { (idx, q) ->
                         async {
                             sem.withPermit {
                                 delay(FETCH_PACE_MS)
-                                val meta = withContext(Dispatchers.IO) {
-                                    when (
-                                        val res = streamExamSide(q.url) { r ->
-                                            val m = MockExamParser.extractFirstQuestionFromStream(r, q.kind)
-                                            MockExamParser.StreamParseResult(listOf(m), m.sawChallenge, 0)
-                                        }
-                                    ) {
-                                        is StreamFetchResult.Ok -> res.data.firstOrNull()
-                                        else -> null
+                                val qid = q.id.substringAfterLast(':')
+                                val res = withContext(Dispatchers.IO) {
+                                    streamExamSide(q.url) { r ->
+                                        val m = MockExamParser.extractFirstQuestionFromStream(r, q.kind, questionId = qid)
+                                        MockExamParser.StreamParseResult(listOf(m), m.sawChallenge, 0)
                                     }
                                 }
-                                keysFetchProgress = done.incrementAndGet() to targets.size
-                                idx to meta
+                                var resolved = false
+                                when (res) {
+                                    is StreamFetchResult.Ok -> {
+                                        val meta = res.data.firstOrNull()
+                                        if (meta?.answerKey != null) {
+                                            resolved = true
+                                            if (applyDetectedKeyToAttempt(targetAttemptId, idx, meta.answerKey, meta.kind, meta.marking, forceRecheck)) {
+                                                foundCount.incrementAndGet()
+                                            }
+                                        } else {
+                                            if (meta?.sawChallenge == true) sawChallenge.incrementAndGet()
+                                            needsWebView.add(idx to q)
+                                        }
+                                    }
+                                    is StreamFetchResult.Challenge -> {
+                                        sawChallenge.incrementAndGet()
+                                        needsWebView.add(idx to q)
+                                    }
+                                    is StreamFetchResult.RateLimited, is StreamFetchResult.Failed -> {
+                                        sawHttpFail.incrementAndGet()
+                                        needsWebView.add(idx to q)
+                                    }
+                                }
+                                if (resolved) {
+                                    val d = done.incrementAndGet()
+                                    keysFetchProgress = d to targets.size
+                                    keysFetchStatus = "Checking $d/${targets.size} (${foundCount.get()} found)…"
+                                }
                             }
                         }
                     }.awaitAll()
                 }
-                val live = currentAttempt?.takeIf { it.attemptId == targetAttemptId }
-                    ?: history.firstOrNull { it.attemptId == targetAttemptId }
-                if (live != null) {
-                    val updated = live.questions.toMutableList()
-                    var count = 0
-                    for ((idx, meta) in found) {
-                        val key = meta?.answerKey ?: continue
-                        if (idx in updated.indices && updated[idx].answerKey == null) {
-                            updated[idx] = updated[idx].copy(answerKey = key, keyAutoDetected = true)
-                            count++
+
+                // Stage 2: offscreen WebView fallback (reuses ExamSIDE cookies + executes JS/expands solutions).
+                val orderedFallback = needsWebView.sortedByDescending { (_, q) -> q.isAnswered }
+                val maxFallback = 35
+                var consecutiveCf = 0
+                var blockedByCf = false
+                for ((fbIdx, pair) in orderedFallback.withIndex()) {
+                    val (idx, q) = pair
+                    if (blockedByCf || fbIdx >= maxFallback) {
+                        done.incrementAndGet()
+                        continue
+                    }
+                    val payload = fetchCompactJsonViaWebView(
+                        url = q.url,
+                        mode = LoaderExtractMode.QUESTION_KEY,
+                        paperPrefix = q.id.substringAfterLast(':'),
+                    )
+                    if (payload == "CF") {
+                        sawChallenge.incrementAndGet()
+                        consecutiveCf++
+                        if (consecutiveCf >= 2) blockedByCf = true
+                    } else {
+                        consecutiveCf = 0
+                        if (!payload.isNullOrBlank()) {
+                            val meta = parseWebViewQuestionKey(payload, q)
+                            if (meta?.answerKey != null) {
+                                if (applyDetectedKeyToAttempt(targetAttemptId, idx, meta.answerKey, meta.kind, meta.marking, forceRecheck)) {
+                                    foundCount.incrementAndGet()
+                                }
+                            }
                         }
                     }
-                    if (count > 0) {
-                        val merged = live.copy(questions = updated)
-                        if (currentAttempt?.attemptId == targetAttemptId) {
-                            commitAttempt(merged)
-                        } else {
-                            val nextHistory = history.map { if (it.attemptId == targetAttemptId) merged else it }
-                            history = nextHistory
-                            persistHistoryAsync(nextHistory)
-                        }
-                    }
+                    val d = done.incrementAndGet()
+                    keysFetchProgress = d to targets.size
+                    keysFetchStatus = "Checking $d/${targets.size} (${foundCount.get()} found)…"
+                }
+
+                val liveAfter = currentAttempt?.takeIf { it.attemptId == targetAttemptId }
+                val stillMissing = liveAfter?.questions?.count { it.answerKey == null && it.manualOverride == ManualOverride.NONE } ?: 0
+                keysFetchBlocked = stillMissing > 0 && (blockedByCf || sawChallenge.get() > 0)
+                keysFetchStatus = when {
+                    stillMissing == 0 -> "All ${liveAfter?.questions?.size ?: targets.size} keys verified"
+                    blockedByCf -> "Paused · ExamSIDE verification needed ($stillMissing missing)"
+                    sawChallenge.get() > 0 -> "${foundCount.get()} found · $stillMissing still missing (verification needed)"
+                    sawHttpFail.get() > 0 -> "${foundCount.get()} found · $stillMissing couldn't be loaded"
+                    else -> "${foundCount.get()} found · $stillMissing not published in page text"
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                // Leave already-found keys intact if a network or parse error occurs.
+                keysFetchStatus = "Key check interrupted · tap Re-check"
             } finally {
                 refreshingKeys = false
                 keysFetchProgress = null
@@ -2167,6 +2330,8 @@ class MockExamSession(context: Context) {
                 return
             }
         }
+        val prevNorm = MockExamParser.normalizeExamSideUrl(wv.url.orEmpty())
+        val reloadingSameInReveal = reveal && prevNorm != null && isSameQuestionUrl(prevNorm, q.url, q.id)
         val seq = if (loadSeq >= Int.MAX_VALUE - 1) 1 else loadSeq + 1
         loadSeq = seq
         loadedUrl = q.url
@@ -2179,6 +2344,8 @@ class MockExamSession(context: Context) {
         lastHttpErrorStatus = 0
         lastIsolationDiagnostic = null
         lastReadySig = ""
+        lastSyncedKey = null
+        lastSyncedReviewKey = null
         questionError = null
         questionIsolationFailed = false
         questionNeedsChallenge = false
@@ -2190,8 +2357,9 @@ class MockExamSession(context: Context) {
         isolationRetryJob?.cancel()
         hydrationGuardJob?.cancel()
         // Keep the WebView hidden until single-question isolation succeeds (never flash Q2–Q4 or answers).
+        // When entering Solutions on the same URL previously scrubbed in live mode, reload so wiped nodes return.
         hideWebViewImmediate(wv)
-        wv.loadUrl(q.url)
+        if (reloadingSameInReveal) wv.reload() else wv.loadUrl(q.url)
         startRevealWatchdog(wv, seq, reveal, hideMeta, lockWeb, postFinish = false)
     }
 
@@ -2521,7 +2689,7 @@ class MockExamSession(context: Context) {
                 }
             }
         }
-        val readySig = "$seq|${if (loadedReveal) 1 else 0}|${if (loadedHideMeta) 1 else 0}|$badge|${answerText.length}|${explanationText.length}|${parsed.optJSONArray("options")?.toString().orEmpty()}|${parsedBound.sorted().joinToString(",")}"
+        val readySig = "$seq|${if (loadedReveal) 1 else 0}|${if (loadedHideMeta) 1 else 0}|$badge|${answerText.hashCode()}|${explanationText.hashCode()}|${parsed.optJSONArray("options")?.toString().orEmpty()}|${parsedBound.sorted().joinToString(",")}|${if (parsed.optBoolean("hasRevOpts", false)) 1 else 0}"
         if (questionReady && readySig == lastReadySig) {
             revealWebViewSmooth(webView, animate = false)
             return
@@ -2533,10 +2701,20 @@ class MockExamSession(context: Context) {
         questionDiagnostic = null
         lastIsolationDiagnostic = null
         val a = currentAttempt
+        var activeQuestionForReview: MockQuestion? = null
         if (a != null) {
             val domOpts = ArrayList<String>()
             parsed.optJSONArray("options")?.let { arr ->
                 for (i in 0 until arr.length()) domOpts.add(arr.optString(i))
+            }
+            val optionTexts = LinkedHashMap<String, String>()
+            parsed.optJSONObject("optionTexts")?.let { ot ->
+                val keys = ot.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = ot.optString(k)
+                    if (v.isNotBlank()) optionTexts[k] = v
+                }
             }
             val idx = a.questions.indexOfFirst { it.id == loadedQuestionId }.takeIf { it >= 0 } ?: a.currentIndex
             val q = a.questions.getOrNull(idx)
@@ -2568,9 +2746,10 @@ class MockExamSession(context: Context) {
                         changed = true
                     }
                 }
-                if (updatedQ.answerKey == null) {
-                    val key = MockExamParser.parseAnswerKey(updatedQ.kind, domOpts, answerText, explanationText)
-                    if (key != null) {
+                val canReplaceKey = updatedQ.answerKey == null || (loadedReveal && updatedQ.keyAutoDetected && (domOpts.isNotEmpty() || answerText.isNotBlank()))
+                if (canReplaceKey) {
+                    val key = MockExamParser.parseAnswerKey(updatedQ.kind, domOpts, answerText, explanationText, optionTexts)
+                    if (key != null && key != updatedQ.answerKey) {
                         updatedQ = updatedQ.copy(answerKey = key, keyAutoDetected = true)
                         changed = true
                     }
@@ -2580,6 +2759,7 @@ class MockExamSession(context: Context) {
                     list[idx] = updatedQ
                     commitAttempt(a.copy(questions = list))
                 }
+                activeQuestionForReview = updatedQ
             }
         }
         val wasReady = questionReady
@@ -2590,7 +2770,13 @@ class MockExamSession(context: Context) {
         questionLoading = false
         questionReady = true
         if (!loadedReveal && effectiveBound.isNotEmpty()) {
+            lastSyncedKey = null
             syncSelectedOptionsToWebView()
+        } else if (loadedReveal && activeQuestionForReview != null) {
+            val rq = activeQuestionForReview
+            val correct = (rq.answerKey as? AnswerKey.Options)?.correct.orEmpty()
+            lastSyncedReviewKey = null
+            syncReviewToWebView(rq.response.selectedOptions, correct, lastAccentHex)
         }
         if (!wasReady && tier == 3) {
             Log.w(LOG_TAG, "Isolated question via anchorless fallback (seq=$seq, reason=$reason, len=$visLen, direct=$fromDirectReturn)")
@@ -2634,14 +2820,18 @@ class MockExamSession(context: Context) {
         return q?.kind
     }
 
-    internal fun syncSelectedOptionsToWebView(selected: Set<String> = draftResponse.selectedOptions) {
-        syncSelectedOptionsToWebView(selected, lastAccentHex)
+    internal fun syncSelectedOptionsToWebView(
+        selected: Set<String> = draftResponse.selectedOptions,
+        force: Boolean = false,
+    ) {
+        syncSelectedOptionsToWebView(selected, lastAccentHex, force = force)
     }
 
     internal fun syncSelectedOptionsToWebView(
         selected: Set<String>,
         accentHex: String?,
         eliminated: Set<String> = currentEliminatedOptions(),
+        force: Boolean = false,
     ) {
         val safeHex = accentHex?.takeIf { HEX_COLOR_RE.matches(it) }
         lastAccentHex = safeHex
@@ -2658,8 +2848,47 @@ class MockExamSession(context: Context) {
             .sorted()
             .joinToString(",") { "'$it'" }
         val hexArg = safeHex?.let { "'$it'" } ?: "null"
+        val sig = "$loadSeq|$clean|$elimClean|$hexArg"
+        if (!force && sig == lastSyncedKey) return
+        lastSyncedKey = sig
         runCatching {
             wv.evaluateJavascript("(function(){try{if(window.__npSetSelected)window.__npSetSelected([$clean],$hexArg,[$elimClean]);}catch(e){}})();", null)
+        }
+    }
+
+    internal fun syncReviewToWebView(
+        chosen: Set<String>,
+        correct: Set<String>,
+        accentHex: String?,
+    ) {
+        val safeHex = accentHex?.takeIf { HEX_COLOR_RE.matches(it) }
+        lastAccentHex = safeHex
+        val wv = webView ?: return
+        if (!loadedReveal || !questionReady) return
+        val chosenJs = chosen.asSequence()
+            .map { it.trim().uppercase(Locale.US) }
+            .filter { it.length == 1 && it[0] in 'A'..'D' }
+            .sorted()
+            .joinToString(",") { "'$it'" }
+        val correctJs = correct.asSequence()
+            .map { it.trim().uppercase(Locale.US) }
+            .filter { it.length == 1 && it[0] in 'A'..'D' }
+            .sorted()
+            .joinToString(",") { "'$it'" }
+        val hexArg = safeHex?.let { "'$it'" } ?: "null"
+        val sig = "$loadSeq|$chosenJs|$correctJs|$hexArg"
+        if (sig == lastSyncedReviewKey) return
+        lastSyncedReviewKey = sig
+        runCatching {
+            wv.evaluateJavascript("(function(){try{if(window.__npSetReview)window.__npSetReview([$chosenJs],[$correctJs],$hexArg);}catch(e){}})();", null)
+        }
+    }
+
+    internal fun scrollToSolutionInWebView() {
+        val wv = webView ?: return
+        if (!loadedReveal || !questionReady) return
+        runCatching {
+            wv.evaluateJavascript("(function(){try{if(window.__npScrollToSolution)window.__npScrollToSolution();}catch(e){}})();", null)
         }
     }
 
@@ -2927,6 +3156,7 @@ class MockExamSession(context: Context) {
             LoaderExtractMode.CHAPTER -> "($EXTRACT_CHAPTER_LINKS_JS)();"
             LoaderExtractMode.PAPER -> "($EXTRACT_PAPER_LINKS_JS)(${JSONObject.quote(loaderPaperPrefix)});"
             LoaderExtractMode.YEAR_INDEX -> "($EXTRACT_YEAR_INDEX_JS)(${JSONObject.quote(loaderExamSlug)});"
+            LoaderExtractMode.QUESTION_KEY -> "($EXTRACT_QUESTION_KEY_JS)(${JSONObject.quote(loaderPaperPrefix)});"
         }
         runCatching {
             wv.evaluateJavascript(script) { raw ->
@@ -2935,12 +3165,15 @@ class MockExamSession(context: Context) {
                 val decoded = runCatching {
                     if (raw.isNullOrBlank() || raw == "null") "" else JSONArray("[$raw]").optString(0, "")
                 }.getOrDefault("")
-                if ((decoded == "CF" || decoded == "[]") && allowRetry) {
+                val needsRetry = decoded == "CF" || decoded == "[]" ||
+                    (loaderExtractMode == LoaderExtractMode.QUESTION_KEY && (decoded.isEmpty() || decoded.contains("\"ready\":false")))
+                if (needsRetry && allowRetry) {
+                    val waitMs = if (decoded == "CF" || decoded == "[]" || decoded.isEmpty()) 2200L else 1500L
                     mainHandler.postDelayed({
                         if (loaderPending?.first == token && loaderWebView === wv) {
                             dispatchLoaderExtract(wv, token, allowRetry = false)
                         }
-                    }, 2200L)
+                    }, waitMs)
                 } else {
                     handleLoaderPayload(token, decoded)
                 }
@@ -3029,26 +3262,36 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
         'html.nitepad-exam-locked .nitepad-exam-spoiler, html.nitepad-exam-locked [data-np-spoiler="1"] { display: none !important; visibility: hidden !important; }',
         'html.nitepad-exam-locked, html.nitepad-exam-locked * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }',
         'html.nitepad-exam-locked .nitepad-exam-nolick, html.nitepad-exam-locked .nitepad-mock-card a { pointer-events: none !important; }',
-        '@keyframes npOptRip { 0% { opacity: 0.28; transform: translate3d(-50%,-50%,0) scale(0.06); } 100% { opacity: 0; transform: translate3d(-50%,-50%,0) scale(1); } }',
         'html.nitepad-exam-locked .nitepad-exam-nolick { background: var(--np-opt-bg, #f8fafc) !important; border-color: var(--np-opt-border, #cbd5e1) !important; box-shadow: none !important; }',
-        'html.nitepad-exam-locked [data-np-opt] { position: relative !important; overflow: hidden !important; pointer-events: auto !important; cursor: pointer !important; -webkit-tap-highlight-color: transparent !important; background-color: var(--np-opt-bg, #f8fafc) !important; background-image: none !important; border: 1.5px solid var(--np-opt-border, #cbd5e1) !important; border-radius: 12px !important; padding-right: 44px !important; box-shadow: 0 0 0 0 transparent !important; outline: none !important; transform: translate3d(0,0,0) scale(1) !important; opacity: 1 !important; transition: transform 220ms cubic-bezier(0.22,1,0.36,1), background-color 220ms cubic-bezier(0.22,1,0.36,1), border-color 220ms cubic-bezier(0.22,1,0.36,1), box-shadow 260ms cubic-bezier(0.22,1,0.36,1), opacity 220ms ease, filter 220ms ease !important; }',
-        'html.nitepad-exam-locked [data-np-opt]::before { content: "" !important; position: absolute !important; left: 0 !important; top: 8px !important; bottom: 8px !important; width: 4px !important; border-radius: 0 4px 4px 0 !important; background-color: var(--np-opt-sel-border, #2563eb) !important; opacity: 0 !important; transform: translate3d(-4px,0,0) scaleY(0.2) !important; transform-origin: center !important; pointer-events: none !important; transition: transform 280ms cubic-bezier(0.34,1.56,0.64,1), opacity 180ms ease !important; }',
-        'html.nitepad-exam-locked [data-np-opt]::after { content: "" !important; position: absolute !important; left: var(--np-rx, 50%) !important; top: var(--np-ry, 50%) !important; width: 520px !important; height: 520px !important; border-radius: 50% !important; background-color: var(--np-opt-sel-border, #2563eb) !important; opacity: 0 !important; pointer-events: none !important; transform: translate3d(-50%,-50%,0) scale(0.06) !important; }',
-        'html.nitepad-exam-locked [data-np-opt][data-np-pulse="1"]::after { animation: npOptRip 460ms cubic-bezier(0.22,1,0.36,1) forwards !important; }',
+        'html.nitepad-exam-locked [data-np-opt] { position: relative !important; overflow: hidden !important; contain: layout style paint !important; pointer-events: auto !important; cursor: pointer !important; -webkit-tap-highlight-color: transparent !important; background-color: var(--np-opt-bg, #f8fafc) !important; background-image: none !important; border: 1.5px solid var(--np-opt-border, #cbd5e1) !important; border-radius: 12px !important; padding-right: 44px !important; box-shadow: none !important; outline: none !important; transform: translate3d(0,0,0) scale(1) !important; opacity: 1 !important; transition: transform 110ms cubic-bezier(0.2,0,0,1), opacity 130ms ease !important; }',
+        'html.nitepad-exam-locked [data-np-opt]::before { content: "" !important; position: absolute !important; left: 0 !important; top: 8px !important; bottom: 8px !important; width: 4px !important; border-radius: 0 4px 4px 0 !important; background-color: var(--np-opt-sel-border, #2563eb) !important; opacity: 0 !important; transform: translate3d(-4px,0,0) scaleY(0.25) !important; transform-origin: center !important; pointer-events: none !important; transition: transform 160ms cubic-bezier(0.22,1,0.36,1), opacity 120ms ease !important; }',
+        'html.nitepad-exam-locked [data-np-opt]::after { content: "" !important; position: absolute !important; top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; border-radius: inherit !important; background-color: var(--np-opt-sel-bg, rgba(37,99,235,0.13)) !important; opacity: 0 !important; pointer-events: none !important; transition: opacity 140ms ease !important; }',
         'html.nitepad-exam-locked [data-np-opt] * { pointer-events: none !important; }',
-        'html.nitepad-exam-locked [data-np-opt][data-np-pressed="1"] { transform: translate3d(0,0,0) scale(0.982) !important; transition-duration: 90ms !important; }',
-        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"] { background-color: var(--np-opt-sel-bg, rgba(37,99,235,0.13)) !important; border-color: var(--np-opt-sel-border, #2563eb) !important; box-shadow: 0 2px 10px var(--np-opt-sel-glow, rgba(37,99,235,0.18)) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-pressed="1"] { transform: translate3d(0,0,0) scale(0.985) !important; transition-duration: 55ms !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"] { border-color: var(--np-opt-sel-border, #2563eb) !important; }',
         'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"]::before { opacity: 1 !important; transform: translate3d(0,0,0) scaleY(1) !important; }',
-        'html.nitepad-exam-locked [data-np-opt] [data-np-badge="1"] { border-radius: 6px !important; transition: background-color 200ms cubic-bezier(0.22,1,0.36,1), color 200ms ease, border-color 200ms ease, transform 260ms cubic-bezier(0.34,1.56,0.64,1) !important; }',
-        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"] [data-np-badge="1"] { background-color: var(--np-opt-sel-border, #2563eb) !important; border-color: var(--np-opt-sel-border, #2563eb) !important; color: #ffffff !important; transform: scale(1.06) !important; }',
-        'html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn] { pointer-events: auto !important; position: absolute !important; right: 8px !important; top: 50% !important; width: 28px !important; height: 28px !important; margin-top: -14px !important; border-radius: 50% !important; display: flex !important; align-items: center !important; justify-content: center !important; color: #64748b !important; background-color: transparent !important; opacity: 0.58 !important; font-size: 16px !important; line-height: 1 !important; font-weight: 500 !important; z-index: 2 !important; text-decoration: none !important; transition: opacity 180ms ease, background-color 180ms ease, transform 220ms cubic-bezier(0.34,1.56,0.64,1), color 180ms ease !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"]::after { opacity: 1 !important; }',
+        'html.nitepad-exam-locked [data-np-opt] [data-np-badge="1"] { border-radius: 6px !important; transition: transform 140ms cubic-bezier(0.22,1,0.36,1) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"] [data-np-badge="1"] { background-color: var(--np-opt-sel-border, #2563eb) !important; border-color: var(--np-opt-sel-border, #2563eb) !important; color: #ffffff !important; transform: translate3d(0,0,0) scale(1.04) !important; }',
+        'html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn] { pointer-events: auto !important; position: absolute !important; right: 8px !important; top: 50% !important; width: 28px !important; height: 28px !important; margin-top: -14px !important; border-radius: 50% !important; display: flex !important; align-items: center !important; justify-content: center !important; color: #64748b !important; background-color: transparent !important; opacity: 0.58 !important; font-size: 16px !important; line-height: 1 !important; font-weight: 500 !important; z-index: 2 !important; text-decoration: none !important; transition: opacity 130ms ease, transform 150ms cubic-bezier(0.22,1,0.36,1) !important; }',
         'html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn]::before { content: "\\00d7" !important; display: block !important; line-height: 1 !important; }',
-        'html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn]:active { background-color: rgba(100,116,139,0.18) !important; transform: scale(0.86) !important; }',
-        'html.nitepad-exam-locked [data-np-opt][data-np-elim="1"] { opacity: 0.42 !important; filter: grayscale(0.55) !important; }',
+        'html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn]:active { transform: translate3d(0,0,0) scale(0.86) !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-elim="1"] { opacity: 0.42 !important; }',
         'html.nitepad-exam-locked [data-np-opt][data-np-elim="1"] * { text-decoration: line-through !important; }',
-        'html.nitepad-exam-locked [data-np-opt][data-np-elim="1"] [data-np-elim-btn] { opacity: 0.92 !important; text-decoration: none !important; transform: rotate(45deg) !important; }',
-        '@media (prefers-reduced-motion: reduce) { html.nitepad-exam-locked [data-np-opt], html.nitepad-exam-locked [data-np-opt]::before, html.nitepad-exam-locked [data-np-opt] [data-np-badge="1"], html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn] { transition-duration: 1ms !important; } html.nitepad-exam-locked [data-np-opt][data-np-pulse="1"]::after { animation: none !important; } }',
-        'html.nitepad-exam-revealed .nitepad-exam-solution { display: block !important; visibility: visible !important; opacity: 1 !important; max-height: none !important; height: auto !important; overflow: visible !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-elim="1"] [data-np-elim-btn] { opacity: 0.92 !important; text-decoration: none !important; transform: translate3d(0,0,0) rotate(45deg) !important; }',
+        '@media (prefers-reduced-motion: reduce) { html.nitepad-exam-locked [data-np-opt], html.nitepad-exam-locked [data-np-opt]::before, html.nitepad-exam-locked [data-np-opt]::after, html.nitepad-exam-locked [data-np-opt] [data-np-badge="1"], html.nitepad-exam-locked [data-np-opt] [data-np-elim-btn] { transition-duration: 1ms !important; } }',
+        'html.nitepad-exam-revealed [data-np-rev-opt] { position: relative !important; border-radius: 10px !important; border: 1.5px solid #e2e8f0 !important; padding-right: 98px !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-opt][data-np-rev="correct"] { border-color: #16a34a !important; background-color: rgba(22,163,74,0.11) !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-opt][data-np-rev="wrong"] { border-color: #dc2626 !important; background-color: rgba(220,38,38,0.10) !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-opt][data-np-rev="chosen"] { border-color: var(--np-opt-sel-border, #2563eb) !important; background-color: var(--np-opt-sel-bg, rgba(37,99,235,0.10)) !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-tag] { position: absolute !important; right: 10px !important; top: 50% !important; transform: translate3d(0,-50%,0) !important; font-size: 11px !important; font-weight: 700 !important; line-height: 1 !important; padding: 4px 7px !important; border-radius: 6px !important; white-space: nowrap !important; pointer-events: none !important; z-index: 2 !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-tag]::before { content: attr(data-np-rev-tag) !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-tone="correct"] { background-color: #16a34a !important; color: #ffffff !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-tone="correct-soft"] { background-color: rgba(22,163,74,0.16) !important; color: #15803d !important; border: 1px solid rgba(22,163,74,0.4) !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-tone="wrong"] { background-color: #dc2626 !important; color: #ffffff !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-tone="chosen"] { background-color: var(--np-opt-sel-border, #2563eb) !important; color: #ffffff !important; }',
+        'html.nitepad-exam-revealed [data-np-rev-hide="1"] { display: none !important; }',
+        'html.nitepad-exam-revealed .nitepad-exam-solution { display: block !important; visibility: visible !important; opacity: 1 !important; max-height: none !important; height: auto !important; overflow: visible !important; margin-top: 12px !important; padding: 12px 14px !important; border-radius: 10px !important; background-color: #f8fafc !important; border: 1px solid #e2e8f0 !important; }',
         'html.nitepad-exam-revealed .nitepad-exam-stale, html.nitepad-exam-revealed [data-np-stale="1"] { display: none !important; }',
         'nav, aside, body > header, body > footer { display: none !important; }',
         '.nitepad-mock-card { max-width: 100% !important; width: 100% !important; margin: 0 !important; padding: 14px 16px 24px 16px !important; box-shadow: none !important; border: none !important; }',
@@ -3076,8 +3319,44 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
     var freshQ = !prevCfg || prevCfg.seq !== cfg.seq || cfg.reveal;
     if (!window.__npSelected || freshQ) window.__npSelected = {};
     if (!window.__npElim || freshQ) window.__npElim = {};
+    if (!prevCfg || prevCfg.seq !== cfg.seq || !cfg.reveal) window.__npRevState = null;
     var gcs = (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') ? window.getComputedStyle : null;
 
+    function applyAccentCss(accentHex) {
+      var key = (accentHex && /^#[0-9a-fA-F]{6}$/.test(accentHex)) ? accentHex : '';
+      if (window.__npLastAccent === key) return;
+      window.__npLastAccent = key;
+      if (!root || !root.style || !root.style.setProperty) return;
+      var wasApp = !!window.__npMockApplying;
+      window.__npMockApplying = true;
+      try {
+        if (key) {
+          var rgb = parseInt(key.slice(1, 3), 16) + ',' + parseInt(key.slice(3, 5), 16) + ',' + parseInt(key.slice(5, 7), 16);
+          root.style.setProperty('--np-opt-sel-border', key);
+          root.style.setProperty('--np-opt-sel-bg', 'rgba(' + rgb + ',0.13)');
+        } else if (root.style.removeProperty) {
+          root.style.removeProperty('--np-opt-sel-border');
+          root.style.removeProperty('--np-opt-sel-bg');
+        }
+      } finally {
+        window.__npMockApplying = wasApp;
+      }
+    }
+    function mapSame(a, b) {
+      var ka = 0, kb = 0;
+      for (var k in a) { if (a[k]) { ka++; if (!b || !b[k]) return false; } }
+      for (var k2 in b) { if (b[k2]) kb++; }
+      return ka === kb;
+    }
+    function setAttrDiff(el, name, val) {
+      if (!el || !el.getAttribute) return;
+      var cur = el.getAttribute(name);
+      if (val === null) {
+        if (cur !== null && el.removeAttribute) el.removeAttribute(name);
+      } else if (cur !== val && el.setAttribute) {
+        el.setAttribute(name, val);
+      }
+    }
     function applySelection() {
       var c = window.__npMockCfg;
       if (!c || c.reveal) return;
@@ -3086,21 +3365,19 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
       var wasApplying = !!window.__npMockApplying;
       window.__npMockApplying = true;
       try {
-        var nodes = document.querySelectorAll('[data-np-opt]');
+        var nodes = (window.__npOptNodes && window.__npOptNodes.length) ? window.__npOptNodes : document.querySelectorAll('[data-np-opt]');
         for (var i = 0; i < nodes.length; i++) {
           var lt = nodes[i].getAttribute('data-np-opt');
           var isSel = !!sel[lt];
           var isEl = !!elim[lt] && !isSel;
-          if (isSel) nodes[i].setAttribute('data-np-selected', '1');
-          else nodes[i].removeAttribute('data-np-selected');
-          if (isEl) nodes[i].setAttribute('data-np-elim', '1');
-          else nodes[i].removeAttribute('data-np-elim');
-          if (nodes[i].setAttribute) nodes[i].setAttribute('aria-pressed', isSel ? 'true' : 'false');
+          setAttrDiff(nodes[i], 'data-np-selected', isSel ? '1' : null);
+          setAttrDiff(nodes[i], 'data-np-elim', isEl ? '1' : null);
+          setAttrDiff(nodes[i], 'aria-pressed', isSel ? 'true' : 'false');
         }
-        var ebtns = document.querySelectorAll('[data-np-elim-btn]');
+        var ebtns = (window.__npElimNodes && window.__npElimNodes.length) ? window.__npElimNodes : document.querySelectorAll('[data-np-elim-btn]');
         for (var j = 0; j < ebtns.length; j++) {
           var elt = ebtns[j].getAttribute('data-np-elim-btn');
-          if (ebtns[j].setAttribute) ebtns[j].setAttribute('aria-pressed', (elim[elt] && !sel[elt]) ? 'true' : 'false');
+          setAttrDiff(ebtns[j], 'aria-pressed', (elim[elt] && !sel[elt]) ? 'true' : 'false');
         }
       } finally {
         window.__npMockApplying = wasApplying;
@@ -3114,36 +3391,87 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
           if (/^[A-D]$/.test(lt)) next[lt] = 1;
         }
       }
-      window.__npSelected = next;
+      var nextElim = window.__npElim || {};
       if (elimList !== undefined) {
-        var nextElim = {};
+        nextElim = {};
         if (elimList && elimList.length) {
           for (var j = 0; j < elimList.length; j++) {
             var elt = String(elimList[j] || '').toUpperCase();
             if (/^[A-D]$/.test(elt) && !next[elt]) nextElim[elt] = 1;
           }
         }
-        window.__npElim = nextElim;
       }
-      if (root && root.style && root.style.setProperty) {
-        var wasApp = !!window.__npMockApplying;
-        window.__npMockApplying = true;
-        try {
-          if (accentHex && /^#[0-9a-fA-F]{6}$/.test(accentHex)) {
-            var rgb = parseInt(accentHex.slice(1, 3), 16) + ',' + parseInt(accentHex.slice(3, 5), 16) + ',' + parseInt(accentHex.slice(5, 7), 16);
-            root.style.setProperty('--np-opt-sel-border', accentHex);
-            root.style.setProperty('--np-opt-sel-bg', 'rgba(' + rgb + ',0.13)');
-            root.style.setProperty('--np-opt-sel-glow', 'rgba(' + rgb + ',0.18)');
-          } else if (root.style.removeProperty) {
-            root.style.removeProperty('--np-opt-sel-border');
-            root.style.removeProperty('--np-opt-sel-bg');
-            root.style.removeProperty('--np-opt-sel-glow');
+      if (accentHex !== undefined) applyAccentCss(accentHex);
+      var unchanged = mapSame(window.__npSelected || {}, next) && mapSame(window.__npElim || {}, nextElim);
+      window.__npSelected = next;
+      window.__npElim = nextElim;
+      if (!unchanged) applySelection();
+    };
+    function applyReviewHighlights() {
+      var c = window.__npMockCfg;
+      if (!c || !c.reveal) return;
+      var rev = window.__npRevState;
+      if (!rev) return;
+      var chosen = rev.chosen || {}, correct = rev.correct || {};
+      var hasKey = false;
+      for (var ck in correct) { if (correct[ck]) { hasKey = true; break; } }
+      var wasApp = !!window.__npMockApplying;
+      window.__npMockApplying = true;
+      try {
+        var rNodes = document.querySelectorAll('[data-np-rev-opt]');
+        for (var i = 0; i < rNodes.length; i++) {
+          var rn = rNodes[i];
+          var lt = rn.getAttribute('data-np-rev-opt');
+          var isCh = !!chosen[lt], isCo = !!correct[lt];
+          var state = null, tagTxt = null, tagTone = null;
+          if (isCo && isCh) { state = 'correct'; tagTxt = 'Correct \u00b7 Yours'; tagTone = 'correct'; }
+          else if (isCo) { state = 'correct'; tagTxt = 'Correct'; tagTone = 'correct-soft'; }
+          else if (isCh && hasKey) { state = 'wrong'; tagTxt = 'Your answer'; tagTone = 'wrong'; }
+          else if (isCh) { state = 'chosen'; tagTxt = 'Your answer'; tagTone = 'chosen'; }
+          setAttrDiff(rn, 'data-np-rev', state);
+          var existingTag = rn.querySelector ? rn.querySelector('[data-np-rev-tag]') : null;
+          if (tagTxt) {
+            if (!existingTag && document.createElement && rn.appendChild) {
+              existingTag = document.createElement('span');
+              existingTag.setAttribute('data-np-ui', '1');
+              rn.appendChild(existingTag);
+            }
+            if (existingTag) {
+              setAttrDiff(existingTag, 'data-np-rev-tag', tagTxt);
+              setAttrDiff(existingTag, 'data-np-rev-tone', tagTone);
+            }
+          } else if (existingTag && existingTag.parentNode && existingTag.parentNode.removeChild) {
+            existingTag.parentNode.removeChild(existingTag);
           }
-        } finally {
-          window.__npMockApplying = wasApp;
+        }
+      } finally {
+        window.__npMockApplying = wasApp;
+      }
+    }
+    window.__npSetReview = function(chosenList, correctList, accentHex) {
+      var ch = {}, co = {};
+      if (chosenList && chosenList.length) {
+        for (var i = 0; i < chosenList.length; i++) {
+          var a = String(chosenList[i] || '').toUpperCase();
+          if (/^[A-D]$/.test(a)) ch[a] = 1;
         }
       }
-      applySelection();
+      if (correctList && correctList.length) {
+        for (var j = 0; j < correctList.length; j++) {
+          var b = String(correctList[j] || '').toUpperCase();
+          if (/^[A-D]$/.test(b)) co[b] = 1;
+        }
+      }
+      if (accentHex !== undefined) applyAccentCss(accentHex);
+      window.__npRevState = { chosen: ch, correct: co };
+      applyReviewHighlights();
+    };
+    window.__npScrollToSolution = function() {
+      var el = document.querySelector('.nitepad-exam-solution');
+      if (el && el.scrollIntoView) {
+        try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+        catch (e) { el.scrollIntoView(true); }
+      }
     };
 
     function reportSec(kind, detail) {
@@ -3206,38 +3534,7 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
         if (pressedEl && pressedEl.removeAttribute) pressedEl.removeAttribute('data-np-pressed');
         pressedEl = null;
       }
-      function triggerOptPulse(opt, e) {
-        if (!opt || !opt.setAttribute) return;
-        var rx = '50%', ry = '50%';
-        if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number' && (e.clientX !== 0 || e.clientY !== 0) && opt.getBoundingClientRect) {
-          try {
-            var r = opt.getBoundingClientRect();
-            if (r && r.width > 0 && r.height > 0) {
-              rx = Math.max(0, Math.min(r.width, e.clientX - r.left)) + 'px';
-              ry = Math.max(0, Math.min(r.height, e.clientY - r.top)) + 'px';
-            }
-          } catch (re) {}
-        }
-        var wasApp = !!window.__npMockApplying;
-        window.__npMockApplying = true;
-        try {
-          if (opt.style && opt.style.setProperty) {
-            opt.style.setProperty('--np-rx', rx);
-            opt.style.setProperty('--np-ry', ry);
-          }
-          if (opt.__npPulseTimer) clearTimeout(opt.__npPulseTimer);
-          opt.removeAttribute('data-np-pulse');
-          if (typeof opt.offsetWidth === 'number') { var _rf = opt.offsetWidth; }
-          opt.setAttribute('data-np-pulse', '1');
-          opt.__npPulseTimer = setTimeout(function() {
-            opt.__npPulseTimer = 0;
-            if (opt.removeAttribute) opt.removeAttribute('data-np-pulse');
-          }, 480);
-        } finally {
-          window.__npMockApplying = wasApp;
-        }
-      }
-      function toggleOptNode(opt, c, e) {
+      function toggleOptNode(opt, c) {
         clearPressed();
         var lt = opt.getAttribute('data-np-opt');
         if (!/^[A-D]$/.test(lt)) return;
@@ -3252,7 +3549,6 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
         window.__npSelected = next;
         if (next[lt] && window.__npElim && window.__npElim[lt]) delete window.__npElim[lt];
         applySelection();
-        if (next[lt]) triggerOptPulse(opt, e);
         try {
           if (window.NitepadMock && window.NitepadMock.onOptionToggle) window.NitepadMock.onOptionToggle(lt, c.seq);
         } catch (be) {}
@@ -3401,12 +3697,13 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
     var metaExcludeRe = /(?:Test\s+Series|Ultimate\s+Online|ExamGOAL|Syllabus|subjects|Mock\s+Test|Plans\s+start|Access\s+valid|questions\s+per\s+paper|Chapter[\s\-]?wise|Previous\s+Year|PYQs?\s+with\s+Solutions|Free\s+chapter\s+test|Rank\s+Booster|Crash\s+Course)/i;
     var promoRe = /(?:Ultimate\s+Online\s+Test\s+Series|Transform\s+Your\s+JEE|Plans\s+start\s+at|Start\s+free\s+trial|Free\s+chapter\s+test|Test\s+yourself\s+on|Access\s+valid\s+till|Predictive\s+Percentile)/i;
     var stopHeadingRe = /^(?:Free\s+chapter\s+test|Test\s+yourself\s+on|Start\s+a\s+\d+-question\s+test|Similar\s+questions|Related\s+questions|More\s+questions|Recommended(?:\s+questions)?|Questions\s+Asked\s+from|Previous\s+Question|Next\s+Question|JEE\s+(?:Main|Advanced)\s+subjects|Browse\s+every\s+chapter|.+?\s+by\s+paper|(?:MCQ|Numerical|Integer|Match).*questions\s+per\s+paper)$/i;
-    var expandBtnRe = /^(?:show|view|see|reveal|check|open)\s+(?:the\s+)?(?:answer|solution|explanation)(?:\s*(?:&|and)\s*(?:solution|explanation))?$/i;
+    var expandBtnRe = /^(?:(?:show|view|see|reveal|check|open|expand|toggle|read)\s+(?:the\s+|full\s+|detailed\s+|step[\s-]by[\s-]step\s+|complete\s+)?(?:answer|ans\.?|solution|explanation|key)(?:\s*(?:&|and)\s*(?:solution|explanation|answer|key))?|solution|explanation|answer|answer\s*(?:&|and)\s*solution|detailed\s+solution)$/i;
+    var revClutterRe = /^(?:bookmark|saved?|save\s+question|report(?:\s+(?:error|issue|bug|question))?|share|copy(?:\s+link)?|like|dislike|upvote|downvote|add\s+to\s+.*|discuss(?:ion)?|ask\s+(?:a\s+)?doubt|(?:view\s+)?comments?|previous\s+question|next\s+question)$/i;
     var spoilerActionRe = /^(?:(?:show|view|see|reveal|check|open|verify|hide|watch|get|read|toggle)\s+(?:the\s+|my\s+)?(?:answer|ans\.?|solution|explanation|hint|video(?:\s+solution)?|answer\s+key|key|result|doubt|discussion|notes?)(?:\s*(?:&|and)\s*(?:solution|explanation|hint))?|check(?:\s+my)?(?:\s+answer)?|submit(?:\s+answer)?|verify|hint|solution|explanation|answer|bookmark|saved?|report(?:\s+(?:error|issue|bug|question))?|share|discuss(?:ion)?|ask\s+(?:a\s+)?doubt|like|dislike|upvote|downvote|copy(?:\s+link)?|add\s+to\s+.*|save\s+question|(?:view\s+)?comments?|clear(?:\s+response)?|reset|try\s+again|re-?attempt|practice|start\s+test)$/i;
     var spoilerAriaRe = /(?:check|show|view|reveal|verify|answer|solution|explanation|bookmark|report|share|doubt|comment|hint|video|like|dislike|copy|reset|clear|submit)/i;
     var inlinePromptRe = /^(?:enter\s+(?:your\s+)?(?:answer|value|number)|type\s+(?:your\s+)?answer|your\s+response|numerical\s+input)\s*:?$/i;
     var statsChipRe = /^(?:accuracy|difficulty|avg\.?\s*time|attempted\s+by|you\s+scored|your\s+status|status\s*:|\d+%\s*(?:got\s+it\s+right|correct|accuracy|students|users))/i;
-    var nonHeadAnsRe = /^(?:correct\s+)?(?:answer|ans\.?)\s*(?:is|:|=)\s*(?:\(?[A-D]\)?|[+\-]?\d)/i;
+    var nonHeadAnsRe = /^(?:(?:correct|official)\s+)?(?:answer|ans\.?|key)\s*(?:is|:|=|-|\u2212)?\s*(?:\(\s*[A-Da-d1-4]\s*\)|[A-Da-d](?![a-zA-Z0-9])|[+\-]?\d)/i;
     var structuralSkip = { SCRIPT: 1, STYLE: 1, LINK: 1, NOSCRIPT: 1, TEMPLATE: 1, META: 1 };
     var textSkip = { SCRIPT: 1, STYLE: 1, LINK: 1, NOSCRIPT: 1, TEMPLATE: 1, META: 1, SVG: 1 };
     var MEDIA_SEL = 'img, table, .katex, math, canvas, button, input, textarea, [role="radio"], [role="checkbox"], h2, h3';
@@ -3480,7 +3777,9 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
         if (up && up.removeChild) up.removeChild(un);
         else if (un.remove) un.remove();
       }
-      var attrs = ['data-np-hide', 'data-np-spoiler', 'data-np-stale', 'data-np-opt', 'data-np-selected', 'data-np-pressed', 'data-np-pulse', 'data-np-elim', 'data-np-badge'];
+      var attrs = ['data-np-hide', 'data-np-spoiler', 'data-np-stale', 'data-np-opt', 'data-np-rev-opt', 'data-np-rev', 'data-np-rev-hide', 'data-np-selected', 'data-np-pressed', 'data-np-pulse', 'data-np-elim', 'data-np-badge'];
+      window.__npOptNodes = null;
+      window.__npElimNodes = null;
       for (var ai = 0; ai < attrs.length; ai++) {
         var an = document.querySelectorAll('[' + attrs[ai] + ']');
         for (var aj = 0; aj < an.length; aj++) {
@@ -3758,10 +4057,12 @@ function(reveal, hideMeta, lockInput, seq, allowSelect, isMulti) {
       if (obj.boundOptions === undefined) obj.boundOptions = [];
       var json = JSON.stringify(obj);
       window.__npMockLastPayload = json;
+      var expStr = obj.explanation || '';
       var sig = [
         obj.isolated ? '1' : '0', obj.challenge ? '1' : '0', obj.pending ? '1' : '0',
-        obj.badge || '', (obj.answer || '').length, (obj.explanation || '').length,
-        (obj.options || []).join(','), (obj.boundOptions || []).join(','), obj.visibleMarkers || 0,
+        obj.badge || '', obj.answer || '', expStr.length + ':' + expStr.slice(0, 40) + ':' + expStr.slice(-40),
+        (obj.options || []).join(','), (obj.boundOptions || []).join(','), obj.hasRevOpts ? '1' : '0',
+        obj.visibleMarkers || 0,
         obj.reason || '', cfg.reveal ? '1' : '0', cfg.hideMeta ? '1' : '0', cfg.allowSelect ? '1' : '0', cfg.seq
       ].join('|');
       // Only suppress redundant bridge emissions once isolation succeeded; failed/pending passes always emit.
@@ -4286,22 +4587,35 @@ internal val EXAM_MODE_JS_PART2 = """
         var rawBadgeTxt = m0 ? (m0.badgeText || '') : '';
         var isNumericBadge = /\b(?:numeric(?:al)?|integer|decimal|subjective|fill\s+in\s+the\s+blank)\b/i.test(rawBadgeTxt) && !/\bmcq\b/i.test(rawBadgeTxt);
         var canBindInline = !!(c.allowSelect && !isNumericBadge);
+        var canDetectOpts = !isNumericBadge && (canBindInline || c.reveal);
         var optNodes = card.querySelectorAll(OPT_SEL);
         var seenOpt = {}, visCorrect = [], optMap = { A: null, B: null, C: null, D: null }, optPrio = { A: 0, B: 0, C: 0, D: 0 };
+        var correctClsRe = /\b(?:correct[-_]?option|option[-_]?correct|is[-_]?correct|answer[-_]?correct|right[-_]?option)\b/i;
         for (var o = 0; o < optNodes.length; o++) {
           var on = optNodes[o];
           if (isHidden(on) || (on.closest && on.closest('.nitepad-exam-spoiler'))) continue;
           var letter = extractOptLetter(on, false);
           if (!letter) continue;
           if (!c.reveal && on.tagName !== 'INPUT') on.classList.add('nitepad-exam-nolick');
-          var marked = on.getAttribute && (on.getAttribute('data-correct') === 'true' || on.getAttribute('data-is-correct') === 'true' || on.getAttribute('aria-checked') === 'true');
+          var oCls = String(on.className || '');
+          var oState = on.getAttribute ? String(on.getAttribute('data-state') || on.getAttribute('data-status') || on.getAttribute('data-result') || '').toLowerCase() : '';
+          var marked = on.getAttribute && (
+            on.getAttribute('data-correct') === 'true' ||
+            on.getAttribute('data-is-correct') === 'true' ||
+            on.getAttribute('data-answer') === 'true' ||
+            oState === 'correct' ||
+            (c.reveal && on.getAttribute('aria-checked') === 'true' && oState !== 'wrong' && oState !== 'incorrect') ||
+            (!c.reveal && on.getAttribute('aria-checked') === 'true') ||
+            (c.reveal && correctClsRe.test(oCls) && oCls.toLowerCase().indexOf('incorrect') === -1)
+          );
           if (marked && !seenOpt[letter]) { seenOpt[letter] = 1; visCorrect.push(letter); }
           if (!c.reveal && on.removeAttribute) {
             on.removeAttribute('data-correct'); on.removeAttribute('data-is-correct');
+            on.removeAttribute('data-answer'); on.removeAttribute('data-status'); on.removeAttribute('data-result');
             on.removeAttribute('aria-checked'); on.removeAttribute('aria-selected');
             on.removeAttribute('data-selected'); on.removeAttribute('data-state');
           }
-          if (canBindInline && on.tagName !== 'INPUT' && on !== card && (!m0 || !containsAnyAnchor(on, m0))) {
+          if (canDetectOpts && on.tagName !== 'INPUT' && on !== card && (!m0 || !containsAnyAnchor(on, m0))) {
             var prio = (on.tagName === 'LI') ? 1 : 2;
             var multi = false;
             if (on.querySelectorAll) {
@@ -4322,7 +4636,7 @@ internal val EXAM_MODE_JS_PART2 = """
         if (visCorrect.length >= 1 && visCorrect.length <= 4) domOptions = visCorrect;
 
         // Pass 2: if semantic selectors didn't find all 4 options, detect sibling A-D containers (incl. 2x2 grids).
-        if (canBindInline && !(optMap.A && optMap.B && optMap.C && optMap.D)) {
+        if (canDetectOpts && !(optMap.A && optMap.B && optMap.C && optMap.D)) {
           var boxes = [card];
           var subBoxes = card.querySelectorAll('div, ul, ol, section, form');
           for (var bi = 0; bi < subBoxes.length; bi++) boxes.push(subBoxes[bi]);
@@ -4365,7 +4679,9 @@ internal val EXAM_MODE_JS_PART2 = """
         }
 
         var boundOptions = [];
-        if (canBindInline && optMap.A && optMap.B && optMap.C && optMap.D) {
+        var optionTexts = {};
+        var hasRevOpts = false;
+        if (canDetectOpts && optMap.A && optMap.B && optMap.C && optMap.D) {
           var letters = ['A', 'B', 'C', 'D'];
           var distinctNodes = true;
           for (var li = 0; li < 4; li++) {
@@ -4378,38 +4694,53 @@ internal val EXAM_MODE_JS_PART2 = """
             }
           }
           if (distinctNodes) {
-            var badgeRe = /^\(?\s*([A-D])\s*[.):]?\s*$/i;
-            for (var lk = 0; lk < 4; lk++) {
-              var lch = letters[lk], node = optMap[lch];
-              node.classList.remove('nitepad-exam-nolick');
-              if (node.setAttribute) {
-                node.setAttribute('data-np-opt', lch);
-                if (node.tagName !== 'BUTTON' && !node.getAttribute('tabindex')) node.setAttribute('tabindex', '0');
-                if (node.querySelectorAll) {
-                  var bKids2 = node.querySelectorAll('span, div, p, strong, b, label');
-                  for (var bki = 0; bki < bKids2.length; bki++) {
-                    var bc = bKids2[bki];
-                    if (bc.children && bc.children.length > 0) continue;
-                    var bm = badgeRe.exec(String(bc.textContent || ''));
-                    if (bm && bm[1].toUpperCase() === lch) {
-                      bc.setAttribute('data-np-badge', '1');
-                      break;
+            if (canBindInline) {
+              var badgeRe = /^\(?\s*([A-D])\s*[.):]?\s*$/i;
+              var cachedOpts = [], cachedElims = [];
+              for (var lk = 0; lk < 4; lk++) {
+                var lch = letters[lk], node = optMap[lch];
+                optionTexts[lch] = normText(node).slice(0, 160);
+                node.classList.remove('nitepad-exam-nolick');
+                if (node.setAttribute) {
+                  node.setAttribute('data-np-opt', lch);
+                  if (node.tagName !== 'BUTTON' && !node.getAttribute('tabindex')) node.setAttribute('tabindex', '0');
+                  if (node.querySelectorAll) {
+                    var bKids2 = node.querySelectorAll('span, div, p, strong, b, label');
+                    for (var bki = 0; bki < bKids2.length; bki++) {
+                      var bc = bKids2[bki];
+                      if (bc.children && bc.children.length > 0) continue;
+                      var bm = badgeRe.exec(String(bc.textContent || ''));
+                      if (bm && bm[1].toUpperCase() === lch) {
+                        bc.setAttribute('data-np-badge', '1');
+                        break;
+                      }
                     }
                   }
+                  if (document.createElement && node.appendChild) {
+                    var eb = document.createElement('span');
+                    eb.setAttribute('data-np-elim-btn', lch);
+                    eb.setAttribute('data-np-ui', '1');
+                    eb.setAttribute('role', 'button');
+                    eb.setAttribute('tabindex', '0');
+                    eb.setAttribute('aria-label', 'Eliminate option ' + lch);
+                    node.appendChild(eb);
+                    cachedElims.push(eb);
+                  }
                 }
-                if (document.createElement && node.appendChild) {
-                  var eb = document.createElement('span');
-                  eb.setAttribute('data-np-elim-btn', lch);
-                  eb.setAttribute('data-np-ui', '1');
-                  eb.setAttribute('role', 'button');
-                  eb.setAttribute('tabindex', '0');
-                  eb.setAttribute('aria-label', 'Eliminate option ' + lch);
-                  node.appendChild(eb);
-                }
+                cachedOpts.push(node);
+                boundOptions.push(lch);
               }
-              boundOptions.push(lch);
+              window.__npOptNodes = cachedOpts;
+              window.__npElimNodes = cachedElims;
+              applySelection();
+            } else if (c.reveal) {
+              for (var rk = 0; rk < 4; rk++) {
+                var rch = letters[rk], rnode = optMap[rch];
+                optionTexts[rch] = normText(rnode).slice(0, 160);
+                if (rnode.setAttribute) rnode.setAttribute('data-np-rev-opt', rch);
+              }
+              hasRevOpts = true;
             }
-            applySelection();
           }
         }
 
@@ -4431,7 +4762,7 @@ internal val EXAM_MODE_JS_PART2 = """
 
         function isInsideOpt(el) {
           for (var p = el; p && p !== card && p !== body; p = p.parentElement) {
-            if (p.getAttribute && p.getAttribute('data-np-opt')) return true;
+            if (p.getAttribute && (p.getAttribute('data-np-opt') || p.getAttribute('data-np-rev-opt'))) return true;
           }
           return false;
         }
@@ -4446,11 +4777,14 @@ internal val EXAM_MODE_JS_PART2 = """
             markSpoiler(me, false);
           } else if (c.hideMeta && !c.reveal && metaAnchorRe.test(mt) && mt.length <= 160 && (!m0 || !m0.badgeEl || !me.contains || !me.contains(m0.badgeEl)) && !hasStemContent(me, (m0 && m0.metaEl && me.contains && me.contains(m0.metaEl)) ? m0.metaEl : me)) {
             markSpoiler(me, false, true);
-          } else if (!c.reveal && !isInsideOpt(me) && (!me.children || me.children.length <= 2) && (!me.querySelector || !me.querySelector(VIS_MEDIA_SEL)) && (!m0 || !containsAnyAnchor(me, m0))) {
+          } else if (!isInsideOpt(me) && (!me.children || me.children.length <= 2) && (!me.querySelector || !me.querySelector(VIS_MEDIA_SEL)) && (!m0 || !containsAnyAnchor(me, m0))) {
             var ml = mt.toLowerCase().replace(/:$/, '');
-            if (ml === 'answer' || ml === 'correct answer' || ml === 'explanation' || ml === 'solution') {
+            if (ml === 'answer' || ml === 'correct answer' || ml === 'official answer' || ml === 'explanation' || ml === 'solution' || ml === 'detailed solution') {
               markSolutionFromHeading(me, ml);
-            } else if ((mt.length <= 80 && nonHeadAnsRe.test(mt)) || (mt.length <= 45 && spoilerActionRe.test(mt)) || (mt.length <= 60 && inlinePromptRe.test(mt)) || (mt.length <= 90 && statsChipRe.test(mt))) {
+            } else if (mt.length <= 120 && nonHeadAnsRe.test(mt)) {
+              if (!answerText) answerText = mt;
+              if (c.reveal) markSolution(me); else markSpoiler(me, false);
+            } else if (!c.reveal && ((mt.length <= 45 && spoilerActionRe.test(mt)) || (mt.length <= 60 && inlinePromptRe.test(mt)) || (mt.length <= 90 && statsChipRe.test(mt)))) {
               markSpoiler(me, inlinePromptRe.test(mt));
             }
           }
@@ -4458,17 +4792,40 @@ internal val EXAM_MODE_JS_PART2 = """
 
         if (c.reveal) {
           var dets = card.querySelectorAll('details');
-          for (var d = 0; d < dets.length; d++) if (!isHidden(dets[d])) dets[d].open = true;
+          for (var d = 0; d < dets.length; d++) {
+            if (!isHidden(dets[d])) {
+              dets[d].open = true;
+              if (dets[d].classList) dets[d].classList.add('nitepad-exam-solution');
+            }
+          }
+          var clickedExpand = 0;
           var btns = card.querySelectorAll('button, [role="button"], summary');
           for (var bti = 0; bti < btns.length; bti++) {
             var btn = btns[bti];
-            if (isHidden(btn) || (btn.getAttribute && btn.getAttribute('data-nitepad-expanded') === '1')) continue;
+            if (isHidden(btn) || isInsideOpt(btn)) continue;
+            if (btn.tagName === 'SUMMARY' && btn.parentElement && btn.parentElement.tagName === 'DETAILS' && btn.parentElement.open) continue;
             var btx = normText(btn);
-            if (btx.length > 0 && btx.length <= 42 && expandBtnRe.test(btx)) {
-              if (btn.setAttribute) btn.setAttribute('data-nitepad-expanded', '1');
-              try { btn.click(); } catch (ce) {}
+            var bAria = String((btn.getAttribute && (btn.getAttribute('aria-label') || btn.getAttribute('title'))) || '');
+            var bExpAttr = btn.getAttribute ? btn.getAttribute('aria-expanded') : null;
+            if (btn.getAttribute && btn.getAttribute('data-nitepad-expanded') !== '1') {
+              var isExpandText = btx.length > 0 && btx.length <= 48 && expandBtnRe.test(btx);
+              var isExpandAria = bExpAttr === 'false' && /(?:answer|solution|explanation|key)/i.test(btx + ' ' + bAria);
+              if (isExpandText || isExpandAria) {
+                if (btn.setAttribute) btn.setAttribute('data-nitepad-expanded', '1');
+                try { btn.click(); clickedExpand++; } catch (ce) {}
+                continue;
+              }
+            }
+            if (btx.length > 0 && btx.length <= 40 && revClutterRe.test(btx) && btn.setAttribute) {
+              btn.setAttribute('data-np-rev-hide', '1');
             }
           }
+          if (clickedExpand > 0) {
+            setTimeout(function() {
+              try { if (window.__npMockCfg && window.__npMockCfg.reveal) apply(); } catch (re2) {}
+            }, 180);
+          }
+          applyReviewHighlights();
         } else {
           var hDets = card.querySelectorAll('details');
           for (var hd2 = 0; hd2 < hDets.length; hd2++) {
@@ -4538,11 +4895,13 @@ internal val EXAM_MODE_JS_PART2 = """
 
         root.classList.remove('nitepad-exam-pending');
         var reportedBadge = m0 ? (m0.badgeText || m0.metaText || '') : '';
+        var cleanExp = explanationText.trim();
+        if (cleanExp.length > 2800) cleanExp = cleanExp.slice(0, 1200) + '\n' + cleanExp.slice(-1500);
         var payloadJson = emit({
           isolated: true, challenge: false, pending: false, reason: isoReason,
           badge: reportedBadge.slice(0, 120), answer: answerText.trim().slice(0, 500),
-          explanation: explanationText.trim().slice(-1400), options: domOptions,
-          boundOptions: boundOptions,
+          explanation: cleanExp, options: domOptions, optionTexts: optionTexts,
+          boundOptions: boundOptions, hasRevOpts: hasRevOpts,
           visibleMarkers: 1, qCount: 1, visLen: visInfo.len, tier: tier
         });
         scheduleSpoilerScrub();
@@ -4588,6 +4947,124 @@ internal val EXAM_MODE_JS: String = buildString(EXAM_MODE_JS_PART1.length + EXAM
     append('\n')
     append(EXAM_MODE_JS_PART2)
 }
+
+/**
+ * Compact pure-ES5 extractor run inside the offscreen cookie-sharing WebView when streaming SSR
+ * fails or omits an answer key (e.g. client-hydrated or Cloudflare-protected pages).
+ */
+private val EXTRACT_QUESTION_KEY_JS = """
+function(qid) {
+  try {
+    var title = String(document.title || '');
+    var bodyText = String((document.body && (document.body.innerText || document.body.textContent)) || '');
+    if (/just a moment|attention required|checking your browser|cloudflare/i.test(title) ||
+        (/cf-browser-verification|verify you are human/i.test(bodyText) && bodyText.length < 4000)) {
+      return 'CF';
+    }
+    function norm(el) {
+      return String((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+    }
+    var badgeRe = /(?:MCQ\s*\([^)]+\)|Numerical(?:\s*Value)?|Integer(?:\s*Type)?|Match\s*List|One\s+or\s+more\s+than\s+one\s+correct|Single\s+Correct(?:\s+Answer)?)(?:\s*[+\-−–]?\s*\d+\s*[−\-–]?\s*\d*)?/i;
+    var bm = badgeRe.exec(bodyText.slice(0, 6000));
+    var badge = bm ? bm[0].slice(0, 120) : '';
+    var dets = document.querySelectorAll('details');
+    for (var d = 0; d < dets.length && d < 6; d++) dets[d].open = true;
+    var expRe = /^(?:(?:show|view|see|reveal|check|open|expand|toggle|read)\s+(?:the\s+|full\s+|detailed\s+)?(?:answer|ans\.?|solution|explanation|key)(?:\s*(?:&|and)\s*(?:solution|explanation))?|solution|explanation|answer|answer\s*(?:&|and)\s*solution)$/i;
+    var btns = document.querySelectorAll('button, [role="button"]');
+    var clicked = 0;
+    for (var b = 0; b < btns.length && b < 40; b++) {
+      var bt = btns[b];
+      if (bt.getAttribute && bt.getAttribute('data-np-loader-clicked') === '1') continue;
+      var btx = norm(bt);
+      if ((btx.length > 0 && btx.length <= 48 && expRe.test(btx)) ||
+          (bt.getAttribute && bt.getAttribute('aria-expanded') === 'false' && /answer|solution|explanation/i.test(btx + ' ' + (bt.getAttribute('aria-label') || '')))) {
+        if (bt.setAttribute) bt.setAttribute('data-np-loader-clicked', '1');
+        try { bt.click(); clicked++; } catch (ce) {}
+        if (clicked >= 2) break;
+      }
+    }
+    var opts = [];
+    var seen = {};
+    var oNodes = document.querySelectorAll('button, label, li, [role="radio"], [role="checkbox"], [data-option], [data-correct], [data-is-correct]');
+    var optTexts = {};
+    var optStartRe = /^\(?\s*([A-D])\s*[.):]\s*/i;
+    var clsRe = /\b(?:correct[-_]?option|option[-_]?correct|is[-_]?correct|answer[-_]?correct|right[-_]?option)\b/i;
+    for (var o = 0; o < oNodes.length && o < 80; o++) {
+      var on = oNodes[o];
+      var ot = norm(on);
+      if (!ot || ot.length > 260) continue;
+      var attrLt = on.getAttribute ? String(on.getAttribute('data-option') || '').toUpperCase() : '';
+      var om = /^[A-D]$/.test(attrLt) ? [attrLt, attrLt] : optStartRe.exec(ot);
+      if (!om) continue;
+      var lt = om[1].toUpperCase();
+      if (!optTexts[lt] && ot.length > 2) optTexts[lt] = ot.slice(0, 160);
+      var st = on.getAttribute ? String(on.getAttribute('data-state') || on.getAttribute('data-status') || on.getAttribute('data-result') || '').toLowerCase() : '';
+      var oc = String(on.className || '');
+      if ((on.getAttribute && (on.getAttribute('data-correct') === 'true' || on.getAttribute('data-is-correct') === 'true' || on.getAttribute('data-answer') === 'true' || st === 'correct')) ||
+          (clsRe.test(oc) && oc.toLowerCase().indexOf('incorrect') === -1)) {
+        if (!seen[lt]) { seen[lt] = 1; opts.push(lt); }
+      }
+    }
+    var answer = '', explanation = '';
+    var heads = document.querySelectorAll('h1, h2, h3, h4, h5, strong, b, div, p, span');
+    var ansLineRe = /^(?:(?:correct|official)\s+)?(?:answer|ans\.?|key)\s*(?:is|:|=|-|\u2212)?\s*(?:\(\s*[A-Da-d1-4]\s*\)|[A-Da-d](?![a-zA-Z0-9])|[+\-]?\d)/i;
+    for (var h = 0; h < heads.length && h < 450; h++) {
+      var el = heads[h];
+      if (el.children && el.children.length > 3) continue;
+      var tx = norm(el);
+      if (!tx || tx.length > 160) continue;
+      var low = tx.toLowerCase().replace(/:$/, '');
+      if (!answer && (low === 'answer' || low === 'correct answer' || low === 'official answer')) {
+        var par = el.parentElement;
+        var pt = par ? norm(par) : '';
+        if (pt.length > tx.length && pt.length <= 260) answer = pt;
+        else if (el.nextElementSibling) answer = norm(el.nextElementSibling).slice(0, 260);
+      } else if (!answer && ansLineRe.test(tx)) {
+        answer = tx;
+      } else if (!explanation && (low === 'explanation' || low === 'solution' || low === 'detailed solution')) {
+        var ep = el.parentElement;
+        var et = ep ? norm(ep) : '';
+        if (et.length > tx.length + 10 && et.length <= 4000) explanation = et;
+        else if (el.nextElementSibling) explanation = norm(el.nextElementSibling).slice(0, 2800);
+      }
+      if (answer && explanation) break;
+    }
+    var scriptSnippet = '';
+    if (!answer && opts.length === 0) {
+      var scripts = document.querySelectorAll('script');
+      var needle = String(qid || '');
+      for (var s = 0; s < scripts.length && scriptSnippet.length < 18000; s++) {
+        var stxt = String(scripts[s].textContent || '');
+        if (stxt.length < 20) continue;
+        if (stxt.indexOf('correct') === -1 && stxt.indexOf('answer') === -1) continue;
+        if (needle.length >= 4) {
+          var pos = stxt.indexOf(needle);
+          if (pos >= 0) {
+            scriptSnippet += stxt.slice(Math.max(0, pos - 800), pos + 14000) + '\n';
+            continue;
+          }
+        }
+        if (scripts[s].id === '__NEXT_DATA__' || stxt.indexOf('__next_f') >= 0) {
+          scriptSnippet += stxt.slice(0, 6000) + '\n';
+        }
+      }
+    }
+    if (explanation.length > 2600) explanation = explanation.slice(0, 1000) + '\n' + explanation.slice(-1400);
+    var ready = !!(answer || opts.length > 0 || scriptSnippet.length > 0 || (explanation.length > 40 && clicked === 0));
+    return JSON.stringify({
+      ready: ready,
+      badge: badge,
+      answer: answer.slice(0, 400),
+      explanation: explanation,
+      options: opts,
+      optionTexts: optTexts,
+      scriptSnippet: scriptSnippet.slice(0, 20000)
+    });
+  } catch (e) {
+    return '';
+  }
+}
+""".trimIndent()
 
 /** Compact pure-ES5 DOM walker for ExamSIDE chapter pages (returns `"CF"` on Cloudflare challenge). */
 private val EXTRACT_CHAPTER_LINKS_JS = """

@@ -630,16 +630,12 @@ internal fun MockRunnerScreen(
                         hasInlineOptions -> 2
                         else -> 0
                     }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .animateContentSize(animationSpec = MockMotion.snappySpring()),
-                    ) {
+                    Box(Modifier.fillMaxWidth()) {
                         AnimatedContent(
                             targetState = responseBarMode,
                             transitionSpec = {
-                                (fadeIn(MockMotion.fastTween(180)) + expandVertically(animationSpec = MockMotion.fastTween(200)))
-                                    .togetherWith(fadeOut(MockMotion.fastTween(130)) + shrinkVertically(animationSpec = MockMotion.fastTween(150)))
+                                fadeIn(MockMotion.fastTween(130))
+                                    .togetherWith(fadeOut(MockMotion.fastTween(90)))
                                     .using(SizeTransform(clip = false))
                             },
                             label = "responseBarMode",
@@ -661,11 +657,18 @@ internal fun MockRunnerScreen(
                                 }
                                 2 -> Column(Modifier.fillMaxWidth()) {
                                     HorizontalDivider(color = c.borderSubtle)
+                                    val hasDraft = !session.draftResponse.isBlank
+                                    val pillAlpha by animateFloatAsState(
+                                        targetValue = if (hasDraft) 1f else 0f,
+                                        animationSpec = MockMotion.fastTween(110),
+                                        label = "inlineAnsPillAlpha",
+                                    )
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
+                                            .heightIn(min = 28.dp)
                                             .background(c.surface)
-                                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
@@ -674,27 +677,25 @@ internal fun MockRunnerScreen(
                                             else stringResource(R.string.mock_select_single_hint),
                                             color = c.inkSubtle,
                                             fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
-                                        AnimatedVisibility(
-                                            visible = !session.draftResponse.isBlank,
-                                            enter = fadeIn(MockMotion.fastTween(160)) + scaleIn(initialScale = 0.88f, animationSpec = MockMotion.snappySpring()),
-                                            exit = fadeOut(MockMotion.fastTween(120)) + scaleOut(targetScale = 0.90f, animationSpec = MockMotion.fastTween(120)),
+                                        Box(
+                                            Modifier
+                                                .graphicsLayer { alpha = pillAlpha }
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(accent.copy(alpha = 0.12f))
+                                                .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
                                         ) {
-                                            Box(
-                                                Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .background(accent.copy(alpha = 0.12f))
-                                                    .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
-                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                                            ) {
-                                                Text(
-                                                    "${stringResource(R.string.mock_your_answer)}: ${session.draftResponse.display(q.kind)}",
-                                                    color = accent,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                )
-                                            }
+                                            Text(
+                                                if (hasDraft) "${stringResource(R.string.mock_your_answer)}: ${session.draftResponse.display(q.kind)}" else "",
+                                                color = accent,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
                                         }
                                     }
                                 }
@@ -1625,6 +1626,7 @@ internal fun MockReviewScreen(
                             },
                             onDrillSubject = { subj, keys -> session.focusSubjectPriority(attempt.exam, subj, keys) },
                             onDrillChapters = { keys -> session.focusWeakChapters(attempt.exam, keys) },
+                            onVerifyExamSide = onOpenExamSideUrl?.let { open -> { open(ExamSideUrl.HOME_URL) } },
                         )
                     }
                 }
@@ -1639,6 +1641,7 @@ internal fun MockReviewScreen(
                                 reviewIndex = idx
                                 tab = ReviewTab.SOLUTIONS
                             },
+                            onVerifyExamSide = onOpenExamSideUrl?.let { open -> { open(ExamSideUrl.HOME_URL) } },
                         )
                     }
                 }
@@ -1742,12 +1745,52 @@ internal fun MockReviewScreen(
                 if (selectedScore != null) {
                     val q = selectedScore.question
                     val col = outcomeColor(selectedScore.outcome, c)
+                    var editingSolutionKey by remember(attempt.attemptId) { mutableStateOf(false) }
+                    val reviewAccentHex = remember(accent, session.nightInvert) {
+                        if (session.nightInvert) null
+                        else String.format(Locale.US, "#%06X", accent.toArgb() and 0xFFFFFF)
+                    }
+                    LaunchedEffect(
+                        attempt.attemptId,
+                        q.id,
+                        q.answerKey,
+                        q.response,
+                        session.questionReady,
+                        tab,
+                        reviewAccentHex,
+                    ) {
+                        if (tab == ReviewTab.SOLUTIONS && session.questionReady) {
+                            val correct = (q.answerKey as? AnswerKey.Options)?.correct.orEmpty()
+                            session.syncReviewToWebView(
+                                chosen = q.response.selectedOptions,
+                                correct = correct,
+                                accentHex = reviewAccentHex,
+                            )
+                        }
+                    }
+                    if (editingSolutionKey) {
+                        SetAnswerKeyDialog(
+                            question = q,
+                            onDismiss = { editingSolutionKey = false },
+                            onSave = { key ->
+                                session.setManualAnswerKey(selectedScore.index, key)
+                                editingSolutionKey = false
+                            },
+                        )
+                    }
+                    val verdictText = when (selectedScore.outcome) {
+                        GradeOutcome.CORRECT -> "${outcomeLabel(selectedScore.outcome)} · +${selectedScore.marks} gained"
+                        GradeOutcome.PARTIAL -> "${outcomeLabel(selectedScore.outcome)} · +${selectedScore.marks}/${selectedScore.maxMarks} gained"
+                        GradeOutcome.WRONG -> if (selectedScore.marks < 0) "${outcomeLabel(selectedScore.outcome)} · \u2212${kotlin.math.abs(selectedScore.marks)} lost" else "${outcomeLabel(selectedScore.outcome)} · 0 marks"
+                        GradeOutcome.UNATTEMPTED -> "${outcomeLabel(selectedScore.outcome)} · 0 marks"
+                        GradeOutcome.PENDING_KEY -> "${outcomeLabel(selectedScore.outcome)} · ?"
+                    }
                     Column(
                         Modifier
                             .fillMaxWidth()
                             .background(c.surfaceSubtle)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (filteredPos > 0) {
@@ -1755,35 +1798,14 @@ internal fun MockReviewScreen(
                                     reviewIndex = filtered[filteredPos - 1].index
                                 }
                             }
-                            Text("Q${q.number}", color = textCol, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Q${q.number}", color = textCol, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             if (filteredPos in 0 until filtered.lastIndex) {
                                 ExplorerIcon(XnotesIcons.next, stringResource(R.string.mock_next)) {
                                     reviewIndex = filtered[filteredPos + 1].index
                                 }
                             }
-                            val marksCompact = MockExamEngine.formatMarksCompact(selectedScore)
-                            Box(
-                                Modifier
-                                    .clip(MaterialTheme.shapes.extraSmall)
-                                    .background(col.copy(alpha = if (c.isDark) 0.22f else 0.14f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    marksCompact,
-                                    color = col,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
+                            MockTag(verdictText, col)
                             Spacer(Modifier.weight(1f))
-                            Text(
-                                "${q.subject.shortLabel} · ${MockExamEngine.formatDurationShort(q.spentSeconds)}",
-                                color = dimCol,
-                                fontSize = 11.5.sp,
-                            )
                             QuestionTextZoomControl(
                                 zoom = session.questionTextZoom,
                                 onSmaller = { session.adjustQuestionTextZoom(-10) },
@@ -1801,61 +1823,133 @@ internal fun MockReviewScreen(
                                 }
                             }
                         }
-                        if (q.chapterTitle.isNotBlank() || q.examLabel.isNotBlank()) {
-                            Text(
-                                listOf(q.chapterTitle, q.examLabel).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-                                color = dimCol,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        val metaLine = buildList {
+                            add(q.subject.shortLabel)
+                            add(MockExamEngine.formatDurationShort(q.spentSeconds))
+                            if (q.chapterTitle.isNotBlank()) add(q.chapterTitle)
+                            if (q.examLabel.isNotBlank() && q.examLabel != q.chapterTitle) add(q.examLabel)
+                            add(q.marking.compactSummary())
+                        }.joinToString(" · ")
+                        Text(
+                            metaLine,
+                            color = dimCol,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // Side-by-side Yours vs. Correct comparison strip + jump-to-solution / edit key.
+                        val boxShape = RoundedCornerShape(8.dp)
+                        val yourAnswer = if (q.isAnswered) q.response.display(q.kind) else stringResource(R.string.mock_score_skipped)
+                        val hasKey = q.answerKey != null
+                        val keyAnswer = q.answerKey?.display() ?: when {
+                            session.refreshingKeys -> stringResource(R.string.mock_key_checking)
+                            q.manualOverride == ManualOverride.CORRECT -> "Marked right"
+                            q.manualOverride == ManualOverride.WRONG -> "Marked wrong"
+                            else -> stringResource(R.string.mock_key_tap_to_set)
                         }
-                        FlowRow(
+                        Row(
+                            Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            MockTag("${outcomeLabel(selectedScore.outcome)} · ${MockExamEngine.formatMarksDetail(selectedScore)}", col)
-                            val yourAnswer = if (q.isAnswered) q.response.display(q.kind) else "Skipped"
-                            val keyAnswer = q.answerKey?.display() ?: "See solution below"
-                            Text(
-                                "Yours: $yourAnswer",
-                                color = if (q.isAnswered) col else dimCol,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                "· Key: $keyAnswer · ${q.marking.compactSummary()}",
-                                color = textCol,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            MockButton(
-                                label = "Mark right",
-                                primary = q.manualOverride == ManualOverride.CORRECT,
-                                tint = c.positive,
-                                compact = true,
-                                horizontalPadding = 10.dp,
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(boxShape)
+                                    .background(col.copy(alpha = if (c.isDark) 0.14f else 0.08f))
+                                    .border(1.dp, col.copy(alpha = if (c.isDark) 0.28f else 0.20f), boxShape)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
                             ) {
-                                session.setManualOverride(selectedScore.index, if (q.manualOverride == ManualOverride.CORRECT) ManualOverride.NONE else ManualOverride.CORRECT)
+                                Text(stringResource(R.string.mock_your_answer), color = dimCol, fontSize = 10.sp)
+                                Text(
+                                    yourAnswer,
+                                    color = if (q.isAnswered) col else dimCol,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = if (q.isAnswered) FontFamily.Monospace else FontFamily.Default,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(boxShape)
+                                    .background(
+                                        if (hasKey) c.positive.copy(alpha = if (c.isDark) 0.14f else 0.08f)
+                                        else c.surface,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (hasKey) c.positive.copy(alpha = if (c.isDark) 0.30f else 0.22f)
+                                        else borderCol,
+                                        boxShape,
+                                    )
+                                    .clickable(role = Role.Button) { editingSolutionKey = true }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                            ) {
+                                val keyLabelSuffix = when {
+                                    hasKey && q.keyAutoDetected -> " · ${stringResource(R.string.mock_key_verified)}"
+                                    hasKey -> " · ${stringResource(R.string.mock_key_manual)}"
+                                    else -> ""
+                                }
+                                Text("${stringResource(R.string.mock_correct_answer)}$keyLabelSuffix", color = dimCol, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    keyAnswer,
+                                    color = if (hasKey) c.positive else dimCol,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (hasKey) FontWeight.Bold else FontWeight.Medium,
+                                    fontFamily = if (hasKey) FontFamily.Monospace else FontFamily.Default,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             MockButton(
-                                label = "Mark wrong",
-                                primary = q.manualOverride == ManualOverride.WRONG,
-                                tint = c.danger,
+                                label = stringResource(R.string.mock_jump_to_solution),
+                                primary = true,
                                 compact = true,
                                 horizontalPadding = 10.dp,
+                            ) { session.scrollToSolutionInWebView() }
+                        }
+                        if (!hasKey || q.manualOverride != ManualOverride.NONE) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
-                                session.setManualOverride(selectedScore.index, if (q.manualOverride == ManualOverride.WRONG) ManualOverride.NONE else ManualOverride.WRONG)
-                            }
-                            if (q.manualOverride != ManualOverride.NONE) {
                                 MockButton(
-                                    label = "Auto",
+                                    label = stringResource(R.string.mock_set_key),
                                     primary = false,
                                     compact = true,
                                     horizontalPadding = 10.dp,
+                                ) { editingSolutionKey = true }
+                                MockButton(
+                                    label = "Mark right",
+                                    primary = q.manualOverride == ManualOverride.CORRECT,
+                                    tint = c.positive,
+                                    compact = true,
+                                    horizontalPadding = 10.dp,
                                 ) {
-                                    session.setManualOverride(selectedScore.index, ManualOverride.NONE)
+                                    session.setManualOverride(selectedScore.index, if (q.manualOverride == ManualOverride.CORRECT) ManualOverride.NONE else ManualOverride.CORRECT)
+                                }
+                                MockButton(
+                                    label = "Mark wrong",
+                                    primary = q.manualOverride == ManualOverride.WRONG,
+                                    tint = c.danger,
+                                    compact = true,
+                                    horizontalPadding = 10.dp,
+                                ) {
+                                    session.setManualOverride(selectedScore.index, if (q.manualOverride == ManualOverride.WRONG) ManualOverride.NONE else ManualOverride.WRONG)
+                                }
+                                if (q.manualOverride != ManualOverride.NONE) {
+                                    MockButton(
+                                        label = "Auto",
+                                        primary = false,
+                                        compact = true,
+                                        horizontalPadding = 10.dp,
+                                    ) {
+                                        session.setManualOverride(selectedScore.index, ManualOverride.NONE)
+                                    }
                                 }
                             }
                         }

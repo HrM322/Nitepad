@@ -80,7 +80,14 @@ Builds:
     gradle:
       - nitepadNospotify
 
+  - versionName: 1.9.0
+    versionCode: 87
+    commit: v1.9.0
+    subdir: app
+    gradle:
+      - nitepadNospotify
+
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.2.5
-CurrentVersionCode: 86
+CurrentVersion: 1.9.0
+CurrentVersionCode: 87

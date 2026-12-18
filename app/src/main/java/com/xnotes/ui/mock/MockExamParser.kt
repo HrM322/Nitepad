@@ -40,29 +40,58 @@ object MockExamParser {
         """(MCQ\s*\((?:Single|More than One|Multiple|One or More)[^)]*\)|\bSingle\s+Correct(?:\s+MCQ|\s+Answer)?\b|\bMultiple\s+Correct(?:\s+MCQ)?\b|\bOne\s+or\s+More\s+Correct\b|\bNumerical(?:\s+(?:Value|Type))?\b|\bInteger(?:\s+(?:Value|Type))?\b|\bMatch(?:ing)?\s+(?:the\s+)?(?:List|Column|Matrix)(?:\s+MCQ)?\b|\bMatrix\s+Match\b|\bParagraph(?:\s+(?:Based|Type))?\b|\bAssertion[\s\-&]+Reason(?:ing)?\b)\s*(\+\s*\d+\s*[-−–]\s*\d+)?""",
         RegexOption.IGNORE_CASE,
     )
-    private val NUM_RANGE_RE = Regex("""(-?\d+(?:\.\d+)?)\s*(?:to|–|—|\s-\s)\s*(-?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
-    private val NUM_ANSWER_RE = Regex(
-        """(?:(?:correct\s+)?answer|ans\.?)\s*(?:is|=|:|-|−)\s*(-?\d+(?:\.\d+)?)(?!\s*(?:to|–|—))""",
+    private val NUM_RANGE_RE = Regex(
+        """(?:from\s+|range\s*[:=]?\s*)?([+\-]?\d+(?:\.\d+)?)\s*(?:to|–|—|\s-\s)\s*([+\-]?\d+(?:\.\d+)?)""",
         RegexOption.IGNORE_CASE,
     )
-    private val NUM_BARE_RE = Regex("""^\s*(-?\d+(?:\.\d+)?)\s*\.?\s*$""")
+    private val NUM_BETWEEN_RE = Regex(
+        """\bbetween\s+([+\-]?\d+(?:\.\d+)?)\s+and\s+([+\-]?\d+(?:\.\d+)?)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val NUM_ANSWER_RE = Regex(
+        """(?:(?:correct|final|exact|official)?\s*answer|ans\.?|key)\s*(?:is|=|:|-|−|\s)\s*\(?\s*([+\-]?\d+(?:\.\d+)?)\s*\)?(?!\s*(?:to|–|—))""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val NUM_BARE_RE = Regex("""^\s*\(?\s*([+\-]?\d+(?:\.\d+)?)\s*\)?\s*\.?\s*$""")
+    private val LEADING_ANS_HEAD_RE = Regex(
+        """^\s*(?:correct|official|final)?\s*(?:answer|ans\.?|key)\s*(?:is|are)?\s*(?::|=|-|−)?\s*""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val OPT_CLAUSE_CAPTURE_RE = Regex(
-        """(?:correct\s+(?:options?|answers?)\s*(?:is\s*\(?are\)?|are|is|:|=)|(?:answer|ans\.?)\s*(?:is|:|=)|(?:hence|therefore|thus),?\s*(?:the\s+)?options?)\s*([^\n.;!?]{1,42})""",
+        """(?:correct\s+(?:options?|answers?|choices?)\s*(?:is\s*\(?are\)?|are|is|:|=|-|\s)|(?:official\s+answer|answer|ans\.?|key)\s*(?:is|:|=|-)|(?:hence|therefore|thus),?\s*(?:the\s+)?(?:correct\s+)?options?\s*(?:is|are|:|=)?)\s*([^\n.;!?]{1,42})""",
         RegexOption.IGNORE_CASE,
     )
-    private val OPT_PAREN_RE = Regex("""\(([A-D])\)""")
+    private val OPT_COLONLESS_RE = Regex(
+        """\b(?:correct\s+(?:answer|option)|answer|ans\.?)\s*\(\s*([A-Da-d1-4])\s*\)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val OPT_PAREN_RE = Regex("""\(([A-Da-d])\)""")
     private val OPT_SINGLE_TRAILING_RE = Regex(
-        """\boption\s*\(?([A-D])\)?\s*(?:is\s*(?:the\s*)?correct(?:\s*option)?|only)?\s*\.?\s*$""",
+        """\b(?:option|choice)\s*\(?([A-Da-d1-4])\)?\s*(?:is\s*(?:the\s*)?correct(?:\s*option)?|only)?\s*\.?\s*$""",
         RegexOption.IGNORE_CASE,
     )
     private val OPT_IS_CORRECT_RE = Regex(
-        """(?:hence|therefore|thus|so)?,?\s*(?:options?\s*)?\(([A-D])\)(?:\s*(?:,|and|&)\s*\(([A-D])\))*\s*(?:is|are)\s*(?:the\s*)?correct""",
+        """(?:hence|therefore|thus|so)?,?\s*(?:(?:options?\s*\(?([A-Da-d1-4])\)?|\(([A-Da-d])\))(?:\s*(?:,|and|&)\s*\(?([A-Da-d1-4])\)?)*)\s*(?:is|are)\s*(?:the\s*)?correct""",
         RegexOption.IGNORE_CASE,
     )
-    private val OPT_TOKEN_LIST_RE = Regex("""^(?:\s*(?:options?|only|and|,|&|\(|\)|\b[A-D]\b)\s*)+$""")
-    private val OPT_LETTER_RE = Regex("""\b([A-D])\b""")
-    private val OPT_FILLER_RE = Regex("""\b(options?|only|and)\b""", RegexOption.IGNORE_CASE)
+    private val OPT_TOKEN_LIST_RE = Regex("""^(?:\s*(?:options?|choices?|only|and|,|&|/|\(|\)|\b[A-Da-d]\b)\s*)+$""", RegexOption.IGNORE_CASE)
+    private val OPT_DIGIT_LIST_RE = Regex("""^\s*(?:options?|choices?)?\s*\(?\s*([1-4])\s*\)?(?:\s*(?:,|and|&)\s*\(?\s*([1-4])\s*\)?)*\s*$""", RegexOption.IGNORE_CASE)
+    private val OPT_LETTER_RE = Regex("""\b([A-Da-d])\b""")
+    private val OPT_DIGIT_RE = Regex("""\b([1-4])\b""")
+    private val OPT_FILLER_RE = Regex("""\b(options?|choices?|only|and)\b""", RegexOption.IGNORE_CASE)
+    private val INLINE_ANS_LINE_RE = Regex("""^\s*(?:correct\s+answer|official\s+answer|answer|ans\.?)\s*(?::|=|−|-|\s|$)""", RegexOption.IGNORE_CASE)
+    private val INLINE_EXP_LINE_RE = Regex("""^\s*(?:explanation|detailed\s+solution|solution|hint)\s*(?::|=|-|$)""", RegexOption.IGNORE_CASE)
+    private val NEXT_Q_URL_RE = Regex("""/past-years/[a-z0-9-]+/question/[a-zA-Z0-9_-]{4,}""")
+    private val NEXT_ANS_FIELD_RE = Regex(
+        """(?i)\\?"(?:correct_options?|correctOptions?|correct_answers?|correctAnswers?|correct_ans|answer_key|answerKey|official_answer|officialAnswer)\\?"\s*:\s*(\[[^\]\r\n]{1,80}\]|\\?"[^"\\\r\n]{1,80}\\?"|[+\-]?\d+(?:\.\d+)?)""",
+    )
+    private val NEXT_OPT_IDENT_FIRST_RE = Regex(
+        """(?i)\\?"(?:identifier|label|option|code|id)\\?"\s*:\s*\\?"([A-Da-d1-4])\\?"[^{}]{0,220}?\\?"(?:is_correct|isCorrect|correct)\\?"\s*:\s*true\b""",
+    )
+    private val NEXT_OPT_FLAG_FIRST_RE = Regex(
+        """(?i)\\?"(?:is_correct|isCorrect|correct)\\?"\s*:\s*true[^{}]{0,220}?\\?"(?:identifier|label|option|code|id)\\?"\s*:\s*\\?"([A-Da-d1-4])\\?"""",
+    )
 
     data class StreamParseResult<T>(
         val items: List<T>,
@@ -98,12 +127,16 @@ object MockExamParser {
         onHeading: (tag: String, text: String) -> Unit = { _, _ -> },
         onAnchor: (ScannedAnchor) -> Unit = {},
         onBodyTextChunk: ((String) -> Unit)? = null,
+        onScriptChunk: ((String) -> Unit)? = null,
         shouldStop: (() -> Boolean)? = null,
     ): Pair<Boolean, Int> {
         val buf = CharArray(SCAN_BUFFER_CHARS)
         var totalRead = 0
         var sawChallenge = false
         val sniff = StringBuilder(4096)
+        val scriptBuf = if (onScriptChunk != null) StringBuilder(4096) else null
+        var scriptCharsDelivered = 0
+        val maxScriptChars = 320_000
 
         // States: 0 = TEXT, 1 = TAG, 2 = COMMENT, 3 = RAW_SKIP (script/style/noscript/svg)
         var state = 0
@@ -350,6 +383,20 @@ object MockExamParser {
                     }
                     3 -> { // RAW_SKIP
                         val lc = ch.lowercaseChar()
+                        val sb = scriptBuf
+                        val captureScript = sb != null && rawEndTag == "</script"
+                        if (captureScript && scriptCharsDelivered < maxScriptChars) {
+                            sb.append(ch)
+                            if (sb.length >= 24_576) {
+                                // Keep a small overlap so keys spanning chunk boundaries still match.
+                                val keep = 512
+                                val payload = sb.toString()
+                                scriptCharsDelivered += payload.length
+                                sb.delete(0, sb.length - keep)
+                                onScriptChunk?.invoke(payload)
+                                if (shouldStop?.invoke() == true) break@outer
+                            }
+                        }
                         rawTail.append(lc)
                         if (rawTail.length > rawEndTag.length + 1) {
                             rawTail.delete(0, rawTail.length - (rawEndTag.length + 1))
@@ -364,15 +411,29 @@ object MockExamParser {
                             }
                             if (matches) {
                                 val after = rawTail[rawEndTag.length]
-                                if (after == '>') {
-                                    state = 0
-                                    rawTail.setLength(0)
-                                } else if (after.isWhitespace() || after == '/') {
-                                    // Consume remaining chars of closing tag up to '>'
-                                    state = 1
-                                    tagQuote = '\u0000'
-                                    tagBuf.setLength(0)
-                                    rawTail.setLength(0)
+                                if (after == '>' || after.isWhitespace() || after == '/') {
+                                    if (sb != null && rawEndTag == "</script" && sb.isNotEmpty()) {
+                                        if (scriptCharsDelivered < maxScriptChars) {
+                                            val trimLen = (sb.length - rawTail.length).coerceAtLeast(0)
+                                            if (trimLen > 0) {
+                                                val payload = sb.substring(0, trimLen)
+                                                scriptCharsDelivered += payload.length
+                                                onScriptChunk?.invoke(payload)
+                                            }
+                                        }
+                                        sb.setLength(0)
+                                        if (shouldStop?.invoke() == true) break@outer
+                                    }
+                                    if (after == '>') {
+                                        state = 0
+                                        rawTail.setLength(0)
+                                    } else {
+                                        // Consume remaining chars of closing tag up to '>'
+                                        state = 1
+                                        tagQuote = '\u0000'
+                                        tagBuf.setLength(0)
+                                        rawTail.setLength(0)
+                                    }
                                 }
                             }
                         }
@@ -784,13 +845,23 @@ object MockExamParser {
         domOptions: List<String>,
         answerText: String,
         explanationText: String,
+        optionTexts: Map<String, String> = emptyMap(),
     ): AnswerKey? {
         val cleanAnswer = answerText.trim()
-        val expTail = explanationText.trim().let { if (it.length > 900) it.takeLast(900) else it }
+        val strippedAnswer = LEADING_ANS_HEAD_RE.replaceFirst(cleanAnswer, "").trim()
+        val cleanExp = explanationText.trim()
+        val expTail = if (cleanExp.length > 1200) cleanExp.takeLast(1200) else cleanExp
+        val expHead = if (cleanExp.length > 700) cleanExp.take(700) else cleanExp
 
         if (kind == QuestionKind.NUMERICAL) {
             parseNumericalFromText(cleanAnswer, allowBare = true)?.let { return it }
+            if (strippedAnswer != cleanAnswer) {
+                parseNumericalFromText(strippedAnswer, allowBare = true)?.let { return it }
+            }
             parseNumericalFromText(expTail, allowBare = false)?.let { return it }
+            if (expHead != expTail) {
+                parseNumericalFromText(expHead, allowBare = false)?.let { return it }
+            }
             return null
         }
 
@@ -806,21 +877,129 @@ object MockExamParser {
             ?.takeIf { isValidOptionSet(kind, it) }
             ?.let { return AnswerKey.Options(it) }
 
+        if (strippedAnswer != cleanAnswer) {
+            parseOptionsFromText(strippedAnswer, allowBare = true)
+                ?.takeIf { isValidOptionSet(kind, it) }
+                ?.let { return AnswerKey.Options(it) }
+        }
+
+        matchOptionByText(strippedAnswer.ifEmpty { cleanAnswer }, optionTexts)
+            ?.takeIf { isValidOptionSet(kind, it) }
+            ?.let { return AnswerKey.Options(it) }
+
         parseOptionsFromText(expTail, allowBare = false)
             ?.takeIf { isValidOptionSet(kind, it) }
             ?.let { return AnswerKey.Options(it) }
 
+        if (expHead != expTail) {
+            parseOptionsFromText(expHead, allowBare = false)
+                ?.takeIf { isValidOptionSet(kind, it) }
+                ?.let { return AnswerKey.Options(it) }
+        }
+
+        return null
+    }
+
+    /** Parses a user-entered numerical answer key such as `42`, `-3.5`, or `2.4 to 2.6`. */
+    fun parseManualNumericalKey(raw: String): AnswerKey.Numerical? =
+        parseNumericalFromText(raw.trim(), allowBare = true)
+
+    private fun matchOptionByText(answerValue: String, optionTexts: Map<String, String>): Set<String>? {
+        if (answerValue.isEmpty() || optionTexts.size < 2) return null
+        fun norm(s: String): String = s
+            .replace('−', '-')
+            .replace(Regex("""^\s*\(?[A-Da-d]\)?\s*[.):]?\s*"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trimEnd('.', ',', ';')
+            .lowercase(Locale.US)
+        val needle = norm(answerValue)
+        if (needle.length < 2) return null
+        var matched: String? = null
+        for ((letter, rawText) in optionTexts) {
+            val k = letter.trim().uppercase(Locale.US)
+            if (k != "A" && k != "B" && k != "C" && k != "D") continue
+            if (norm(rawText) == needle) {
+                if (matched != null) return null // ambiguous
+                matched = k
+            }
+        }
+        return matched?.let { setOf(it) }
+    }
+
+    /**
+     * Bounded extractor for Next.js SSR script payloads (`__NEXT_DATA__` / `self.__next_f`).
+     * Strictly anchors to [questionId] when present so keys from neighbouring questions on the
+     * same page are never attributed to question #1.
+     */
+    fun extractAnswerFromScript(scriptText: String, questionId: String, kind: QuestionKind): AnswerKey? {
+        if (scriptText.isEmpty()) return null
+        val qid = questionId.substringAfterLast(':').trim()
+        val window: String = if (qid.length >= 4) {
+            val idx = scriptText.indexOf(qid)
+            if (idx >= 0) {
+                val start = (idx - 1000).coerceAtLeast(0)
+                val endCap = (idx + 14_000).coerceAtMost(scriptText.length)
+                val slice = scriptText.substring(start, endCap)
+                // Stop before a different question's URL appears after our questionId.
+                val afterQid = (idx - start + qid.length).coerceAtLeast(0)
+                var cut = slice.length
+                for (m in NEXT_Q_URL_RE.findAll(slice, afterQid)) {
+                    if (!m.value.endsWith("/$qid")) {
+                        cut = m.range.first
+                        break
+                    }
+                }
+                slice.substring(0, cut)
+            } else {
+                // Only inspect an unanchored chunk if it carries a single explicit answer payload.
+                if (NEXT_Q_URL_RE.findAll(scriptText).take(2).count() >= 2) return null
+                scriptText
+            }
+        } else {
+            if (NEXT_Q_URL_RE.findAll(scriptText).take(2).count() >= 2) return null
+            scriptText
+        }
+
+        // 1. Explicit answer / correct_option / answer_key JSON properties.
+        for (m in NEXT_ANS_FIELD_RE.findAll(window)) {
+            val rawVal = m.groupValues[1]
+                .replace("\\\"", "\"")
+                .trim()
+            if (rawVal.isEmpty() || rawVal == "null" || rawVal == "\"\"" || rawVal == "[]") continue
+            val unquoted = if (rawVal.startsWith("[") && rawVal.endsWith("]")) {
+                rawVal.substring(1, rawVal.length - 1).replace("\"", "")
+            } else {
+                rawVal.trim('"')
+            }.trim()
+            if (unquoted.isEmpty()) continue
+            val parsed = parseAnswerKey(kind, emptyList(), unquoted, "")
+            if (parsed != null) return parsed
+        }
+
+        // 2. Option objects containing {"identifier":"B","is_correct":true} (or flipped order).
+        if (kind != QuestionKind.NUMERICAL) {
+            val found = linkedSetOf<String>()
+            for (re in arrayOf(NEXT_OPT_IDENT_FIRST_RE, NEXT_OPT_FLAG_FIRST_RE)) {
+                for (m in re.findAll(window)) {
+                    digitOrLetterToOption(m.groupValues[1])?.let { found.add(it) }
+                }
+            }
+            if (isValidOptionSet(kind, found)) return AnswerKey.Options(found)
+        }
         return null
     }
 
     /**
      * Streaming SSR extractor used during post-submit key refresh when a question's key wasn't
-     * already captured by the live WebView. Scans strictly the first question block in linear time.
+     * already captured by the live WebView. Scans strictly the first question block in linear time
+     * and also inspects bounded Next.js SSR script payloads when the answer is not in plain HTML.
      */
     fun extractFirstQuestionFromStream(
         reader: Reader,
         hintKind: QuestionKind,
         maxChars: Int = QUESTION_MAX_STREAM_CHARS,
+        questionId: String = "",
     ): ExtractedQuestionMeta {
         var badgeText = ""
         // 0 = before answer/explanation, 1 = inside Answer, 2 = inside Explanation, 3 = done
@@ -829,9 +1008,22 @@ object MockExamParser {
         var sawExplanation = false
         val answerBuf = StringBuilder(256)
         val expBuf = StringBuilder(1024)
+        val expTailBuf = StringBuilder(1024)
         val probeBuf = StringBuilder(512)
         val fallbackBuf = StringBuilder(1024)
         var fallbackClosed = false
+        var scriptKey: AnswerKey? = null
+
+        fun appendExp(text: String, len: Int) {
+            if (len <= 0) return
+            if (expBuf.length < 4000) {
+                expBuf.append(' ').append(text, 0, minOf(len, 4000 - expBuf.length))
+            }
+            expTailBuf.append(' ').append(text, 0, len)
+            if (expTailBuf.length > 1800) {
+                expTailBuf.delete(0, expTailBuf.length - 1400)
+            }
+        }
 
         val (challenge, _) = scanHtmlStream(
             reader = reader,
@@ -840,11 +1032,11 @@ object MockExamParser {
             onHeading = { tag, text ->
                 val ht = text.trim().lowercase(Locale.US)
                 when {
-                    (ht == "answer" || ht == "correct answer") && !sawAnswer -> {
+                    (ht == "answer" || ht == "correct answer" || ht == "official answer") && !sawAnswer -> {
                         section = 1
                         sawAnswer = true
                     }
-                    (ht == "explanation" || ht == "solution") && !sawExplanation -> {
+                    (ht == "explanation" || ht == "solution" || ht == "detailed solution") && !sawExplanation -> {
                         section = 2
                         sawExplanation = true
                     }
@@ -857,52 +1049,72 @@ object MockExamParser {
                 }
             },
             onBodyTextChunk = { chunk ->
+                val trimmed = chunk.trim()
                 if (badgeText.isEmpty() && probeBuf.length < 4000) {
                     probeBuf.append(' ').append(chunk)
                     val m = FIRST_BADGE_RE.find(probeBuf)
                     if (m != null) badgeText = m.value
-                } else if (badgeText.isNotEmpty() && section == 2) {
+                } else if (badgeText.isNotEmpty() && (section == 1 || section == 2)) {
                     val stopAt = findTrailingQuestionStop(chunk)
                     if (stopAt != null) {
-                        if (stopAt > 0 && expBuf.length < 2400) {
-                            expBuf.append(' ').append(chunk, 0, minOf(stopAt, 2400 - expBuf.length))
+                        if (section == 1 && stopAt > 0 && answerBuf.length < 600) {
+                            answerBuf.append(' ').append(chunk, 0, minOf(stopAt, 600 - answerBuf.length))
+                        } else if (section == 2) {
+                            appendExp(chunk, stopAt)
                         }
                         section = 3
                         return@scanHtmlStream
                     }
                 }
-                if (!fallbackClosed && badgeText.isNotEmpty() && fallbackBuf.length < 4000) {
-                    val stopAt = if (fallbackBuf.length > 40) findTrailingQuestionStop(chunk) else null
+                if (section < 3 && trimmed.isNotEmpty() && trimmed.length <= 160) {
+                    val low = trimmed.lowercase(Locale.US)
+                    if (!sawAnswer && (low == "answer" || low == "correct answer" || low == "official answer" || INLINE_ANS_LINE_RE.containsMatchIn(trimmed))) {
+                        sawAnswer = true
+                        section = 1
+                    } else if (!sawExplanation && (low == "explanation" || low == "solution" || low == "detailed solution" || INLINE_EXP_LINE_RE.containsMatchIn(trimmed))) {
+                        sawExplanation = true
+                        section = 2
+                    }
+                }
+                if (!fallbackClosed && fallbackBuf.length < 4800) {
+                    val stopAt = if (badgeText.isNotEmpty() && fallbackBuf.length > 40) findTrailingQuestionStop(chunk) else null
                     if (stopAt != null) {
-                        fallbackBuf.append(' ').append(chunk, 0, minOf(stopAt, 4000 - fallbackBuf.length))
+                        fallbackBuf.append(' ').append(chunk, 0, minOf(stopAt, 4800 - fallbackBuf.length))
                         fallbackClosed = true
                     } else {
-                        fallbackBuf.append(' ').append(chunk, 0, minOf(chunk.length, 4000 - fallbackBuf.length))
+                        fallbackBuf.append(' ').append(chunk, 0, minOf(chunk.length, 4800 - fallbackBuf.length))
                     }
                 }
                 when (section) {
                     1 -> if (answerBuf.length < 600) {
                         answerBuf.append(' ').append(chunk, 0, minOf(chunk.length, 600 - answerBuf.length))
                     }
-                    2 -> if (expBuf.length < 2400) {
-                        expBuf.append(' ').append(chunk, 0, minOf(chunk.length, 2400 - expBuf.length))
+                    2 -> if (expBuf.length < 6400) {
+                        appendExp(chunk, chunk.length)
                     } else {
                         section = 3
                     }
                 }
             },
-            shouldStop = { section == 3 || (sawAnswer && sawExplanation && expBuf.length >= 2400) },
+            onScriptChunk = { script ->
+                if (scriptKey == null && (script.contains("correct", ignoreCase = true) || script.contains("answer", ignoreCase = true))) {
+                    val eff = detectKindFromBadge(badgeText) ?: hintKind
+                    scriptKey = extractAnswerFromScript(script, questionId, eff)
+                }
+            },
+            shouldStop = {
+                val hasBodyKey = section == 3 && (answerBuf.isNotEmpty() || expBuf.length >= 400)
+                hasBodyKey && (scriptKey != null || sawAnswer)
+            },
         )
 
         val detectedKind = detectKindFromBadge(badgeText)
         val effectiveKind = detectedKind ?: hintKind
         val markingPair = detectMarkingFromBadge(badgeText)
-        val key = parseAnswerKey(effectiveKind, emptyList(), answerBuf.toString(), expBuf.toString())
-            ?: if (!sawAnswer && !sawExplanation) {
-                parseAnswerKey(effectiveKind, emptyList(), "", fallbackBuf.toString())
-            } else {
-                null
-            }
+        val fullExp = if (expBuf.length >= 4000) "${expBuf}\n${expTailBuf}" else expBuf.toString()
+        val key = parseAnswerKey(effectiveKind, emptyList(), answerBuf.toString(), fullExp)
+            ?: parseAnswerKey(effectiveKind, emptyList(), "", fallbackBuf.toString())
+            ?: scriptKey
         return ExtractedQuestionMeta(detectedKind, markingPair, key, challenge && key == null)
     }
 
@@ -943,8 +1155,14 @@ object MockExamParser {
         "Similar questions",
     )
 
-    fun extractFirstQuestionFromHtml(html: String, hintKind: QuestionKind): ExtractedQuestionMeta =
-        StringReader(html).use { extractFirstQuestionFromStream(it, hintKind, html.length.coerceAtMost(QUESTION_MAX_STREAM_CHARS)) }
+    fun extractFirstQuestionFromHtml(
+        html: String,
+        hintKind: QuestionKind,
+        questionId: String = "",
+    ): ExtractedQuestionMeta =
+        StringReader(html).use {
+            extractFirstQuestionFromStream(it, hintKind, html.length.coerceAtMost(QUESTION_MAX_STREAM_CHARS), questionId)
+        }
 
     private fun isValidOptionSet(kind: QuestionKind, set: Set<String>): Boolean = when (kind) {
         QuestionKind.SINGLE_MCQ, QuestionKind.MATCH_LIST -> set.size == 1
@@ -952,10 +1170,34 @@ object MockExamParser {
         QuestionKind.NUMERICAL -> false
     }
 
+    private fun digitOrLetterToOption(token: String): String? = when (token.trim().uppercase(Locale.US)) {
+        "A", "1" -> "A"
+        "B", "2" -> "B"
+        "C", "3" -> "C"
+        "D", "4" -> "D"
+        else -> null
+    }
+
     private fun parseNumericalFromText(text: String, allowBare: Boolean): AnswerKey.Numerical? {
         if (text.isEmpty()) return null
-        val normalized = text.replace('−', '-')
-        NUM_RANGE_RE.findAll(normalized).lastOrNull()?.let { m ->
+        val normalized = text.replace('−', '-').replace('–', '-')
+        NUM_BETWEEN_RE.findAll(normalized).lastOrNull()?.let { m ->
+            val a = m.groupValues[1].toDoubleOrNull()
+            val b = m.groupValues[2].toDoubleOrNull()
+            if (a != null && b != null && a.isFinite() && b.isFinite()) {
+                return AnswerKey.Numerical(minOf(a, b), maxOf(a, b))
+            }
+        }
+        val rangeMatch = if (allowBare) {
+            NUM_RANGE_RE.findAll(normalized).lastOrNull()
+        } else {
+            // In explanation prose, ignore math phrases like "integrate from 0 to 1".
+            Regex(
+                """(?:(?:correct|final|exact|official)?\s*answer|ans\.?|key|range)\s*(?:is|=|:|-|\s)\s*\(?\s*([+\-]?\d+(?:\.\d+)?)\s*(?:to|—|\s-\s)\s*([+\-]?\d+(?:\.\d+)?)\s*\)?""",
+                RegexOption.IGNORE_CASE,
+            ).findAll(normalized).lastOrNull()
+        }
+        rangeMatch?.let { m ->
             val a = m.groupValues[1].toDoubleOrNull()
             val b = m.groupValues[2].toDoubleOrNull()
             if (a != null && b != null && a.isFinite() && b.isFinite()) {
@@ -980,31 +1222,47 @@ object MockExamParser {
         val clauses = OPT_CLAUSE_CAPTURE_RE.findAll(text).toList()
         for (m in clauses.asReversed()) {
             val tail = m.groupValues[1].trim()
-            val extracted = extractLettersFromClause(tail)
+            val explicitOption = m.value.contains("option", ignoreCase = true) ||
+                m.value.contains("choice", ignoreCase = true) ||
+                tail.startsWith("(")
+            val extracted = extractLettersFromClause(tail, allowDigits = explicitOption)
             if (extracted.isNotEmpty()) return extracted
+        }
+        OPT_COLONLESS_RE.findAll(text).lastOrNull()?.let { m ->
+            digitOrLetterToOption(m.groupValues[1])?.let { return setOf(it) }
         }
         OPT_IS_CORRECT_RE.findAll(text).lastOrNull()?.let { m ->
             val parens = OPT_PAREN_RE.findAll(m.value).map { it.groupValues[1].uppercase(Locale.US) }.toSet()
             if (parens.isNotEmpty()) return parens
+            val digits = OPT_DIGIT_RE.findAll(m.value).mapNotNull { digitOrLetterToOption(it.groupValues[1]) }.toSet()
+            if (digits.isNotEmpty()) return digits
+            val letters = OPT_LETTER_RE.findAll(OPT_FILLER_RE.replace(m.value, ""))
+                .map { it.groupValues[1].uppercase(Locale.US) }
+                .filter { it == "A" || it == "B" || it == "C" || it == "D" }
+                .toSet()
+            if (letters.isNotEmpty()) return letters
         }
         OPT_SINGLE_TRAILING_RE.find(text)?.let { m ->
-            return setOf(m.groupValues[1].uppercase(Locale.US))
+            digitOrLetterToOption(m.groupValues[1])?.let { return setOf(it) }
         }
         if (allowBare) {
-            val extracted = extractLettersFromClause(text)
+            val extracted = extractLettersFromClause(text, allowDigits = true)
             if (extracted.isNotEmpty()) return extracted
         }
         return null
     }
 
-    private fun extractLettersFromClause(clause: String): Set<String> {
+    private fun extractLettersFromClause(clause: String, allowDigits: Boolean = false): Set<String> {
         val trimmed = clause.trim().trimEnd('.', ',', ';', ':')
         if (trimmed.isEmpty()) return emptySet()
         val parens = OPT_PAREN_RE.findAll(trimmed).map { it.groupValues[1].uppercase(Locale.US) }.toSet()
         if (parens.isNotEmpty()) return parens
-        val upperCheck = OPT_FILLER_RE.replace(trimmed, "")
-        if (OPT_TOKEN_LIST_RE.matches(upperCheck)) {
-            return OPT_LETTER_RE.findAll(upperCheck).map { it.groupValues[1] }.toSet()
+        val stripped = OPT_FILLER_RE.replace(trimmed, "")
+        if (OPT_TOKEN_LIST_RE.matches(stripped)) {
+            return OPT_LETTER_RE.findAll(stripped).map { it.groupValues[1].uppercase(Locale.US) }.toSet()
+        }
+        if (allowDigits && OPT_DIGIT_LIST_RE.matches(trimmed)) {
+            return OPT_DIGIT_RE.findAll(trimmed).mapNotNull { digitOrLetterToOption(it.groupValues[1]) }.toSet()
         }
         return emptySet()
     }

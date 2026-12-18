@@ -2,6 +2,28 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.9.0] - 2026-12-15 (versionCode 87) — Final Release
+
+### Fixed & Improved (Mock Tests — Answer Key, Solutions & lag-free option selection)
+- **Lag-free GPU-composited inline option selection (`EXAM_MODE_JS` + `MockExamSession` + `MockExamRunner`):**
+  - Removed the forced synchronous layout reflow (`getBoundingClientRect()` + `offsetWidth` in `triggerOptPulse`), the 520×520 px `::after` radial ripple (`@keyframes npOptRip`), animated `box-shadow` blur rasterization, and main-thread `filter: grayscale(...)` transitions on option elimination.
+  - Switched inline option rows (`[data-np-opt]`) to `contain: layout style paint` with strictly GPU-composited `transform` and `opacity` transitions (full-box `::after` opacity tint wash, crisp sliding left accent bar `::before`, subtle press-down scale `0.985`, and letter-chip `scale(1.04)`), while keeping `@media (prefers-reduced-motion: reduce)` support.
+  - Cached the resolved accent hex (`window.__npLastAccent`) so `window.__npSetSelected` stops rewriting root CSS variables on every tap, diffed attribute writes inside `applySelection()` over cached option/elimination node arrays, skipped unchanged sync calls, deduplicated `syncSelectedOptionsToWebView()` IPC calls (preserving `force = true` on paused/blocked tap reverts), and removed bottom-bar `animateContentSize` / `AnimatedVisibility` layout churn when toggling options.
+- **Reliable two-stage Answer Key checking (`MockExamParser` + `MockExamSession`):**
+  - `submitExam()` now auto-checks all questions missing a key — attempted questions first so the net score updates immediately, followed by skipped questions so the full Answer Key populates — committing each found key progressively with live status and progress bar updates.
+  - **Stage 1 (fast streaming SSR):** Extended `scanHtmlStream` and `extractFirstQuestionFromStream` to detect non-heading `Answer` / `Correct Answer` / `Explanation` / `Solution` labels, preserve both the head and rolling tail of long explanations, and inspect bounded Next.js SSR script payloads (`__NEXT_DATA__` / `self.__next_f`, including `is_correct` option objects) strictly anchored to the current `questionId`.
+  - **Widened `parseAnswerKey`:** Handles lowercase `(a)`–`(d)`, colon-less `Ans (B)` / `Correct Answer (B)`, `Option (1)`–`Option (4)` → `A–D`, stripped heading prefixes (`Answer 42`), `between X and Y` numerical ranges, prose-safe explanation ranges (ignoring phrases like `integrate from 0 to 1`), and unique `optionTexts` matching when ExamSIDE prints the answer value instead of a letter.
+  - **Stage 2 (offscreen cookie-sharing WebView fallback):** Added `LoaderExtractMode.QUESTION_KEY` and `EXTRACT_QUESTION_KEY_JS` to resolve client-hydrated or Cloudflare-gated pages (stopping early after consecutive Cloudflare challenges and surfacing an explicit **Verify** button + **Re-check** action instead of failing silently). Never overwrites manually entered keys.
+- **Complete, readable Solutions (`EXAM_MODE_JS` + `MockExamSession`):**
+  - Removed the `!c.reveal` gate that prevented non-heading `Answer` / `Explanation` / `Solution` labels and inline `Correct Answer:` lines from being extracted and styled in **Solutions** mode; widened `expandBtnRe` and `aria-expanded="false"` accordion auto-expansion; prevented clicking `<summary>` inside an already-opened `<details>` (which previously toggled solutions closed); re-extracted after click expansion; detected additional revealed correct-option DOM attributes/classes; and hid post-solution social chrome (`Bookmark`, `Report`, `Share`, `Discuss`, etc.).
+  - Fixed `emit()` and `readySig` to track actual answer/explanation content instead of `.length` only, and forced a clean `wv.reload()` when switching from the scrubbed live test view to **Solutions** on the same URL.
+  - Tagged review options with `data-np-rev-opt` (keeping `data-np-opt` strictly for live mode) and added `window.__npSetReview` + `window.__npScrollToSolution` to highlight your chosen option (green/red/accent) and the correct option (green) inline with CSS-rendered text-free badges (`Correct · Yours`, `Correct`, `Your answer`).
+- **Clear Gained / Lost Scoreboard, Answer Key editor & Solutions Verdict Card (`MockExamAnalysisUi` + `MockExamRunner`):**
+  - Added a prominent 4-tile **Net / Gained (`+X`) / Lost (`−Y`) / Skipped** scoreboard strip to both **Summary** and **Answer Key** (with live progress, status message, **Check missing**, **Re-check**, and **Verify** actions when blocked by Cloudflare).
+  - Upgraded the **Answer Key** sheet with color-coded `Yours` vs `Correct` pills, signed marks with `gained` / `lost` / `skip` hints, and a tap-to-edit **SetAnswerKeyDialog** supporting `A–D` (single/multi) and numerical values/ranges.
+  - Replaced the cramped **Solutions** header line with a clear verdict card showing outcome + exact marks gained/lost, side-by-side **Your answer** vs **Correct** cards (showing `Verified` / `Manual` badge, tap to edit key), and a **Solution ↓** button that scrolls straight to the step-by-step explanation.
+- **Tests:** Expanded `tools/test-exam-isolation.mjs` to 38 passing Node DOM tests and updated `MockExamTest.kt` for GPU-only CSS invariants, wider `parseAnswerKey` formats, non-heading SSR HTML, and Next.js RSC script extraction.
+
 ## [1.2.5] - 2026-12-15 (versionCode 86)
 
 ### Added & Improved (Mock Tests — smooth animations & exam UX upgrades)
