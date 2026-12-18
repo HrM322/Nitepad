@@ -5,7 +5,7 @@
  * Extracts the exact `internal val EXAM_MODE_JS` Kotlin raw string, verifies:
  *  1. Zero Kotlin raw-string template interpolation hazards (`$identifier` or `${...}`).
  *  2. Valid ES5 syntax (no `let`, `const`, `=>`, template literals, or `class ` declarations).
- *  3. 15 realistic multi-question ExamSIDE DOM & hydration scenarios ensuring strictly 1 question
+ *  3. 29 realistic multi-question ExamSIDE DOM & hydration scenarios ensuring strictly 1 question
  *     is visible per slot, Q2–Q4/promos/related links stay hidden, spoilers are locked/scrubbed
  *     during active exams, and solutions auto-expand during review.
  */
@@ -33,6 +33,12 @@ const stripped = rawJs
 assert.equal(/\b(?:const|let|class)\b/.test(stripped), false, 'Found non-ES5 keyword (const/let/class) in EXAM_MODE_JS');
 assert.equal(/=>/.test(stripped), false, 'Found non-ES5 arrow function in EXAM_MODE_JS');
 assert.equal(/`/.test(rawJs), false, 'Found template literal backtick in EXAM_MODE_JS');
+assert.equal(rawJs.includes('card || document.body'), false, 'EXAM_MODE_JS must not fall back to document.body');
+const utf8Bytes = Buffer.byteLength(rawJs, 'utf8');
+assert.ok(utf8Bytes < 62000, `EXAM_MODE_JS is ${utf8Bytes} UTF-8 bytes; stay well below the 65,535-byte JVM CONSTANT_Utf8 limit`);
+for (const sm of rawJs.matchAll(/(?:querySelector(?:All)?|closest)\(\s*(['"])(.*?)\1\s*\)/g)) {
+  assert.equal(/(?::not\(|>| [is]\])/.test(sm[2]), false, `Unsupported JS selector in EXAM_MODE_JS: ${sm[2]}`);
+}
 
 // Compile as a standalone JS function
 const examModeFn = new Function('window', 'document', 'MutationObserver', 'setTimeout', 'clearTimeout', `return (${rawJs});`);
@@ -164,6 +170,13 @@ class Element {
         this.classList._syncFromAttr(v);
       } else if (k === 'id') {
         this._attrs.id = String(v);
+      } else if (k === 'style') {
+        if (v && typeof v === 'object') Object.assign(this.style, v);
+        else if (typeof v === 'string') {
+          this._attrs.style = v;
+          const dm = v.match(/display\s*:\s*([^;]+)/i);
+          if (dm) this.style.display = dm[1].trim();
+        }
       } else if (k === 'onClick') {
         this._onClick = v;
       } else {
@@ -280,7 +293,7 @@ class Element {
   }
 }
 
-function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sample-q1', buildBody }) {
+function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sample-q1', readyState, getComputedStyle, buildBody }) {
   const listeners = new Map();
   const observers = [];
   const timers = new Map();
@@ -289,6 +302,7 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
 
   const doc = {
     title,
+    readyState,
     documentElement: null,
     head: null,
     body: null,
@@ -328,6 +342,7 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
   const secEvents = [];
   const win = {
     location: { pathname },
+    ...(getComputedStyle ? { getComputedStyle } : {}),
     NitepadMock: {
       onQuestionReady(json) { readyEvents.push(JSON.parse(json)); },
       onSecurityEvent(k, d) { secEvents.push({ k, d }); },
@@ -372,6 +387,11 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
     let cur = el;
     while (cur && cur !== doc.documentElement) {
       if (cur.classList.contains('nitepad-mock-hidden') || cur.getAttribute('data-np-hide') === '1') return true;
+      if (cur.getAttribute('hidden') !== null || (cur.style && cur.style.display === 'none')) return true;
+      if (typeof win.getComputedStyle === 'function') {
+        const cs = win.getComputedStyle(cur);
+        if (cs && cs.display === 'none') return true;
+      }
       if (doc.documentElement.classList.contains('nitepad-exam-locked') &&
         (cur.classList.contains('nitepad-exam-spoiler') || cur.getAttribute('data-np-spoiler') === '1')) return true;
       if (doc.documentElement.classList.contains('nitepad-exam-revealed') &&
@@ -385,7 +405,9 @@ function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sa
     const parts = [];
     const walk = (n) => {
       if (n.nodeType === 3) { parts.push(n.data); return; }
-      if (['SCRIPT', 'STYLE', 'HEADER', 'NAV', 'FOOTER', 'ASIDE'].includes(n.tagName)) return;
+      if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'NAV', 'ASIDE'].includes(n.tagName)) return;
+      if ((n.tagName === 'HEADER' || n.tagName === 'FOOTER') &&
+        (n.parentElement === doc.body || !n.closest('.nitepad-mock-card'))) return;
       if (isNodeHidden(n)) return;
       for (const ch of n.childNodes) walk(ch);
     };
@@ -820,6 +842,340 @@ test('16. Breadcrumb chip saying "Numerical" before paired Q1 is skipped in favo
   const vis = env.visibleText();
   assert.match(vis, /Real Q1 stem after breadcrumb/);
   assert.doesNotMatch(vis, /Real Q2 stem hidden/);
+});
+
+test('17. Semantic <header> & <a> anchors inside card stay visible while site header/nav are hidden', () => {
+  const env = createEnv({
+    pathname: '/past-years/jee/question/sample-slug-abcdefghijkl',
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('header', { id: 'site-hdr' }, h('a', { href: '/' }, 'ExamSIDE Home')));
+      doc.body.appendChild(h('div', { id: '__next' },
+        h('header', { id: 'next-hdr' }, 'Top Nav Banner'),
+        h('main',
+          h('article', { id: 'q1' },
+            h('header', { id: 'card-hdr' },
+              h('a', { id: 'shift-a', href: '/past-years/jee/question/sample-slug-abcdefghijkl' }, 'JEE Main 2025 (Online) 22nd Jan Evening Shift'),
+              h('small', { id: 'badge-s' }, 'MCQ (Single Correct Answer) +4 / -1 Easy'),
+            ),
+            h('p', 'Which molecule is strictly linear in geometry?'),
+          ),
+          h('article', { id: 'q2' },
+            h('header', h('a', { href: '/past-years/jee/question/other-slug-zzzzzzzzzzzz' }, 'JEE Main 2024 1st Feb'), h('small', 'Single Correct MCQ +4 -1')),
+            h('p', 'Hidden Q2 inside article header.'),
+          ),
+        ),
+        h('footer', { id: 'site-ftr' }, 'Copyright ExamSIDE'),
+      ));
+    },
+  });
+  const ret = JSON.parse(env.run(false, false, true, 17));
+  assert.equal(ret.isolated, true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('site-hdr')), true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('next-hdr')), true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('card-hdr')), false);
+  const css = env.doc.getElementById('nitepad-mock-exam-style').textContent;
+  assert.match(css, /body > header, body > footer/);
+  assert.match(css, /\.nitepad-mock-card a \{ pointer-events: none !important; \}/);
+  assert.match(css, /html\.nitepad-exam-pending body \{ opacity: 0 !important;/);
+  const vis = env.visibleText();
+  assert.match(vis, /Which molecule is strictly linear/);
+  assert.match(vis, /MCQ \(Single Correct Answer\)/);
+  assert.doesNotMatch(vis, /Hidden Q2 inside article header/);
+  assert.doesNotMatch(vis, /ExamSIDE Home/);
+});
+
+test('18. Wide badge/meta variants & inline badge concatenated on meta element', () => {
+  const cases = [
+    ['Asked in JEE (Main) 2025 - 24 Jan', 'Single Correct Choice +4/-1 Moderate'],
+    ['2024 JEE Advanced Paper 1', 'Multi Correct MCQ (+4, -2) Tough'],
+    ['Q1. IIT-JEE 2011', 'Single Digit Integer Type (+4/0) PYQ'],
+    ['JEE Main 2025 (Online) 22nd Jan Evening Shift | MCQ (Single Correct Answer) +4 -1 Easy', null],
+  ];
+  for (let idx = 0; idx < cases.length; idx++) {
+    const [meta, badge] = cases[idx];
+    const env = createEnv({
+      buildBody: (h, doc) => {
+        doc.body.appendChild(h('main',
+          h('div', { id: 'q1' },
+            h('div', meta),
+            ...(badge ? [h('div', badge)] : []),
+            h('p', `Stem for variant ${idx} with enough text.`),
+          ),
+          h('div', { id: 'q2' },
+            h('div', 'JEE Main 2023 10th Apr'),
+            h('div', 'Numerical +4 -1'),
+            h('p', `Leak for variant ${idx}.`),
+          ),
+        ));
+      },
+    });
+    const payload = JSON.parse(env.run(false, false, true, 180 + idx));
+    assert.equal(payload.isolated, true, `variant ${idx} failed: ${payload.reason}`);
+    assert.ok(payload.badge.length > 0, `variant ${idx} missing badge`);
+    assert.doesNotMatch(env.visibleText(), new RegExp(`Leak for variant ${idx}`));
+  }
+});
+
+test('19. Hidden CSS responsive duplicate (getComputedStyle display:none) is skipped in anchor scan', () => {
+  const env = createEnv({
+    getComputedStyle: (el) => ({ display: el.classList.contains('desktop-only') ? 'none' : 'block' }),
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('div', { class: 'mobile-only' }, h('span', 'JEE Main 2025 22nd Jan'), h('span', 'Numerical +4 -1')),
+          h('p', 'Compute the equilibrium constant Kc at 298 K.'),
+          h('div', { class: 'desktop-only' }, h('span', 'JEE Main 2025 22nd Jan'), h('span', 'Numerical +4 -1')),
+        ),
+      ));
+    },
+  });
+  const payload = JSON.parse(env.run(false, false, true, 19));
+  assert.equal(payload.isolated, true);
+  assert.match(env.visibleText(), /equilibrium constant Kc/);
+});
+
+test('20. Adjacent same-type responsive duplicates merge without merging Q1 and Q2', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('div', { class: 'hdr' },
+            h('span', { class: 'sm-meta' }, 'JEE Main 2025 22nd Jan'),
+            h('span', { class: 'lg-meta' }, 'JEE Main 2025 (Online) 22nd Jan Shift 1'),
+            h('span', 'MCQ (Single Correct Answer) +4 -1'),
+          ),
+          h('p', 'Q1 unique stem with responsive duplicate meta.'),
+        ),
+        h('div', { id: 'q2' },
+          h('div', { class: 'hdr' }, h('span', 'JEE Main 2024 8th Apr'), h('span', 'Numerical +4 -1')),
+          h('p', 'Q2 must remain hidden.'),
+        ),
+      ));
+    },
+  });
+  const payload = JSON.parse(env.run(false, false, true, 20));
+  assert.equal(payload.isolated, true);
+  assert.match(env.visibleText(), /Q1 unique stem/);
+  assert.doesNotMatch(env.visibleText(), /Q2 must remain hidden/);
+});
+
+test('21. Unpaired m0 absorbs complementary marker separated by a wide toolbar', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('div', 'JEE Main 2025 22nd Jan'),
+          h('span', 'Bookmark'),
+          h('span', 'Share'),
+          h('span', 'Report'),
+          h('span', 'Note'),
+          h('span', 'Timer'),
+          h('span', 'Tag'),
+          h('div', 'Numerical +4 -1'),
+          h('p', 'Q1 body stays intact after wide toolbar.'),
+        ),
+      ));
+    },
+  });
+  const payload = JSON.parse(env.run(false, false, true, 21));
+  assert.equal(payload.isolated, true);
+  assert.match(env.visibleText(), /Q1 body stays intact/);
+  assert.match(payload.badge, /Numerical/);
+});
+
+test('22. Pre-stem soft stop inside Q1 header is hidden in place & same-Q canonical link is ignored', () => {
+  const env = createEnv({
+    pathname: '/past-years/jee/question/old-slug-fhm7hpl8kq1snuk9',
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('div', 'JEE Main 2025 22nd Jan'),
+          h('a', { id: 'hdr-test', href: '/test?n=25&from=header' }, 'Practice'),
+          h('div', 'MCQ (Single Correct Answer) +4 -1'),
+          h('a', { id: 'hdr-canon', href: '/past-years/jee/question/new-canonical-slug-fhm7hpl8kq1snuk9' }, 'Permalink'),
+          h('p', 'Real Q1 stem right after header soft stops.'),
+        ),
+        h('a', { id: 'next-q', href: '/past-years/jee/question/other-question-1111222233334444' }, 'Next Question'),
+      ));
+    },
+  });
+  const payload = JSON.parse(env.run(false, false, true, 22));
+  assert.equal(payload.isolated, true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('hdr-test')), true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('next-q')), true);
+  assert.match(env.visibleText(), /Real Q1 stem right after header soft stops/);
+});
+
+test('23. Script/style/noscript/svg/template text is excluded from normText and visible count', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('script', 'window.__NEXT_DATA__ = "Free chapter test Ultimate Online Test Series";'),
+          h('style', '.x { content: "JEE Main 2024"; }'),
+          h('svg', h('text', '100px')),
+          h('div', 'JEE Main 2025 22nd Jan'),
+          h('div', 'Numerical +4 -1'),
+          h('p', 'Real stem unaffected by inline script JSON.'),
+        ),
+      ));
+    },
+  });
+  const payload = JSON.parse(env.run(false, false, true, 23));
+  assert.equal(payload.isolated, true);
+  assert.match(env.visibleText(), /Real stem unaffected by inline script JSON/);
+});
+
+test('24. readyState === "loading" returns pending dom_loading and recovers when interactive', () => {
+  const env = createEnv({
+    readyState: 'loading',
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', h('div', 'JEE Main 2025 22nd Jan'), h('div', 'Numerical +4 -1'), h('p', 'Loaded stem content here.')),
+      ));
+    },
+  });
+  const p1 = JSON.parse(env.run(false, false, true, 24));
+  assert.equal(p1.isolated, false);
+  assert.equal(p1.pending, true);
+  assert.equal(p1.reason, 'dom_loading');
+  assert.equal(env.doc.documentElement.classList.contains('nitepad-exam-pending'), true);
+
+  env.doc.readyState = 'interactive';
+  const p2 = JSON.parse(env.run(false, false, true, 24));
+  assert.equal(p2.isolated, true);
+  assert.match(env.visibleText(), /Loaded stem content here/);
+});
+
+test('25. Tier 3 anchorless <article> fallback reveals 1 question & trims/fails closed on multi-question', () => {
+  const single = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('div', { id: '__next' },
+        h('nav', 'Site nav'),
+        h('article', { id: 'art1' },
+          h('p', 'An unanchored question whose exam header text was redesigned completely.'),
+          h('button', { 'data-option': 'A' }, 'A First'),
+          h('button', { 'data-option': 'B' }, 'B Second'),
+          h('div', h('h2', 'Explanation'), h('p', 'Hidden secret solution.')),
+          h('div', h('h3', 'Similar questions'), h('p', 'Other problem')),
+        ),
+      ));
+    },
+  });
+  const ps = JSON.parse(single.run(false, false, true, 25));
+  assert.equal(ps.isolated, true);
+  assert.equal(ps.tier, 3);
+  assert.equal(ps.reason, 'anchorless_article');
+  const vis = single.visibleText();
+  assert.match(vis, /unanchored question/);
+  assert.doesNotMatch(vis, /Hidden secret solution/);
+  assert.doesNotMatch(vis, /Similar questions/);
+
+  const multi = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('p', 'Question one with enough length to qualify as a real physics stem.'),
+        h('button', { 'data-option': 'A' }, 'A Q1-A'),
+        h('button', { 'data-option': 'B' }, 'B Q1-B'),
+        h('p', 'Question two with its own options.'),
+        h('button', { 'data-option': 'A' }, 'A Q2-A'),
+        h('button', { 'data-option': 'B' }, 'B Q2-B'),
+      ));
+    },
+  });
+  const pm = JSON.parse(multi.run(false, false, true, 26));
+  // Either cleanly trimmed before Q2-A or failed closed as multi_unanchored — Q2-A/Q2-B must NEVER be visible.
+  assert.doesNotMatch(multi.visibleText(), /Q2-A/);
+  if (pm.isolated) assert.match(multi.visibleText(), /Q1-A/);
+  else assert.equal(pm.reason, 'multi_unanchored');
+});
+
+test('26. Direct JSON return matches bridge payload & failed passes are never suppressed', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('div', { class: 'skeleton' }, 'Loading...'));
+    },
+  });
+  const r1 = JSON.parse(env.run(false, false, true, 27));
+  const r2 = JSON.parse(env.run(false, false, true, 27));
+  assert.equal(r1.isolated, false);
+  assert.equal(r1.reason, 'no_anchors');
+  assert.equal(r2.reason, 'no_anchors');
+  assert.equal(env.readyEvents.length, 2, 'Failed passes must not suppress bridge emission');
+  assert.deepEqual(env.readyEvents[1], r2);
+});
+
+test('27. empty_card guard fails closed on <5 visible chars and succeeds with media', () => {
+  const emptyEnv = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div',
+          h('div', 'JEE Main 2025 22nd Jan'),
+          h('div', 'Hi'),
+        ),
+      ));
+    },
+  });
+  const pe = JSON.parse(emptyEnv.run(false, true, true, 28));
+  assert.equal(pe.isolated, false);
+  assert.ok(pe.reason === 'empty_card' || pe.reason === 'no_card');
+
+  const imgEnv = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div',
+          h('div', 'JEE Main 2025 22nd Jan'),
+          h('img', { src: 'https://cdn.examgoal.net/q.png', alt: 'diagram' }),
+        ),
+      ));
+    },
+  });
+  const pi = JSON.parse(imgEnv.run(false, true, true, 29));
+  assert.equal(pi.isolated, true);
+});
+
+test('28. promoLinks climb stops at <500 chars and h2/h3 without swallowing Q1 stem', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('div', 'JEE Main 2025 22nd Jan'),
+          h('div', 'Numerical +4 -1'),
+          h('div', { id: 'body-wrap' },
+            h('p', 'Calculate the dipole moment of the symmetric molecule shown above in Debye.'),
+            h('span', { id: 'promo-chip' }, h('a', { href: 'https://room.examgoal.com/try' }, 'Try ExamGOAL')),
+          ),
+        ),
+      ));
+    },
+  });
+  const payload = JSON.parse(env.run(false, false, true, 30));
+  assert.equal(payload.isolated, true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('promo-chip')), true);
+  assert.match(env.visibleText(), /Calculate the dipole moment/);
+});
+
+test('29. Unpaired Q1 meta with unknown badge text is still picked over paired Q2 (never leaks Q2)', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('div', 'JEE Main 2025 (Online) 22nd Jan'),
+          h('div', 'Novel Format Beta'),
+          h('p', 'Q1 stem with unrecognized badge text must win over Q2.'),
+        ),
+        h('div', { id: 'q2' },
+          h('div', 'JEE Main 2023 10th Apr'),
+          h('div', 'Numerical +4 -1'),
+          h('p', 'Q2 must stay completely hidden.'),
+        ),
+      ));
+    },
+  });
+  const payload = JSON.parse(env.run(false, false, true, 31));
+  assert.equal(payload.isolated, true);
+  assert.match(env.visibleText(), /Q1 stem with unrecognized badge/);
+  assert.doesNotMatch(env.visibleText(), /Q2 must stay completely hidden/);
 });
 
 console.log(`\nAll ${passed} EXAM_MODE_JS isolation & security tests passed!`);

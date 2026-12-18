@@ -3,6 +3,7 @@ package com.xnotes.ui.mock
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -80,9 +81,10 @@ private const val MAX_CONCURRENT_FETCHES = 2
 private const val MAX_CONSECUTIVE_WEBVIEW_FAILURES = 3
 private const val FETCH_PACE_MS = 80L
 private const val RATE_LIMIT_BACKOFF_MS = 700L
-private const val REVEAL_FALLBACK_DELAY_MS = 2400L
-private const val REVEAL_HARD_TIMEOUT_MS = 3200L
-private const val MAX_ISOLATION_RETRIES = 4
+private const val REVEAL_HARD_TIMEOUT_MS = 12_000L
+private const val REVEAL_PRE_FINISH_TIMEOUT_MS = 22_000L
+private const val MIN_ISOLATION_FAIL_MS = 4_500L
+private const val MAX_ISOLATION_RETRIES = 8
 private const val CLOCK_JUMP_THRESHOLD_MS = 15_000L
 private const val WEBVIEW_FETCH_TIMEOUT_MS = 10_000L
 private const val INVERT_STYLE_ID = "nitepad-mock-invert"
@@ -255,6 +257,8 @@ class MockExamSession(context: Context) {
         private set
     var questionNeedsChallenge by mutableStateOf(false)
         private set
+    var questionDiagnostic by mutableStateOf<String?>(null)
+        private set
     var nightInvert by mutableStateOf(false)
         private set
     internal var viewGeneration by mutableIntStateOf(0)
@@ -295,6 +299,11 @@ class MockExamSession(context: Context) {
     private var webTint = MockWebTint.NONE
     private var nightInvertInitialized = false
     private var isolationRetryCount = 0
+    private var loadStartedAtMs: Long = 0L
+    private var pageFinishedAtMs: Long = 0L
+    private var lastHttpErrorStatus: Int = 0
+    private var lastIsolationDiagnostic: String? = null
+    private var lastReadySig: String = ""
 
     private var ledger: IntegrityLedger? = null
     private var questionShownAtMs: Long = 0L
@@ -1179,15 +1188,31 @@ class MockExamSession(context: Context) {
         }
     }
 
-    private fun openFreshAttempt(attempt: MockAttempt) {
-        stopTimer()
+    private fun resetQuestionLoadState() {
         revealJob?.cancel()
         isolationRetryJob?.cancel()
         hydrationGuardJob?.cancel()
         loadedUrl = ""
         loadedQuestionId = ""
+        loadedReveal = false
+        isolationRetryCount = 0
+        loadStartedAtMs = 0L
+        pageFinishedAtMs = 0L
+        lastHttpErrorStatus = 0
+        lastIsolationDiagnostic = null
+        lastReadySig = ""
+        questionLoading = false
+        questionReady = false
+        questionError = null
         questionIsolationFailed = false
         questionNeedsChallenge = false
+        questionDiagnostic = null
+        webView?.alpha = 0f
+    }
+
+    private fun openFreshAttempt(attempt: MockAttempt) {
+        stopTimer()
+        resetQuestionLoadState()
         pendingHumanChallenge = null
         ledger = null
         activeIntegrity = IntegrityReport.EMPTY
@@ -1369,6 +1394,7 @@ class MockExamSession(context: Context) {
     fun discardResumable() {
         stopTimer()
         if (currentAttempt?.phase != AttemptPhase.SUBMITTED) {
+            resetQuestionLoadState()
             currentAttempt = null
         }
         resumableAttempt = null
@@ -1381,16 +1407,13 @@ class MockExamSession(context: Context) {
 
     fun openHistoryAttempt(attempt: MockAttempt) {
         stopTimer()
-        loadedUrl = ""
-        loadedQuestionId = ""
+        resetQuestionLoadState()
         pendingHumanChallenge = null
         ledger = null
         activeIntegrity = attempt.integrity
         currentAttempt = attempt
         syncExamLockFlags()
-        if (attempt.questions.isNotEmpty()) {
-            ensureQuestionLoaded(attempt, attempt.currentIndex.coerceIn(0, attempt.questions.lastIndex), reveal = true)
-        }
+        // Review opens on the Analysis tab; Solutions loads the selected question when mounted.
     }
 
     fun deleteHistoryAttempt(attemptId: String) {
@@ -1445,9 +1468,12 @@ class MockExamSession(context: Context) {
 
     // --- Live question response & navigation ---
 
+    private fun canMutateActiveAttempt(a: MockAttempt?): Boolean =
+        a != null && a.phase == AttemptPhase.RUNNING && pendingHumanChallenge == null && !securitySnapshot.hasBlocker
+
     fun toggleOption(letter: String) {
         val a = currentAttempt ?: return
-        if (a.phase != AttemptPhase.RUNNING || pendingHumanChallenge != null || securitySnapshot.hasBlocker) return
+        if (!canMutateActiveAttempt(a)) return
         val q = a.questions.getOrNull(a.currentIndex) ?: return
         val upper = letter.uppercase(Locale.US)
         draftResponse = when (q.kind) {
@@ -1465,6 +1491,7 @@ class MockExamSession(context: Context) {
     }
 
     fun appendNumericChar(ch: Char) {
+        if (!canMutateActiveAttempt(currentAttempt)) return
         val cur = draftResponse.numericalText
         val next = when (ch) {
             '-' -> if (cur.startsWith('-')) cur.removePrefix("-") else "-$cur"
@@ -1476,6 +1503,7 @@ class MockExamSession(context: Context) {
     }
 
     fun backspaceNumeric() {
+        if (!canMutateActiveAttempt(currentAttempt)) return
         val cur = draftResponse.numericalText
         if (cur.isNotEmpty()) {
             draftResponse = UserResponse(numericalText = cur.dropLast(1))
@@ -1483,6 +1511,7 @@ class MockExamSession(context: Context) {
     }
 
     fun setNumericText(raw: String) {
+        if (!canMutateActiveAttempt(currentAttempt)) return
         val filtered = buildString {
             var dot = false
             for ((i, c) in raw.trim().replace(',', '.').replace('−', '-').withIndex()) {
@@ -1501,6 +1530,7 @@ class MockExamSession(context: Context) {
 
     fun clearResponse() {
         val a = currentAttempt ?: return
+        if (!canMutateActiveAttempt(a)) return
         val idx = a.currentIndex.takeIf { it in a.questions.indices } ?: return
         draftResponse = UserResponse()
         val updated = a.questions.toMutableList()
@@ -1528,7 +1558,7 @@ class MockExamSession(context: Context) {
 
     fun saveAndNext() {
         val a = currentAttempt ?: return
-        if (pendingHumanChallenge != null || securitySnapshot.hasBlocker) return
+        if (!canMutateActiveAttempt(a)) return
         val idx = a.currentIndex.takeIf { it in a.questions.indices } ?: return
         if (!draftResponse.isBlank && !MockExamEngine.canSaveAnswerInSection(a, idx)) {
             val q = a.questions[idx]
@@ -1556,7 +1586,7 @@ class MockExamSession(context: Context) {
 
     fun markForReviewAndNext() {
         val a = currentAttempt ?: return
-        if (pendingHumanChallenge != null || securitySnapshot.hasBlocker) return
+        if (!canMutateActiveAttempt(a)) return
         val idx = a.currentIndex.takeIf { it in a.questions.indices } ?: return
         val canSave = draftResponse.isBlank || MockExamEngine.canSaveAnswerInSection(a, idx)
         if (!canSave) {
@@ -1609,6 +1639,7 @@ class MockExamSession(context: Context) {
     }
 
     private fun jumpInternal(base: MockAttempt, targetIndex: Int, saveDraft: Boolean) {
+        if (base.phase != AttemptPhase.RUNNING && base.phase != AttemptPhase.SUBMITTED) return
         if (base.phase == AttemptPhase.RUNNING && (pendingHumanChallenge != null || securitySnapshot.hasBlocker)) return
         val updated = base.questions.toMutableList()
         val cur = base.currentIndex
@@ -1680,9 +1711,9 @@ class MockExamSession(context: Context) {
         if (autoSubmitted) {
             onMessage?.invoke(appContext.getString(R.string.mock_time_up_submitted))
         }
-        if (submitted.questions.isNotEmpty()) {
-            ensureQuestionLoaded(submitted, submitted.currentIndex.coerceIn(0, submitted.questions.lastIndex), reveal = true)
-        }
+        // Reset cached exam-mode DOM state so opening Solutions performs a fresh spoiler-revealed load
+        // once the WebView is mounted (Review opens on Analysis with the WebView detached).
+        resetQuestionLoadState()
         // Automatically harvest keys for any attempted question that wasn't parsed yet.
         if (submitted.questions.any { it.isAnswered && it.answerKey == null }) {
             refreshMissingKeys()
@@ -1883,10 +1914,15 @@ class MockExamSession(context: Context) {
 
     fun reloadCurrentQuestion() {
         val a = currentAttempt ?: return
+        if (a.phase != AttemptPhase.RUNNING && a.phase != AttemptPhase.SUBMITTED) return
+        if (a.phase == AttemptPhase.RUNNING && (pendingHumanChallenge != null || securitySnapshot.hasBlocker)) return
         val idx = a.currentIndex.takeIf { it in a.questions.indices } ?: return
         questionError = null
         questionIsolationFailed = false
         questionNeedsChallenge = false
+        questionDiagnostic = null
+        lastIsolationDiagnostic = null
+        lastReadySig = ""
         loadedUrl = ""
         ensureQuestionLoaded(a, idx, reveal = a.phase == AttemptPhase.SUBMITTED, force = true)
     }
@@ -1907,7 +1943,7 @@ class MockExamSession(context: Context) {
         wv.translationY = 0f
         wv.scaleX = 1f
         wv.scaleY = 1f
-        wv.alpha = if (questionReady && questionError == null) 1f else 0f
+        wv.alpha = if (questionReady && questionError == null && !questionIsolationFailed && !questionNeedsChallenge) 1f else 0f
         wv.onResume()
         val token = ++hostToken
         mainHandler.post {
@@ -1923,10 +1959,36 @@ class MockExamSession(context: Context) {
 
     internal fun release(token: Int) {
         if (token != 0 && hostToken == token) {
+            revealJob?.cancel()
+            isolationRetryJob?.cancel()
+            hydrationGuardJob?.cancel()
             val wv = webView ?: return
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.onPause()
         }
+    }
+
+    private fun isTrustedWebViewUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = runCatching { Uri.parse(url).host }.getOrNull()
+        return ExamSideUrl.isBrowseHost(host)
+    }
+
+    private fun isSameQuestionUrl(candidateNorm: String, currentLoaded: String, questionId: String): Boolean {
+        if (candidateNorm.equals(currentLoaded, ignoreCase = true)) return true
+        val candSlug = candidateNorm.substringAfterLast('/')
+        val curSlug = currentLoaded.substringAfterLast('/')
+        val candId = MockExamParser.extractQuestionId(candSlug)
+        if (candId.length < 10) return false
+        val curId = MockExamParser.extractQuestionId(curSlug)
+        val rawQid = questionId.substringAfterLast(':')
+        return candId.equals(curId, ignoreCase = true) ||
+            (rawQid.length >= 10 && candId.equals(rawQid, ignoreCase = true))
+    }
+
+    private fun decodeJsString(raw: String?): String? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return runCatching { JSONArray("[$raw]").optString(0, "") }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     internal fun ensureQuestionLoaded(attempt: MockAttempt, index: Int, reveal: Boolean, force: Boolean = false) {
@@ -1938,29 +2000,58 @@ class MockExamSession(context: Context) {
         MockExamSecurityProbe.applyWebViewProtection(wv, locked = lockWeb)
         // Reload whenever `reveal` changes so spoilers scrubbed from the DOM during an active exam
         // return cleanly in post-submit Solutions mode.
-        if (!force && loadedUrl == q.url && loadedReveal == reveal && questionError == null && !questionIsolationFailed && !questionNeedsChallenge) {
-            if (loadedHideMeta != hideMeta || loadedQuestionId != q.id) {
-                loadedHideMeta = hideMeta
-                loadedQuestionId = q.id
-                hydrationGuardJob?.cancel()
+        val sameTargetUrl = loadedUrl == q.url || (loadedUrl.isNotEmpty() && isSameQuestionUrl(loadedUrl, q.url, q.id))
+        if (!force && sameTargetUrl && loadedReveal == reveal && questionError == null && !questionIsolationFailed && !questionNeedsChallenge) {
+            if (questionReady) {
+                if (loadedHideMeta != hideMeta || loadedQuestionId != q.id) {
+                    loadedHideMeta = hideMeta
+                    loadedQuestionId = q.id
+                    lastReadySig = ""
+                    hydrationGuardJob?.cancel()
+                    injectExamMode(wv, reveal, hideMeta, lockWeb, loadSeq)
+                    scheduleHydrationGuard(wv, q.id, reveal, hideMeta, lockWeb, loadSeq)
+                }
+                if (!questionLoading && questionReady) wv.alpha = 1f
+                return
+            }
+            // Recover an in-flight or stuck load (e.g. interrupted by pause/resume or Rough Sheet switch).
+            loadedHideMeta = hideMeta
+            loadedQuestionId = q.id
+            val curNorm = MockExamParser.normalizeExamSideUrl(wv.url.orEmpty())
+            val sameLoaded = curNorm != null && isSameQuestionUrl(curNorm, q.url, q.id)
+            val elapsedSinceStart = if (loadStartedAtMs > 0L) SystemClock.elapsedRealtime() - loadStartedAtMs else Long.MAX_VALUE
+            if (sameLoaded && (wv.progress >= 100 || pageFinishedAtMs > 0L)) {
+                if (pageFinishedAtMs == 0L) pageFinishedAtMs = SystemClock.elapsedRealtime()
+                questionLoading = true
+                wv.alpha = 0f
                 injectExamMode(wv, reveal, hideMeta, lockWeb, loadSeq)
                 scheduleHydrationGuard(wv, q.id, reveal, hideMeta, lockWeb, loadSeq)
-                if (!questionLoading && questionReady) wv.alpha = 1f
-            } else if (questionReady) {
-                wv.alpha = 1f
+                startRevealWatchdog(wv, loadSeq, reveal, hideMeta, lockWeb, postFinish = true)
+                return
             }
-            return
+            if (sameLoaded || (questionLoading && elapsedSinceStart < 3_000L && revealJob?.isActive == true)) {
+                if (revealJob?.isActive != true) {
+                    startRevealWatchdog(wv, loadSeq, reveal, hideMeta, lockWeb, postFinish = false)
+                }
+                return
+            }
         }
-        val seq = ++loadSeq
-        if (seq == Int.MAX_VALUE) loadSeq = 1
+        val seq = if (loadSeq >= Int.MAX_VALUE - 1) 1 else loadSeq + 1
+        loadSeq = seq
         loadedUrl = q.url
         loadedReveal = reveal
         loadedHideMeta = hideMeta
         loadedQuestionId = q.id
         isolationRetryCount = 0
+        loadStartedAtMs = SystemClock.elapsedRealtime()
+        pageFinishedAtMs = 0L
+        lastHttpErrorStatus = 0
+        lastIsolationDiagnostic = null
+        lastReadySig = ""
         questionError = null
         questionIsolationFailed = false
         questionNeedsChallenge = false
+        questionDiagnostic = null
         questionLoading = true
         questionReady = false
         revealJob?.cancel()
@@ -1969,6 +2060,7 @@ class MockExamSession(context: Context) {
         // Keep the WebView hidden until single-question isolation succeeds (never flash Q2–Q4 or answers).
         wv.alpha = 0f
         wv.loadUrl(q.url)
+        startRevealWatchdog(wv, seq, reveal, hideMeta, lockWeb, postFinish = false)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1999,11 +2091,8 @@ class MockExamSession(context: Context) {
             cm.setAcceptThirdPartyCookies(wv, false)
         }
         val bridge = MockExamBridge(
-            isTrustedOrigin = {
-                val host = runCatching { URI(wv.url.orEmpty()).host }.getOrNull()
-                ExamSideUrl.isBrowseHost(host)
-            },
-            onReady = { payload -> handleQuestionReady(payload) },
+            isTrustedOrigin = { isTrustedWebViewUrl(wv.url) },
+            onReady = { payload -> handleQuestionReady(payload, fromDirectReturn = false) },
             onHtmlCaptured = { token, html -> handleLoaderPayload(token, html) },
             onSecurity = { kindId, detail -> onWebSecurityEvent(kindId, detail) },
         )
@@ -2018,6 +2107,14 @@ class MockExamSession(context: Context) {
                         loadedUrl = norm
                         return false
                     }
+                    if (norm != null && !request.hasGesture() && isSameQuestionUrl(norm, loadedUrl, loadedQuestionId)) {
+                        loadedUrl = norm
+                        return false
+                    }
+                    val host = runCatching { Uri.parse(url).host }.getOrNull().orEmpty().lowercase(Locale.US)
+                    if (host == "challenges.cloudflare.com" || host.endsWith(".cloudflare.com")) {
+                        markQuestionNeedsChallenge("redirect_cf")
+                    }
                     // During a live mock, keep navigation locked to the active question URL so accidental taps can't browse away.
                     return true
                 }
@@ -2025,46 +2122,66 @@ class MockExamSession(context: Context) {
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                val target = view ?: return
+                if (target !== webView || url == "about:blank") return
                 questionLoading = true
                 questionReady = false
                 questionIsolationFailed = false
                 questionNeedsChallenge = false
+                questionDiagnostic = null
                 isolationRetryCount = 0
+                pageFinishedAtMs = 0L
+                lastHttpErrorStatus = 0
+                lastIsolationDiagnostic = null
+                lastReadySig = ""
                 isolationRetryJob?.cancel()
                 hydrationGuardJob?.cancel()
-                view?.alpha = 0f
+                target.alpha = 0f
+                startRevealWatchdog(target, loadSeq, loadedReveal, loadedHideMeta, !loadedReveal, postFinish = false)
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                val target = view ?: return
+                if (target !== webView || questionReady || questionError != null) return
+                if (url.isNullOrBlank() || url == "about:blank" || !isTrustedWebViewUrl(url)) return
+                applyInvertCss(target, nightInvert, webTint)
+                injectExamMode(target, loadedReveal, loadedHideMeta, !loadedReveal, loadSeq)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val target = view ?: return
+                if (target !== webView || questionError != null || url.isNullOrBlank() || url == "about:blank") return
+                if (!isTrustedWebViewUrl(url)) {
+                    val host = runCatching { Uri.parse(url).host }.getOrNull().orEmpty().lowercase(Locale.US)
+                    if (host == "challenges.cloudflare.com" || host.endsWith(".cloudflare.com")) {
+                        markQuestionNeedsChallenge("finish_cf")
+                    }
+                    return
+                }
                 val seq = loadSeq
                 val reveal = loadedReveal
                 val hideMeta = loadedHideMeta
                 val lockWeb = !reveal
                 val qId = loadedQuestionId
+                pageFinishedAtMs = SystemClock.elapsedRealtime()
                 applyInvertCss(target, nightInvert, webTint)
                 injectExamMode(target, reveal, hideMeta, lockWeb, seq)
                 scheduleHydrationGuard(target, qId, reveal, hideMeta, lockWeb, seq)
-                revealJob?.cancel()
-                revealJob = scope.launch {
-                    delay(REVEAL_FALLBACK_DELAY_MS)
-                    if (seq != loadSeq || webView !== target) return@launch
-                    if (!questionReady && questionError == null && !questionNeedsChallenge && !questionIsolationFailed) {
-                        injectExamMode(target, reveal, hideMeta, lockWeb, seq)
-                    }
-                    delay(REVEAL_HARD_TIMEOUT_MS)
-                    if (seq != loadSeq || webView !== target) return@launch
-                    if (!questionReady && questionError == null && !questionNeedsChallenge) {
-                        // Never unhide an unisolated multi-question document during a mock test.
-                        questionLoading = false
-                        questionIsolationFailed = true
-                        target.alpha = 0f
-                    }
+                startRevealWatchdog(target, seq, reveal, hideMeta, lockWeb, postFinish = true)
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                if (view === webView && request?.isForMainFrame == true && errorResponse != null) {
+                    lastHttpErrorStatus = errorResponse.statusCode
                 }
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                if (request?.isForMainFrame == true) {
+                if (view === webView && request?.isForMainFrame == true) {
                     revealJob?.cancel()
                     isolationRetryJob?.cancel()
                     hydrationGuardJob?.cancel()
@@ -2072,7 +2189,9 @@ class MockExamSession(context: Context) {
                     questionReady = false
                     questionIsolationFailed = false
                     questionNeedsChallenge = false
+                    questionDiagnostic = null
                     questionError = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: ""
+                    view?.alpha = 0f
                 }
             }
 
@@ -2087,6 +2206,9 @@ class MockExamSession(context: Context) {
                     questionReady = false
                     questionIsolationFailed = false
                     questionNeedsChallenge = false
+                    questionDiagnostic = null
+                    lastReadySig = ""
+                    pageFinishedAtMs = 0L
                     loadedUrl = ""
                     questionError = appContext.getString(R.string.webview_crashed)
                     (view?.parent as? ViewGroup)?.removeView(view)
@@ -2101,57 +2223,160 @@ class MockExamSession(context: Context) {
         return wv
     }
 
-    private fun handleQuestionReady(payloadJson: String) {
+    private fun startRevealWatchdog(
+        target: WebView,
+        seq: Int,
+        reveal: Boolean,
+        hideMeta: Boolean,
+        lockWeb: Boolean,
+        postFinish: Boolean,
+    ) {
+        revealJob?.cancel()
+        revealJob = scope.launch {
+            val started = SystemClock.elapsedRealtime()
+            val deadline = if (postFinish) REVEAL_HARD_TIMEOUT_MS else REVEAL_PRE_FINISH_TIMEOUT_MS
+            val schedule = if (postFinish) {
+                longArrayOf(1_200L, 2_800L, 5_500L, 9_000L, REVEAL_HARD_TIMEOUT_MS)
+            } else {
+                longArrayOf(1_200L, 2_400L, 4_000L, 6_000L, 8_500L, 11_500L, 15_000L, 18_500L, REVEAL_PRE_FINISH_TIMEOUT_MS)
+            }
+            for (checkpoint in schedule) {
+                val wait = (started + checkpoint) - SystemClock.elapsedRealtime()
+                if (wait > 0L) delay(wait)
+                if (seq != loadSeq || webView !== target) return@launch
+                if (questionReady || questionError != null || questionNeedsChallenge || questionIsolationFailed) return@launch
+                if (checkpoint < deadline) {
+                    if (target.isAttachedToWindow && isTrustedWebViewUrl(target.url)) {
+                        applyInvertCss(target, nightInvert, webTint)
+                        injectExamMode(target, reveal, hideMeta, lockWeb, seq)
+                    }
+                } else {
+                    if (!target.isAttachedToWindow) return@launch
+                    val fallback = if (postFinish) "timeout_${REVEAL_HARD_TIMEOUT_MS / 1000}s" else "timeout_pre_finish"
+                    val base = lastIsolationDiagnostic ?: fallback
+                    val diag = if (lastHttpErrorStatus > 0 && "http=" !in base) "$base http=$lastHttpErrorStatus" else base
+                    failQuestionIsolation(diag)
+                }
+            }
+        }
+    }
+
+    private fun markQuestionNeedsChallenge(reason: String = "cf_challenge") {
+        revealJob?.cancel()
+        isolationRetryJob?.cancel()
+        hydrationGuardJob?.cancel()
+        questionLoading = false
+        questionReady = false
+        questionIsolationFailed = false
+        questionNeedsChallenge = true
+        questionDiagnostic = null
+        webView?.alpha = 0f
+        Log.w(LOG_TAG, "Question requires ExamSIDE verification (seq=$loadSeq, reason=$reason)")
+    }
+
+    private fun failQuestionIsolation(diag: String) {
+        if (lastHttpErrorStatus == 403 || lastHttpErrorStatus == 503) {
+            markQuestionNeedsChallenge("http_$lastHttpErrorStatus")
+            return
+        }
+        revealJob?.cancel()
+        isolationRetryJob?.cancel()
+        hydrationGuardJob?.cancel()
+        questionLoading = false
+        questionReady = false
+        questionNeedsChallenge = false
+        webView?.alpha = 0f
+        if (lastHttpErrorStatus == 404 || lastHttpErrorStatus == 410 || lastHttpErrorStatus == 429 || lastHttpErrorStatus in 500..599) {
+            questionIsolationFailed = false
+            questionDiagnostic = null
+            questionError = "HTTP $lastHttpErrorStatus"
+            Log.w(LOG_TAG, "Question load HTTP error (seq=$loadSeq, status=$lastHttpErrorStatus, diag=$diag)")
+            return
+        }
+        questionIsolationFailed = true
+        questionDiagnostic = diag.take(120)
+        Log.w(LOG_TAG, "Question isolation failed (seq=$loadSeq): $diag")
+    }
+
+    private fun formatIsolationDiagnostic(reason: String, qCount: Int, visLen: Int, tier: Int, httpStatus: Int): String {
+        val parts = ArrayList<String>(5)
+        parts.add(reason.ifBlank { "unknown" })
+        parts.add("q=$qCount")
+        if (visLen >= 0) parts.add("len=$visLen")
+        if (tier > 0) parts.add("t=$tier")
+        if (httpStatus > 0) parts.add("http=$httpStatus")
+        return parts.joinToString(" ")
+    }
+
+    private fun handleQuestionReady(payloadJson: String, fromDirectReturn: Boolean = false) {
         val parsed = runCatching { JSONObject(payloadJson) }.getOrNull() ?: return
         val seq = parsed.optInt("seq", loadSeq)
         if (seq != loadSeq) return
 
+        val reason = parsed.optString("reason")
+        val qCount = parsed.optInt("qCount", parsed.optInt("visibleMarkers", 0))
+        val visLen = parsed.optInt("visLen", -1)
+        val tier = parsed.optInt("tier", 0)
         val challenge = parsed.optBoolean("challenge", false)
         if (challenge) {
-            revealJob?.cancel()
-            isolationRetryJob?.cancel()
-            hydrationGuardJob?.cancel()
-            questionLoading = false
-            questionReady = false
-            questionIsolationFailed = false
-            questionNeedsChallenge = true
-            webView?.alpha = 0f
+            markQuestionNeedsChallenge(reason.ifBlank { "cf_dom" })
             return
         }
 
         val isolated = parsed.optBoolean("isolated", false)
         if (!isolated) {
+            if (questionReady || questionError != null || questionNeedsChallenge || questionIsolationFailed) return
+            val pending = parsed.optBoolean("pending", false)
+            val diag = formatIsolationDiagnostic(reason, qCount, visLen, tier, lastHttpErrorStatus)
+            lastIsolationDiagnostic = diag
             val wv = webView ?: return
-            if (isolationRetryCount < MAX_ISOLATION_RETRIES) {
+            val finished = pageFinishedAtMs > 0L
+            val sinceFinish = if (finished) SystemClock.elapsedRealtime() - pageFinishedAtMs else 0L
+            if (finished && sinceFinish >= REVEAL_HARD_TIMEOUT_MS) {
+                failQuestionIsolation(diag)
+                return
+            }
+            if (finished && !pending && sinceFinish >= MIN_ISOLATION_FAIL_MS && isolationRetryCount >= 3) {
+                failQuestionIsolation(diag)
+                return
+            }
+            // Coalesce retries so simultaneous hydration/bridge/direct-return callbacks never burn the retry budget.
+            if (isolationRetryJob?.isActive != true && isolationRetryCount < MAX_ISOLATION_RETRIES) {
                 isolationRetryCount++
                 val attemptSeq = loadSeq
-                val waitMs = 550L * isolationRetryCount
+                val waitMs = minOf(400L + isolationRetryCount * 250L, 2_000L)
                 val reveal = loadedReveal
                 val hideMeta = loadedHideMeta
-                isolationRetryJob?.cancel()
                 isolationRetryJob = scope.launch {
                     delay(waitMs)
-                    if (attemptSeq == loadSeq && webView === wv && !questionReady && questionError == null && !questionNeedsChallenge) {
+                    if (attemptSeq == loadSeq && webView === wv && wv.isAttachedToWindow &&
+                        !questionReady && questionError == null && !questionNeedsChallenge && !questionIsolationFailed
+                    ) {
                         injectExamMode(wv, reveal, hideMeta, !reveal, attemptSeq)
                     }
                 }
-            } else {
-                revealJob?.cancel()
-                questionLoading = false
-                questionReady = false
-                questionIsolationFailed = true
-                wv.alpha = 0f
+            } else if (finished && !pending && isolationRetryCount >= MAX_ISOLATION_RETRIES && isolationRetryJob?.isActive != true && sinceFinish >= MIN_ISOLATION_FAIL_MS) {
+                failQuestionIsolation(diag)
             }
             return
         }
 
+        val badge = parsed.optString("badge")
+        val answerText = parsed.optString("answer")
+        val explanationText = parsed.optString("explanation")
+        val readySig = "$seq|${if (loadedReveal) 1 else 0}|${if (loadedHideMeta) 1 else 0}|$badge|${answerText.length}|${explanationText.length}|${parsed.optJSONArray("options")?.toString().orEmpty()}"
+        if (questionReady && readySig == lastReadySig) {
+            webView?.alpha = 1f
+            return
+        }
+        lastReadySig = readySig
+
         revealJob?.cancel()
         isolationRetryJob?.cancel()
+        questionDiagnostic = null
+        lastIsolationDiagnostic = null
         val a = currentAttempt
         if (a != null) {
-            val badge = parsed.optString("badge")
-            val answerText = parsed.optString("answer")
-            val explanationText = parsed.optString("explanation")
             val domOpts = ArrayList<String>()
             parsed.optJSONArray("options")?.let { arr ->
                 for (i in 0 until arr.length()) domOpts.add(arr.optString(i))
@@ -2205,6 +2430,9 @@ class MockExamSession(context: Context) {
         questionNeedsChallenge = false
         questionLoading = false
         questionReady = true
+        if (!wasReady && tier == 3) {
+            Log.w(LOG_TAG, "Isolated question via anchorless fallback (seq=$seq, reason=$reason, len=$visLen, direct=$fromDirectReturn)")
+        }
         if (!wasReady && !loadedReveal) {
             questionShownAtMs = System.currentTimeMillis()
         }
@@ -2227,7 +2455,9 @@ class MockExamSession(context: Context) {
         hydrationGuardJob = scope.launch {
             for (d in delays) {
                 delay(d)
-                if (seq != loadSeq || webView !== wv || loadedQuestionId != questionId || questionError != null || questionNeedsChallenge) {
+                if (seq != loadSeq || webView !== wv || !wv.isAttachedToWindow ||
+                    loadedQuestionId != questionId || questionError != null || questionNeedsChallenge
+                ) {
                     break
                 }
                 injectExamMode(wv, reveal, hideMeta, lockInput, seq)
@@ -2237,7 +2467,17 @@ class MockExamSession(context: Context) {
 
     private fun injectExamMode(wv: WebView, revealSolution: Boolean, hideMeta: Boolean, lockInput: Boolean, seq: Int) {
         val script = "($EXAM_MODE_JS)(${if (revealSolution) "true" else "false"}, ${if (hideMeta) "true" else "false"}, ${if (lockInput) "true" else "false"}, $seq);"
-        wv.evaluateJavascript(script, null)
+        runCatching {
+            wv.evaluateJavascript(script) { raw ->
+                if (seq != loadSeq || webView !== wv) return@evaluateJavascript
+                val decoded = decodeJsString(raw) ?: return@evaluateJavascript
+                if (decoded.length <= MAX_BRIDGE_PAYLOAD_CHARS && isTrustedWebViewUrl(wv.url)) {
+                    handleQuestionReady(decoded, fromDirectReturn = true)
+                }
+            }
+        }.onFailure { err ->
+            Log.w(LOG_TAG, "evaluateJavascript failed (seq=$seq)", err)
+        }
     }
 
     private fun applyInvertCss(wv: WebView, enabled: Boolean, tint: MockWebTint) {
@@ -2582,14 +2822,14 @@ function(reveal, hideMeta, lockInput, seq) {
       styleEl.id = styleId;
       styleEl.textContent = [
         'html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; overflow-x: hidden !important; }',
-        'html.nitepad-exam-pending body { visibility: hidden !important; opacity: 0 !important; }',
+        'html.nitepad-exam-pending body { opacity: 0 !important; pointer-events: none !important; }',
         '.nitepad-mock-hidden, [data-np-hide="1"] { display: none !important; visibility: hidden !important; height: 0 !important; max-height: 0 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; border: 0 !important; }',
         'html.nitepad-exam-locked .nitepad-exam-spoiler, html.nitepad-exam-locked [data-np-spoiler="1"] { display: none !important; visibility: hidden !important; }',
         'html.nitepad-exam-locked, html.nitepad-exam-locked * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }',
-        'html.nitepad-exam-locked .nitepad-exam-nolick { pointer-events: none !important; }',
+        'html.nitepad-exam-locked .nitepad-exam-nolick, html.nitepad-exam-locked .nitepad-mock-card a { pointer-events: none !important; }',
         'html.nitepad-exam-revealed .nitepad-exam-solution { display: block !important; visibility: visible !important; opacity: 1 !important; max-height: none !important; height: auto !important; overflow: visible !important; }',
         'html.nitepad-exam-revealed .nitepad-exam-stale, html.nitepad-exam-revealed [data-np-stale="1"] { display: none !important; }',
-        'header, nav, footer, aside { display: none !important; }',
+        'nav, aside, body > header, body > footer { display: none !important; }',
         '.nitepad-mock-card { max-width: 100% !important; width: 100% !important; margin: 0 !important; padding: 14px 16px 24px 16px !important; box-shadow: none !important; border: none !important; }',
         '.nitepad-mock-card img { max-width: 100% !important; height: auto !important; -webkit-user-drag: none !important; }',
         '.nitepad-mock-card table { max-width: 100% !important; overflow-x: auto !important; display: block !important; }'
@@ -2609,6 +2849,7 @@ function(reveal, hideMeta, lockInput, seq) {
       lastSecAt: prevCfg ? prevCfg.lastSecAt : 0
     };
     window.__npMockCfg = cfg;
+    var gcs = (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') ? window.getComputedStyle : null;
 
     function reportSec(kind, detail) {
       var now = Date.now ? Date.now() : 0;
@@ -2632,17 +2873,13 @@ function(reveal, hideMeta, lockInput, seq) {
         return false;
       };
       var evNames = ['copy', 'cut', 'contextmenu', 'dragstart', 'selectstart', 'beforecopy'];
-      for (var ei = 0; ei < evNames.length; ei++) {
-        document.addEventListener(evNames[ei], blockEv, true);
-      }
+      for (var ei = 0; ei < evNames.length; ei++) document.addEventListener(evNames[ei], blockEv, true);
       document.addEventListener('keydown', function(e) {
         var c = window.__npMockCfg;
         if (!c || !c.lockInput) return;
         var k = (e.key || '').toLowerCase();
         var mod = !!(e.ctrlKey || e.metaKey);
-        var blocked = (k === 'f12' || k === 'printscreen') ||
-          (mod && (k === 'c' || k === 'x' || k === 'a' || k === 'v' || k === 's' || k === 'p' || k === 'u' || k === 'f' || k === 'i' || k === 'j'));
-        if (blocked) {
+        if (k === 'f12' || k === 'printscreen' || (mod && 'cxavspufij'.indexOf(k) >= 0 && k.length === 1)) {
           if (e.preventDefault) e.preventDefault();
           if (e.stopPropagation) e.stopPropagation();
           reportSec('blocked_shortcut', 'web:' + k);
@@ -2651,59 +2888,101 @@ function(reveal, hideMeta, lockInput, seq) {
       }, true);
     }
 
-    var MARK_TAIL = '(?:\\s*[\\(\\[]?\\s*[+\\uFF0B]\\s*\\d+(?:\\s*[-\\u2212\\u2013\\u2014,]\\s*\\d+)?\\s*[\\)\\]]?)?';
-    var BADGE_CORE = '(?:MCQ\\s*\\((?:Single|More than One|Multiple|One or More)[^)]*\\)' +
-      '|Single\\s+Correct(?:\\s+MCQ|\\s+Answer)?' +
-      '|Multiple\\s+Correct(?:\\s+MCQ|\\s+Answer)?' +
-      '|One\\s+or\\s+More\\s+Correct(?:\\s+MCQ|\\s+Answer)?' +
-      '|Numerical(?:\\s+(?:Value|Type|Answer))?' +
-      '|Integer(?:\\s+(?:Value|Type|Answer))?' +
-      '|Match(?:ing)?\\s+(?:the\\s+)?(?:List|Column|Matrix)s?(?:\\s+MCQ|\\s+Type)?' +
-      '|Matrix\\s+Match' +
-      '|Paragraph(?:\\s+(?:Based|Type))?' +
-      '|Comprehension(?:\\s+Type)?' +
+    var SEP_OPT = '\\s*[\\u2022\\u00B7|\\-:;,\\/]?\\s*';
+    var MARK_CHAIN = '[+\\uFF0B]\\s*\\d+(?:\\s*(?:\\/|\\||,|[-\\u2212\\u2013\\u2014+\\uFF0B])\\s*[-\\u2212\\u2013\\u2014+\\uFF0B]?\\s*\\d+)*(?:\\s*marks?)?';
+    var MARK_WRAP = '[\\(\\[]?\\s*' + MARK_CHAIN + '\\s*[\\)\\]]?';
+    var DIFF_WORD = '[\\(\\[]?\\s*(?:Easy|Medium|Moderate|Hard|Tough|PYQ|Bonus|Dropped)\\s*[\\)\\]]?';
+    var TRAIL_MOD = '(?:' + SEP_OPT + '(?:' + MARK_WRAP + '|' + DIFF_WORD + ')){0,3}';
+    var LEAD_NUM = '(?:(?:Q\\.?\\s*|#)?\\d{1,3}[\\.\\):\\-]?\\s+)?';
+    var LEAD_MARK = '(?:' + MARK_WRAP + SEP_OPT + ')?';
+    var BADGE_CORE = '(?:MCQ\\s*\\((?:Single|More\\s+than\\s+One|Multiple|One\\s+or\\s+More|Multi)[^)]*\\)' +
+      '|Single\\s+(?:Correct|Choice)(?:\\s+(?:MCQ|Answer|Question|Type|Choice))?' +
+      '|(?:Multiple|Multi|One\\s+or\\s+More)\\s+(?:Correct|Choice)(?:\\s+(?:MCQ|Answer|Question|Type|Choice))?' +
+      '|Numeric(?:al)?(?:\\s+(?:Value|Type|Answer))?' +
+      '|(?:Single\\s+Digit\\s+)?Integer(?:\\s+(?:Value|Type|Answer))?' +
+      '|Decimal(?:\\s+(?:Value|Type|Answer))?' +
+      '|Match(?:ing)?\\s+(?:the\\s+)?(?:List|Column|Matrix)s?(?:\\s+(?:MCQ|Type))?' +
+      '|Matrix\\s+Match(?:\\s+Type)?' +
+      '|(?:Linked\\s+)?(?:Paragraph|Comprehension|Passage)(?:\\s+(?:Based|Type))?' +
       '|Assertion[\\s\\-&]+Reason(?:ing)?' +
-      '|Fill\\s+in\\s+the\\s+Blank(?:s)?' +
-      '|Subjective)';
-    var strictBadgeRe = new RegExp('^' + BADGE_CORE + MARK_TAIL + '$', 'i');
+      '|Statement(?:\\s+(?:Based|Type|I|II|1|2))(?:\\s*(?:&|and)\\s*(?:II|2))?' +
+      '|Fill\\s+in\\s+the\\s+Blank(?:s)?|Subjective(?:\\s+(?:Type|Question))?|True\\s*(?:\\/|or)\\s*False)';
+    var strictBadgeRe = new RegExp('^' + LEAD_NUM + LEAD_MARK + BADGE_CORE + TRAIL_MOD + '$', 'i');
+    var inlineBadgeRe = new RegExp('(' + BADGE_CORE + TRAIL_MOD + ')', 'i');
     var hasMarkRe = /[+\uFF0B]\s*\d+/;
-    var badgeExcludeTailRe = /(?:questions?|per\s+paper|series|subjects?|chapter\s+test|mock\s+test)$/i;
-    var metaAnchorRe = /^(?:JEE\s+(?:Main|Advanced)|IIT[\s\-]+JEE|AIEEE)\s+(?:19|20)\d{2}(?:\s|$|\(|\-|:)/i;
-    var metaExcludeRe = /(?:Test\s+Series|Ultimate\s+Online|ExamGOAL|Syllabus|subjects|Mock\s+Test|Plans\s+start|Access\s+valid|questions\s+per\s+paper)/i;
+    var badgeExcludeTailRe = /(?:questions|per\s+paper|series|subjects?|chapter\s+test|mock\s+test|problems?|solutions?|archive)$/i;
+    var EXAM_NAME = '(?:JEE\\s*(?:\\(\\s*(?:Main|Advanced)\\s*\\)|(?:Main|Advanced))|IIT[\\s\\-]+JEE|AIEEE)';
+    var metaAnchorRe = new RegExp(
+      '^(?:(?:Asked\\s+in|From)\\s+|' + LEAD_NUM + ')(?:' +
+        EXAM_NAME + '(?:\\s*[\\-\\u2013\\u2014\\u2022\\u00B7|:]?\\s*(?:\\d{1,2}(?:st|nd|rd|th)?\\s+[A-Za-z]{3,9}\\s+)?)?(?:19|20)\\d{2}(?:\\s|$|\\(|\\-|\\u2013|:|,|\\u2022|\\u00B7|\\|)' +
+        '|(?:19|20)\\d{2}\\s+' + EXAM_NAME + '(?:\\s|$|\\(|\\-|\\u2013|:|,))',
+      'i'
+    );
+    var metaExcludeRe = /(?:Test\s+Series|Ultimate\s+Online|ExamGOAL|Syllabus|subjects|Mock\s+Test|Plans\s+start|Access\s+valid|questions\s+per\s+paper|Chapter[\s\-]?wise|Previous\s+Year|PYQs?\s+with\s+Solutions|Free\s+chapter\s+test|Rank\s+Booster|Crash\s+Course)/i;
     var promoRe = /(?:Ultimate\s+Online\s+Test\s+Series|Transform\s+Your\s+JEE|Plans\s+start\s+at|Start\s+free\s+trial|Free\s+chapter\s+test|Test\s+yourself\s+on|Access\s+valid\s+till|Predictive\s+Percentile)/i;
     var stopHeadingRe = /^(?:Free\s+chapter\s+test|Test\s+yourself\s+on|Start\s+a\s+\d+-question\s+test|Similar\s+questions|Related\s+questions|More\s+questions|Recommended(?:\s+questions)?|Questions\s+Asked\s+from|Previous\s+Question|Next\s+Question|JEE\s+(?:Main|Advanced)\s+subjects|Browse\s+every\s+chapter|.+?\s+by\s+paper|(?:MCQ|Numerical|Integer|Match).*questions\s+per\s+paper)$/i;
     var expandBtnRe = /^(?:show|view|see|reveal|check|open)\s+(?:the\s+)?(?:answer|solution|explanation)(?:\s*(?:&|and)\s*(?:solution|explanation))?$/i;
-    var structuralSkipTags = { SCRIPT: 1, STYLE: 1, LINK: 1, NOSCRIPT: 1, TEMPLATE: 1, META: 1 };
+    var structuralSkip = { SCRIPT: 1, STYLE: 1, LINK: 1, NOSCRIPT: 1, TEMPLATE: 1, META: 1 };
+    var textSkip = { SCRIPT: 1, STYLE: 1, LINK: 1, NOSCRIPT: 1, TEMPLATE: 1, META: 1, SVG: 1 };
+    var MEDIA_SEL = 'img, table, .katex, math, canvas, button, input, textarea, [role="radio"], [role="checkbox"], h2, h3';
+    var VIS_MEDIA_SEL = 'img, table, .katex, math, canvas';
+    var OPT_SEL = 'button, label, li, [role="radio"], [role="checkbox"], [data-option], [data-correct], [data-is-correct]';
+    var CRUMB_SEL = '[aria-label*="breadcrumb"], [aria-label*="Breadcrumb"], .breadcrumb, .breadcrumbs';
+
+    function rawCleanText(n) {
+      if (!n) return '';
+      if (n.nodeType === 3) return String(n.data !== undefined ? n.data : (n.textContent || ''));
+      if (n.nodeType !== 1 || textSkip[n.tagName]) return '';
+      var kids = n.childNodes, out = '';
+      for (var i = 0; kids && i < kids.length; i++) out += rawCleanText(kids[i]);
+      return out;
+    }
 
     function normText(el) {
       if (!el) return '';
-      var raw = el.textContent;
-      if (raw === undefined || raw === null) raw = el.innerText || '';
+      var raw = (el.querySelector && el.querySelector('script, style, noscript, template, svg'))
+        ? rawCleanText(el)
+        : (el.textContent !== undefined && el.textContent !== null ? el.textContent : '');
       return String(raw).replace(/\s+/g, ' ').trim();
     }
 
     function isHidden(el) {
-      var cur = el;
-      while (cur && cur !== root) {
-        if (cur.getAttribute && cur.getAttribute('data-np-hide') === '1') return true;
-        if (cur.classList && cur.classList.contains('nitepad-mock-hidden')) return true;
-        cur = cur.parentElement;
+      for (var cur = el; cur && cur !== root; cur = cur.parentElement) {
+        if ((cur.getAttribute && cur.getAttribute('data-np-hide') === '1') || (cur.classList && cur.classList.contains('nitepad-mock-hidden'))) return true;
+      }
+      return false;
+    }
+
+    function isSelfDisplayNone(el) {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.getAttribute && el.getAttribute('hidden') !== null) return true;
+      if (el.style && el.style.display === 'none') return true;
+      if (gcs) {
+        try { var cs = gcs(el); if (cs && cs.display === 'none') return true; } catch (e) {}
+      } else if (el.classList && el.classList.contains('hidden')) {
+        if (!/(?:^|\s)(?:sm|md|lg|xl|2xl):(?:block|flex|inline|grid|table)/.test(el.className || '')) return true;
+      }
+      return false;
+    }
+
+    function isCssDisplayNone(el) {
+      for (var cur = el; cur && cur !== document.body && cur !== root; cur = cur.parentElement) {
+        if (isSelfDisplayNone(cur)) return true;
       }
       return false;
     }
 
     function hideNode(el) {
-      if (!el || el === document.body || el === root) return;
-      if (structuralSkipTags[el.tagName]) return;
+      if (!el || el === document.body || el === root || structuralSkip[el.tagName]) return;
       if (el.classList) el.classList.add('nitepad-mock-hidden');
       if (el.setAttribute) el.setAttribute('data-np-hide', '1');
     }
 
     function clearMarks() {
-      var clsList = ['nitepad-mock-hidden', 'nitepad-exam-spoiler', 'nitepad-exam-solution', 'nitepad-exam-stale', 'nitepad-exam-nolick', 'nitepad-mock-card'];
-      for (var ci = 0; ci < clsList.length; ci++) {
-        var nodes = document.querySelectorAll('.' + clsList[ci]);
-        for (var ni = 0; ni < nodes.length; ni++) nodes[ni].classList.remove(clsList[ci]);
+      var cls = ['nitepad-mock-hidden', 'nitepad-exam-spoiler', 'nitepad-exam-solution', 'nitepad-exam-stale', 'nitepad-exam-nolick', 'nitepad-mock-card'];
+      for (var ci = 0; ci < cls.length; ci++) {
+        var ns = document.querySelectorAll('.' + cls[ci]);
+        for (var ni = 0; ni < ns.length; ni++) ns[ni].classList.remove(cls[ci]);
       }
       var attrs = ['data-np-hide', 'data-np-spoiler', 'data-np-stale'];
       for (var ai = 0; ai < attrs.length; ai++) {
@@ -2712,33 +2991,46 @@ function(reveal, hideMeta, lockInput, seq) {
       }
     }
 
-    function isChallengePage() {
+    function detectChallengeReason() {
       var ttl = (document.title || '').toLowerCase();
-      if (ttl.indexOf('just a moment') >= 0 || ttl.indexOf('attention required') >= 0 || ttl.indexOf('checking your browser') >= 0) return true;
-      if (document.getElementById('cf-browser-verification')) return true;
-      if (document.querySelector('iframe[src*="challenges.cloudflare.com"], .cf-turnstile')) return true;
-      return false;
+      if (ttl.indexOf('just a moment') >= 0 || ttl.indexOf('attention required') >= 0 || ttl.indexOf('checking your browser') >= 0) return 'cf_title';
+      if (document.getElementById('cf-browser-verification')) return 'cf_dom';
+      if (document.querySelector('iframe[src*="challenges.cloudflare.com"], .cf-turnstile')) return 'cf_turnstile';
+      return '';
     }
 
-    function isInsideIgnoredChrome(el) {
-      if (!el || !el.closest) return false;
-      return !!el.closest('header, nav, footer, aside, script, style, noscript, svg, .katex, math, [data-np-promo="1"]');
-    }
-
-    function isBefore(a, b) {
-      if (!a || !b || a === b) return false;
-      if (a.compareDocumentPosition) {
-        return (a.compareDocumentPosition(b) & 4) !== 0;
+    function isSiteChromeTag(n) {
+      if (!n || !n.tagName) return false;
+      var tg = n.tagName;
+      if (tg === 'NAV' || tg === 'ASIDE') return true;
+      if (tg === 'HEADER' || tg === 'FOOTER') {
+        var role = n.getAttribute ? (n.getAttribute('role') || '').toLowerCase() : '';
+        if (role === 'banner' || role === 'contentinfo') return true;
+        if (n.closest && n.closest('article')) return false;
+        var p = n.parentElement;
+        if (p === document.body || (p && (p.id === '__next' || p.id === 'root' || p.id === 'app'))) return true;
+        if (n.querySelector && n.querySelector('nav, a[href="/"]')) return true;
       }
       return false;
     }
 
+    function isInsideIgnoredChrome(el) {
+      if (!el) return false;
+      if (el.closest && el.closest('nav, aside, script, style, noscript, svg, template, .katex, math, code, pre, [data-np-promo="1"]')) return true;
+      for (var cur = el; cur && cur !== document.body && cur !== root; cur = cur.parentElement) {
+        if (isSiteChromeTag(cur)) return true;
+      }
+      return false;
+    }
+
+    function isBefore(a, b) {
+      return !!(a && b && a !== b && a.compareDocumentPosition && (a.compareDocumentPosition(b) & 4) !== 0);
+    }
+
     function findLCA(a, b) {
       if (!a || !b) return document.body;
-      var cur = a;
-      while (cur && cur !== root) {
+      for (var cur = a; cur && cur !== root; cur = cur.parentElement) {
         if (cur === b || (cur.contains && cur.contains(b))) return cur;
-        cur = cur.parentElement;
       }
       return document.body;
     }
@@ -2746,59 +3038,33 @@ function(reveal, hideMeta, lockInput, seq) {
     function directChildContaining(parent, node) {
       if (!parent || !node) return null;
       var cur = node;
-      while (cur && cur.parentElement && cur.parentElement !== parent) {
-        cur = cur.parentElement;
-      }
+      while (cur && cur.parentElement && cur.parentElement !== parent) cur = cur.parentElement;
       return (cur && cur.parentElement === parent) ? cur : null;
     }
 
     function childIndex(parent, child) {
       var kids = parent.children;
-      for (var i = 0; i < kids.length; i++) {
-        if (kids[i] === child) return i;
-      }
+      for (var i = 0; i < kids.length; i++) if (kids[i] === child) return i;
       return -1;
     }
 
     function hideAncestorsSiblings(el) {
-      var walk = el;
-      while (walk && walk !== document.body && walk.parentElement) {
-        var parent = walk.parentElement;
-        var kids = parent.children;
-        for (var k = 0; k < kids.length; k++) {
-          if (kids[k] !== walk) hideNode(kids[k]);
-        }
-        if (parent.style) {
-          parent.style.margin = '0';
-          parent.style.padding = '0';
-          parent.style.maxWidth = '100%';
-        }
-        walk = parent;
+      for (var w = el; w && w !== document.body && w.parentElement; w = w.parentElement) {
+        var p = w.parentElement, kids = p.children;
+        for (var k = 0; k < kids.length; k++) if (kids[k] !== w) hideNode(kids[k]);
+        if (p.style) { p.style.margin = '0'; p.style.padding = '0'; p.style.maxWidth = '100%'; }
       }
     }
 
-    function hasBodyBeyond(container, hdr) {
-      if (!container || !hdr) return false;
-      var extra = normText(container).length - normText(hdr).length;
-      if (extra >= 20) return true;
-      var mediaSel = 'img, table, .katex, button, input, textarea, [role="radio"], [role="checkbox"], h2, h3';
-      var mc = container.querySelectorAll ? container.querySelectorAll(mediaSel).length : 0;
-      var hc = hdr.querySelectorAll ? hdr.querySelectorAll(mediaSel).length : 0;
-      return mc > hc;
-    }
-
-    function containsPromoOrHeading(el, excludeEl) {
-      if (!el || (excludeEl && el.contains && el.contains(excludeEl))) return false;
-      if (el.tagName === 'H1') return true;
-      if (el.querySelector && el.querySelector('h1, a[href*="room.examgoal.com"], a[href*="promotion_banner"], a[href*="/test?"]')) return true;
-      var t = normText(el);
-      return t.length > 0 && t.length < 1800 && promoRe.test(t);
-    }
-
     function normPath(href) {
-      if (!href) return '';
-      var s = String(href).replace(/^https?:\/\/[^\/]+/i, '').split('#')[0].split('?')[0].replace(/\/+$/, '');
-      return s.toLowerCase();
+      return href ? String(href).replace(/^https?:\/\/[^\/]+/i, '').split('#')[0].split('?')[0].replace(/\/+$/, '').toLowerCase() : '';
+    }
+
+    function slugQuestionId(pathStr) {
+      if (!pathStr) return '';
+      var parts = (pathStr.split('/').pop() || '').split('-');
+      var tail = parts.length ? parts[parts.length - 1] : '';
+      return (tail.length >= 10 && /^[a-z0-9]+$/i.test(tail)) ? tail.toLowerCase() : '';
     }
 
     function hasAnswerHeading(el) {
@@ -2811,43 +3077,179 @@ function(reveal, hideMeta, lockInput, seq) {
       return false;
     }
 
-    function isInsidePromoBox(el) {
-      if (promoRe.test(normText(el))) return true;
-      var cur = el.parentElement;
-      while (cur && cur !== document.body && cur.tagName !== 'MAIN' && cur.tagName !== 'ARTICLE') {
-        var t = normText(cur);
-        if (t.length >= 420) break;
-        if (hasAnswerHeading(cur)) break;
-        if (cur.querySelector && cur.querySelector('h1, [data-option], [role="radio"], [role="checkbox"], table')) break;
-        var hasPromoLink = !!(cur.querySelector && cur.querySelector('a[href*="room.examgoal.com"], a[href*="promotion_banner"]'));
-        var kidsLen = cur.children ? cur.children.length : 0;
-        if (hasPromoLink && kidsLen <= 6) return true;
-        if (kidsLen <= 5 && promoRe.test(t)) return true;
-        cur = cur.parentElement;
+    function hasStemContent(node, excludeAnchor) {
+      if (!node || hasAnswerHeading(node)) return !!node;
+      if (node.querySelector && node.querySelector('img, table, .katex, math, canvas, [data-option], [role="radio"], [role="checkbox"], article')) return true;
+      if (node.tagName === 'P') {
+        if (excludeAnchor) return !(node === excludeAnchor || (node.contains && node.contains(excludeAnchor)));
+        if (normText(node).length > 36) return true;
+      }
+      if (node.querySelectorAll) {
+        var ps = node.querySelectorAll('p');
+        for (var i = 0; i < ps.length; i++) {
+          if (excludeAnchor) {
+            if (ps[i] !== excludeAnchor && (!ps[i].contains || !ps[i].contains(excludeAnchor))) return true;
+          } else if (normText(ps[i]).length > 36) {
+            return true;
+          }
+        }
       }
       return false;
     }
 
-    function emit(obj) {
-      var sig = [
-        obj.isolated ? '1' : '0',
-        obj.challenge ? '1' : '0',
-        obj.pending ? '1' : '0',
-        obj.badge || '',
-        (obj.answer || '').length,
-        (obj.explanation || '').length,
-        (obj.options || []).join(','),
-        obj.visibleMarkers || 0,
-        cfg.reveal ? '1' : '0',
-        cfg.hideMeta ? '1' : '0',
-        cfg.seq
-      ].join('|');
-      if (sig === cfg.lastSig) return;
-      cfg.lastSig = sig;
-      obj.seq = cfg.seq;
-      if (window.NitepadMock && window.NitepadMock.onQuestionReady) {
-        window.NitepadMock.onQuestionReady(JSON.stringify(obj));
+    function hasBodyBeyond(container, hdr) {
+      if (!container || !hdr) return false;
+      if (normText(container).length - normText(hdr).length >= 18) return true;
+      var mc = container.querySelectorAll ? container.querySelectorAll(MEDIA_SEL).length : 0;
+      var hc = hdr.querySelectorAll ? hdr.querySelectorAll(MEDIA_SEL).length : 0;
+      return mc > hc;
+    }
+
+    function containsPromoOrHeading(el, excludeEl) {
+      if (!el || (excludeEl && el.contains && el.contains(excludeEl))) return false;
+      if (el.tagName === 'H1') return true;
+      if (el.querySelector && el.querySelector('h1, a[href*="room.examgoal.com"], a[href*="promotion_banner"], a[href*="/test?"]')) return true;
+      var t = normText(el);
+      return t.length > 0 && t.length < 1800 && promoRe.test(t);
+    }
+
+    function isInsidePromoBox(el) {
+      if (promoRe.test(normText(el))) return true;
+      if (el.closest && el.closest('a[href*="room.examgoal.com"], a[href*="promotion_banner"], a[href*="/test?"]')) return true;
+      for (var cur = el.parentElement; cur && cur !== document.body && cur.tagName !== 'MAIN' && cur.tagName !== 'ARTICLE'; cur = cur.parentElement) {
+        var t = normText(cur);
+        if (t.length >= 380 || hasStemContent(cur, null)) break;
+        if (cur.querySelector && cur.querySelector('h1, [data-option], [role="radio"], [role="checkbox"], table, .katex')) break;
+        var kl = cur.children ? cur.children.length : 0;
+        if (kl <= 5 && cur.querySelector && cur.querySelector('a[href*="room.examgoal.com"], a[href*="promotion_banner"]')) return true;
+        if (kl <= 4 && promoRe.test(t)) return true;
       }
+      return false;
+    }
+
+    function markerNodes(mk) {
+      if (!mk) return [];
+      var arr = [];
+      if (mk.headerEl) arr.push(mk.headerEl);
+      if (mk.metaEl) arr.push(mk.metaEl);
+      if (mk.badgeEl) arr.push(mk.badgeEl);
+      for (var i = 0; mk.extraEls && i < mk.extraEls.length; i++) arr.push(mk.extraEls[i]);
+      return arr;
+    }
+
+    function containsAnyAnchor(box, mk) {
+      if (!box || !box.contains || !mk) return false;
+      var ns = markerNodes(mk);
+      for (var i = 0; i < ns.length; i++) if (box.contains(ns[i])) return true;
+      return false;
+    }
+
+    function isInsideMarker(node, mk) {
+      if (!node || !mk) return false;
+      var ns = markerNodes(mk);
+      for (var i = 0; i < ns.length; i++) if (node === ns[i] || (ns[i].contains && ns[i].contains(node))) return true;
+      return false;
+    }
+
+    function markerHeaderTextLen(mk) {
+      if (!mk) return 0;
+      var best = mk.headerEl ? normText(mk.headerEl).length : 0;
+      if (mk.metaEl && mk.badgeEl && (!mk.headerEl.contains || !mk.headerEl.contains(mk.badgeEl) || !mk.headerEl.contains(mk.metaEl))) {
+        var sum = normText(mk.metaEl).length + normText(mk.badgeEl).length;
+        if (sum > best) best = sum;
+      }
+      return best;
+    }
+
+    function sliceHasBody(lcaRoot, q1Idx, bIdx, mk) {
+      if (!lcaRoot || !lcaRoot.children || q1Idx < 0 || bIdx <= q1Idx) return false;
+      var kids = lcaRoot.children, total = 0, mc = 0;
+      for (var i = q1Idx; i < bIdx && i < kids.length; i++) {
+        var kn = kids[i];
+        if (structuralSkip[kn.tagName] || isSiteChromeTag(kn)) continue;
+        total += normText(kn).length;
+        if (kn.querySelectorAll) mc += kn.querySelectorAll(MEDIA_SEL).length;
+      }
+      if (total - markerHeaderTextLen(mk) >= 18) return true;
+      var hm = mk && mk.headerEl && mk.headerEl.querySelectorAll ? mk.headerEl.querySelectorAll(MEDIA_SEL).length : 0;
+      return mc > hm;
+    }
+
+    function countVisibleContent(scope, skipSpoilers) {
+      var len = 0, hasMedia = false;
+      function walk(n) {
+        if (!n) return;
+        if (n.nodeType === 3) {
+          len += String(n.data !== undefined ? n.data : (n.textContent || '')).replace(/\s+/g, ' ').trim().length;
+          return;
+        }
+        if (n.nodeType !== 1 || textSkip[n.tagName] || isHidden(n) || isSelfDisplayNone(n)) return;
+        if (skipSpoilers && ((n.classList && n.classList.contains('nitepad-exam-spoiler')) || (n.getAttribute && n.getAttribute('data-np-spoiler') === '1'))) return;
+        if (n.tagName === 'IMG' || n.tagName === 'TABLE' || n.tagName === 'MATH' || n.tagName === 'CANVAS' || (n.classList && n.classList.contains('katex'))) hasMedia = true;
+        for (var i = 0; n.childNodes && i < n.childNodes.length; i++) walk(n.childNodes[i]);
+      }
+      walk(scope);
+      return { len: len, hasMedia: hasMedia };
+    }
+
+    function countDistinctOptionLetters(scope) {
+      if (!scope || !scope.querySelectorAll) return { distinct: 0, aNodes: [] };
+      var nodes = scope.querySelectorAll(OPT_SEL), seen = {}, distinct = 0, aNodes = [];
+      for (var i = 0; i < nodes.length; i++) {
+        var on = nodes[i];
+        if (isHidden(on)) continue;
+        var ot = normText(on);
+        if (ot.length < 1 || ot.length > 900) continue;
+        var lead = ot.match(/^([A-D])(?:\s|\)|\.|:)/);
+        var letter = lead ? lead[1] : (ot.length === 1 && /[A-D]/.test(ot) ? ot : null);
+        if (!letter && on.getAttribute) {
+          var attr = (on.getAttribute('data-option') || on.getAttribute('value') || '').toUpperCase();
+          if (/^[A-D]$/.test(attr)) letter = attr;
+        }
+        if (letter) {
+          if (!seen[letter]) { seen[letter] = 1; distinct++; }
+          if (letter === 'A') {
+            var nested = false;
+            for (var ai = 0; ai < aNodes.length; ai++) {
+              if ((aNodes[ai].contains && aNodes[ai].contains(on)) || (on.contains && on.contains(aNodes[ai]))) { nested = true; break; }
+            }
+            if (!nested) aNodes.push(on);
+          }
+        }
+      }
+      return { distinct: distinct, aNodes: aNodes };
+    }
+
+    function emit(obj) {
+      obj.seq = cfg.seq;
+      if (obj.reason === undefined) obj.reason = '';
+      if (obj.qCount === undefined) obj.qCount = obj.visibleMarkers || 0;
+      if (obj.visLen === undefined) obj.visLen = -1;
+      if (obj.tier === undefined) obj.tier = 0;
+      var json = JSON.stringify(obj);
+      window.__npMockLastPayload = json;
+      var sig = [
+        obj.isolated ? '1' : '0', obj.challenge ? '1' : '0', obj.pending ? '1' : '0',
+        obj.badge || '', (obj.answer || '').length, (obj.explanation || '').length,
+        (obj.options || []).join(','), obj.visibleMarkers || 0, obj.reason || '',
+        cfg.reveal ? '1' : '0', cfg.hideMeta ? '1' : '0', cfg.seq
+      ].join('|');
+      // Only suppress redundant bridge emissions once isolation succeeded; failed/pending passes always emit.
+      if (obj.isolated && sig === cfg.lastSig) return json;
+      cfg.lastSig = obj.isolated ? sig : '';
+      try {
+        if (window.NitepadMock && window.NitepadMock.onQuestionReady) window.NitepadMock.onQuestionReady(json);
+      } catch (be) {}
+      return json;
+    }
+
+    function emitFail(reason, pending, challenge, visMarkers, qCount, visLen, tier) {
+      root.classList.add('nitepad-exam-pending');
+      return emit({
+        isolated: false, challenge: !!challenge, pending: !!pending, reason: reason || '',
+        badge: '', answer: '', explanation: '', options: [],
+        visibleMarkers: visMarkers || 0, qCount: qCount || 0, visLen: visLen || 0, tier: tier || 0
+      });
     }
 
     function scheduleSpoilerScrub() {
@@ -2865,15 +3267,8 @@ function(reveal, hideMeta, lockInput, seq) {
             if (node.classList && node.classList.contains('nitepad-mock-card')) continue;
             if (node.setAttribute) node.setAttribute('aria-hidden', 'true');
             var kids = node.querySelectorAll ? node.querySelectorAll('*') : [];
-            if (kids.length === 0) {
-              node.textContent = '';
-            } else {
-              for (var j = 0; j < kids.length; j++) {
-                if (!kids[j].children || kids[j].children.length === 0) {
-                  kids[j].textContent = '';
-                }
-              }
-            }
+            if (kids.length === 0) node.textContent = '';
+            else for (var j = 0; j < kids.length; j++) if (!kids[j].children || kids[j].children.length === 0) kids[j].textContent = '';
           }
         } finally {
           window.__npMockApplying = false;
@@ -2882,399 +3277,424 @@ function(reveal, hideMeta, lockInput, seq) {
     }
 
     function apply() {
-      if (window.__npMockApplying) return;
+      if (window.__npMockApplying) return window.__npMockLastPayload || null;
       window.__npMockApplying = true;
       try {
         var c = window.__npMockCfg || cfg;
-        if (c.reveal) {
-          root.classList.remove('nitepad-exam-locked');
-          root.classList.add('nitepad-exam-revealed');
-        } else {
-          root.classList.remove('nitepad-exam-revealed');
-          root.classList.add('nitepad-exam-locked');
-        }
+        root.classList.remove(c.reveal ? 'nitepad-exam-locked' : 'nitepad-exam-revealed');
+        root.classList.add(c.reveal ? 'nitepad-exam-revealed' : 'nitepad-exam-locked');
 
-        if (isChallengePage()) {
-          root.classList.add('nitepad-exam-pending');
-          emit({ isolated: false, challenge: true, pending: false, badge: '', answer: '', explanation: '', options: [], visibleMarkers: 0 });
-          return;
-        }
-
+        var cfReason = detectChallengeReason();
+        if (cfReason) return emitFail(cfReason, false, true, 0, 0, 0, 0);
+        if (document.readyState === 'loading') return emitFail('dom_loading', true, false, 0, 0, 0, 0);
         clearMarks();
-
         var body = document.body;
-        if (!body) {
-          root.classList.add('nitepad-exam-pending');
-          emit({ isolated: false, challenge: false, pending: true, badge: '', answer: '', explanation: '', options: [], visibleMarkers: 0 });
-          return;
+        if (!body) return emitFail('no_body', true, false, 0, 0, 0, 0);
+
+        var curPath = normPath((window.location && window.location.pathname) || '');
+        var curQid = slugQuestionId(curPath);
+        function isOtherQHref(href) {
+          var qp = normPath(href);
+          if (!qp || qp.indexOf('/past-years/jee/question/') < 0 || qp === curPath) return false;
+          var qid = slugQuestionId(qp);
+          return !(curQid && qid && curQid === qid);
         }
 
-        // 1. Collect raw question-start anchors (strict standalone badges & exam-shift lines).
-        var rawAnchors = [];
-        var badgeEls = [];
-        var metaEls = [];
-        var allEls = body.querySelectorAll('div, span, p, h1, h2, h3, h4, h5, li, section, article, button');
+        // 1. Collect raw question-start anchors (allowing <header> inside cards and linked shift/badge labels).
+        var badgeEls = [], metaEls = [];
+        var allEls = body.querySelectorAll('div, span, p, h1, h2, h3, h4, h5, li, section, article, button, a, header, time, small, strong, label, b');
         for (var i = 0; i < allEls.length; i++) {
           var el = allEls[i];
-          if (el.children && el.children.length > 8) continue;
-          if (isInsideIgnoredChrome(el)) continue;
-          if (el.closest && el.closest('a')) continue;
+          if ((el.children && el.children.length > 14) || isInsideIgnoredChrome(el) || isCssDisplayNone(el)) continue;
           var txt = normText(el);
-          if (txt.length < 6 || txt.length > 108) continue;
-
-          if (txt.length <= 96 && strictBadgeRe.test(txt) && !badgeExcludeTailRe.test(txt)) {
-            if (!isInsidePromoBox(el)) badgeEls.push(el);
-          }
-          if (txt.length >= 12 && el.tagName !== 'H1' && metaAnchorRe.test(txt) && !metaExcludeRe.test(txt)) {
-            if (!isInsidePromoBox(el)) metaEls.push(el);
-          }
+          if (txt.length < 6 || txt.length > 160) continue;
+          if (txt.length <= 130 && strictBadgeRe.test(txt) && !badgeExcludeTailRe.test(txt) && !isInsidePromoBox(el)) badgeEls.push(el);
+          if (txt.length >= 10 && el.tagName !== 'H1' && metaAnchorRe.test(txt) && !metaExcludeRe.test(txt) && !isInsidePromoBox(el)) metaEls.push(el);
         }
 
         function keepDeepest(list) {
           var out = [];
           for (var a = 0; a < list.length; a++) {
-            var item = list[a];
             var hasDesc = false;
-            for (var b = 0; b < list.length; b++) {
-              if (a !== b && item.contains && item.contains(list[b])) {
-                hasDesc = true;
-                break;
-              }
-            }
-            if (!hasDesc) out.push(item);
+            for (var b = 0; b < list.length; b++) if (a !== b && list[a].contains && list[a].contains(list[b])) { hasDesc = true; break; }
+            if (!hasDesc) out.push(list[a]);
           }
           return out;
         }
 
-        var deepBadges = keepDeepest(badgeEls);
-        var deepMetas = keepDeepest(metaEls);
+        var deepBadges = keepDeepest(badgeEls), deepMetas = keepDeepest(metaEls), rawAnchors = [];
+        function pushAnchor(type, el, text) {
+          var lnk = el.closest ? el.closest('a') : null;
+          rawAnchors.push({
+            type: type, el: el, text: text, hasMark: hasMarkRe.test(text),
+            otherLink: !!(lnk && isOtherQHref(lnk.getAttribute('href'))),
+            crumb: !!(el.closest && el.closest(CRUMB_SEL))
+          });
+        }
         for (var bi = 0; bi < deepBadges.length; bi++) {
-          var bel = deepBadges[bi];
-          var btxt = normText(bel);
-          // Include adjacent +4-1 marking if wrapped one level up in a tight badge row.
-          var bParent = bel.parentElement;
-          if (!hasMarkRe.test(btxt) && bParent && bParent !== body) {
-            var ptxt = normText(bParent);
-            if (ptxt.length <= 96 && strictBadgeRe.test(ptxt) && hasMarkRe.test(ptxt)) {
-              btxt = ptxt;
-              bel = bParent;
-            }
+          var bel = deepBadges[bi], btxt = normText(bel), bp = bel.parentElement;
+          if (!hasMarkRe.test(btxt) && bp && bp !== body && !isSiteChromeTag(bp)) {
+            var ptxt = normText(bp);
+            if (ptxt.length <= 130 && strictBadgeRe.test(ptxt) && hasMarkRe.test(ptxt)) { btxt = ptxt; bel = bp; }
           }
-          rawAnchors.push({ type: 'badge', el: bel, text: btxt, hasMark: hasMarkRe.test(btxt) });
+          pushAnchor('badge', bel, btxt);
         }
-        for (var mi = 0; mi < deepMetas.length; mi++) {
-          rawAnchors.push({ type: 'meta', el: deepMetas[mi], text: normText(deepMetas[mi]), hasMark: false });
+        for (var mi = 0; mi < deepMetas.length; mi++) pushAnchor('meta', deepMetas[mi], normText(deepMetas[mi]));
+        rawAnchors.sort(function(x, y) { return x.el === y.el ? (x.type === 'meta' ? -1 : 1) : (isBefore(x.el, y.el) ? -1 : 1); });
+
+        function branchHasOwn(branch, anchorEl, list) {
+          if (!branch || branch === anchorEl || !branch.contains) return false;
+          for (var j = 0; j < list.length; j++) {
+            var w = list[j];
+            if (w !== anchorEl && (!anchorEl.contains || !anchorEl.contains(w)) && branch.contains(w)) return true;
+          }
+          return false;
         }
 
-        rawAnchors.sort(function(x, y) {
-          if (x.el === y.el) return x.type === 'meta' ? -1 : 1;
-          return isBefore(x.el, y.el) ? -1 : 1;
-        });
-
-        // 2. Coalesce adjacent (meta, badge) pairs belonging to the same question header.
-        // Works for both wrapped headers (.q-header > [meta, badge]) and flat siblings (q > [meta, badge, stem]).
-        function isAdjacentHeaderPair(nodeA, nodeB) {
+        // 2. Coalesce adjacent (meta, badge) pairs and responsive duplicate headers without crossing into a separate card.
+        function isAdjacentHeaderPair(nodeA, typeA, nodeB, typeB, sameType, wide) {
           if (!nodeA || !nodeB) return { ok: false, tightLca: null };
           if (nodeA === nodeB || (nodeA.contains && nodeA.contains(nodeB)) || (nodeB.contains && nodeB.contains(nodeA))) {
             return { ok: true, tightLca: (nodeA.contains && nodeA.contains(nodeB)) ? nodeA : nodeB };
           }
           var lca = findLCA(nodeA, nodeB);
           if (!lca || lca === root) return { ok: false, tightLca: null };
-          var b1 = directChildContaining(lca, nodeA);
-          var b2 = directChildContaining(lca, nodeB);
+          var b1 = directChildContaining(lca, nodeA), b2 = directChildContaining(lca, nodeB);
           if (!b1 || !b2 || b1 === b2) return { ok: false, tightLca: null };
-          var i1 = childIndex(lca, b1);
-          var i2 = childIndex(lca, b2);
+          var i1 = childIndex(lca, b1), i2 = childIndex(lca, b2);
           if (i1 < 0 || i2 < 0) return { ok: false, tightLca: null };
-          var lo = i1 < i2 ? i1 : i2;
-          var hi = i1 < i2 ? i2 : i1;
-          if (hi - lo > 2) return { ok: false, tightLca: null };
-          var extra1 = normText(b1).length - normText(nodeA).length;
-          var extra2 = normText(b2).length - normText(nodeB).length;
-          if (extra1 > 24 || extra2 > 24) return { ok: false, tightLca: null };
-          var kids = lca.children;
+          var lo = i1 < i2 ? i1 : i2, hi = i1 < i2 ? i2 : i1;
+          var maxGap = sameType ? 2 : (wide ? 8 : 5);
+          var maxExtra = sameType ? 18 : (wide ? 90 : 45);
+          var maxMid = sameType ? 12 : (wide ? 160 : 100);
+          if (hi - lo > maxGap) return { ok: false, tightLca: null };
+          if (normText(b1).length - normText(nodeA).length > maxExtra || normText(b2).length - normText(nodeB).length > maxExtra) return { ok: false, tightLca: null };
+          if (hasStemContent(b1, nodeA) || hasStemContent(b2, nodeB)) return { ok: false, tightLca: null };
+          if (!sameType) {
+            if (branchHasOwn(b2, nodeB, typeA === 'badge' ? deepBadges : deepMetas)) return { ok: false, tightLca: null };
+            if (branchHasOwn(b1, nodeA, typeB === 'badge' ? deepBadges : deepMetas)) return { ok: false, tightLca: null };
+          }
+          var kids = lca.children, midSum = 0;
           for (var mid = lo + 1; mid < hi; mid++) {
-            var midNode = kids[mid];
-            if (midNode.tagName === 'P' || hasAnswerHeading(midNode)) return { ok: false, tightLca: null };
-            if (normText(midNode).length > 20) return { ok: false, tightLca: null };
+            var mn = kids[mid];
+            if (hasStemContent(mn, null) || (sameType && mn.tagName === 'P')) return { ok: false, tightLca: null };
+            midSum += normText(mn).length;
+            if (midSum > maxMid) return { ok: false, tightLca: null };
           }
           var lcaExtra = normText(lca).length - normText(b1).length - normText(b2).length;
+          var lcaHasOtherP = false;
+          if (lca.querySelectorAll) {
+            var lps = lca.querySelectorAll('p');
+            for (var lpi = 0; lpi < lps.length; lpi++) {
+              var lp = lps[lpi];
+              var inA = lp === nodeA || (lp.contains && lp.contains(nodeA)) || (nodeA.contains && nodeA.contains(lp));
+              var inB = lp === nodeB || (lp.contains && lp.contains(nodeB)) || (nodeB.contains && nodeB.contains(lp));
+              if (!inA && !inB && normText(lp).length >= 5) { lcaHasOtherP = true; break; }
+            }
+          }
           var isTight = lca !== body && lca.tagName !== 'MAIN' && lca.tagName !== 'ARTICLE' &&
-            !hasAnswerHeading(lca) && lcaExtra <= 32 &&
-            !(lca.querySelector && lca.querySelector('h1, [data-option], [role="radio"], [role="checkbox"], table'));
+            !lcaHasOtherP && !hasStemContent(lca, null) && lcaExtra <= 32 && !(lca.querySelector && lca.querySelector('h1'));
           return { ok: true, tightLca: isTight ? lca : null };
-        }
-
-        function containsAnyAnchor(box, marker) {
-          if (!box || !box.contains || !marker) return false;
-          if (marker.headerEl && box.contains(marker.headerEl)) return true;
-          if (marker.metaEl && box.contains(marker.metaEl)) return true;
-          if (marker.badgeEl && box.contains(marker.badgeEl)) return true;
-          return false;
         }
 
         var markers = [];
         for (var ri = 0; ri < rawAnchors.length; ri++) {
-          var ra = rawAnchors[ri];
-          var last = markers.length > 0 ? markers[markers.length - 1] : null;
-          var merged = false;
+          var ra = rawAnchors[ri], last = markers.length ? markers[markers.length - 1] : null, merged = false;
           if (last) {
             var diffType = (ra.type === 'badge' && !last.badgeEl) || (ra.type === 'meta' && !last.metaEl);
-            var nestedSame = (last.headerEl.contains && last.headerEl.contains(ra.el)) ||
-              (ra.el.contains && ra.el.contains(last.headerEl));
-            if (diffType || nestedSame) {
-              var adj = isAdjacentHeaderPair(last.headerEl, ra.el);
+            var nestedSame = (last.headerEl.contains && last.headerEl.contains(ra.el)) || (ra.el.contains && ra.el.contains(last.headerEl));
+            var sameTypeDup = !diffType && !nestedSame && ra.otherLink === last.otherLink;
+            if (diffType || nestedSame || sameTypeDup) {
+              var lastType = last.metaEl && !last.badgeEl ? 'meta' : 'badge';
+              var adj = isAdjacentHeaderPair(last.headerEl, lastType, ra.el, ra.type, sameTypeDup, false);
               if (adj.ok) {
                 if (adj.tightLca) last.headerEl = adj.tightLca;
                 if (ra.type === 'badge' && (!last.badgeEl || (ra.hasMark && !last.hasMark))) {
-                  last.badgeEl = ra.el;
-                  last.badgeText = ra.text;
-                  last.hasMark = ra.hasMark;
-                }
-                if (ra.type === 'meta' && !last.metaEl) {
-                  last.metaEl = ra.el;
-                  last.metaText = ra.text;
+                  last.badgeEl = ra.el; last.badgeText = ra.text; last.hasMark = last.hasMark || ra.hasMark;
+                } else if (ra.type === 'meta' && !last.metaEl) {
+                  last.metaEl = ra.el; last.metaText = ra.text;
+                } else {
+                  last.extraEls.push(ra.el);
                 }
                 last.paired = !!(last.badgeEl && last.metaEl);
+                last.otherLink = last.otherLink && ra.otherLink;
+                last.crumb = last.crumb && ra.crumb;
                 merged = true;
               }
             }
           }
           if (!merged) {
+            var inlineBadge = '', inlinePaired = false, inlineMark = ra.hasMark;
+            if (ra.type === 'meta') {
+              var ibm = ra.text.match(inlineBadgeRe);
+              if (ibm && ibm[1] && !badgeExcludeTailRe.test(ibm[1])) {
+                inlineBadge = ibm[1].replace(/\s+/g, ' ').trim();
+                inlinePaired = true;
+                inlineMark = inlineMark || hasMarkRe.test(inlineBadge);
+              }
+            }
             markers.push({
-              headerEl: ra.el,
-              badgeEl: ra.type === 'badge' ? ra.el : null,
-              metaEl: ra.type === 'meta' ? ra.el : null,
-              badgeText: ra.type === 'badge' ? ra.text : '',
-              metaText: ra.type === 'meta' ? ra.text : '',
-              hasMark: ra.hasMark,
-              paired: false
+              headerEl: ra.el, badgeEl: ra.type === 'badge' ? ra.el : null, metaEl: ra.type === 'meta' ? ra.el : null,
+              badgeText: ra.type === 'badge' ? ra.text : inlineBadge, metaText: ra.type === 'meta' ? ra.text : '',
+              hasMark: inlineMark, paired: inlinePaired, otherLink: ra.otherLink, crumb: ra.crumb, extraEls: []
             });
           }
         }
 
-        // 3. Pick M0 (first paired marker preferred, then marked badge, then meta, then standalone badge).
-        var m0Idx = -1;
-        for (var p1 = 0; p1 < markers.length; p1++) {
-          if (markers[p1].paired) { m0Idx = p1; break; }
+        // 3. Pick M0 (prefer earliest non-crumb, non-other-question paired marker or strong marker with its own body).
+        function hasBodyBetween(mkA, mkB) {
+          var lca = findLCA(mkA.headerEl, mkB.headerEl);
+          var b1 = directChildContaining(lca, mkA.headerEl), b2 = directChildContaining(lca, mkB.headerEl);
+          if (!b1 || !b2 || b1 === b2) return false;
+          var i1 = childIndex(lca, b1), i2 = childIndex(lca, b2);
+          return i1 >= 0 && i2 > i1 && sliceHasBody(lca, i1, i2, mkA);
         }
-        if (m0Idx < 0) {
-          for (var p2 = 0; p2 < markers.length; p2++) {
-            if (markers[p2].hasMark) { m0Idx = p2; break; }
-          }
-        }
-        if (m0Idx < 0) {
-          for (var p3 = 0; p3 < markers.length; p3++) {
-            if (markers[p3].metaEl) { m0Idx = p3; break; }
-          }
-        }
-        if (m0Idx < 0 && markers.length > 0) m0Idx = 0;
-
-        if (m0Idx < 0) {
-          root.classList.add('nitepad-exam-pending');
-          emit({ isolated: false, challenge: false, pending: true, badge: '', answer: '', explanation: '', options: [], visibleMarkers: 0 });
-          return;
-        }
-
-        var m0 = markers[m0Idx];
-        var subsequentMarkers = [];
-        for (var sm = m0Idx + 1; sm < markers.length; sm++) {
-          var cand = markers[sm];
-          if (m0.headerEl.contains && m0.headerEl.contains(cand.headerEl)) continue;
-          if (cand.headerEl.contains && cand.headerEl.contains(m0.headerEl)) continue;
-          if (isBefore(m0.headerEl, cand.headerEl)) {
-            subsequentMarkers.push(cand);
-          }
-        }
-
-        // 4. Collect trailing stop markers strictly after M0 (Q2+, Free chapter test, by paper, 2nd Answer/Explanation, other question links).
-        var stops = [];
-        function addStop(node) {
-          if (!node || node === body || node === root) return;
-          if (node === m0.headerEl || node === m0.metaEl || node === m0.badgeEl) return;
-          if (containsAnyAnchor(node, m0)) return;
-          if (m0.headerEl.contains && m0.headerEl.contains(node)) return;
-          if (isBefore(m0.headerEl, node)) stops.push(node);
-        }
-
-        for (var si = 0; si < subsequentMarkers.length; si++) {
-          addStop(subsequentMarkers[si].headerEl);
-        }
-
-        var testLinks = body.querySelectorAll('a[href*="/test?"]');
-        for (var tl = 0; tl < testLinks.length; tl++) {
-          addStop(testLinks[tl]);
-        }
-
-        var curPath = normPath((window.location && window.location.pathname) || '');
-        var qLinks = body.querySelectorAll('a[href*="/past-years/jee/question/"]');
-        for (var ql = 0; ql < qLinks.length; ql++) {
-          var qp = normPath(qLinks[ql].getAttribute('href'));
-          if (qp && qp !== curPath) addStop(qLinks[ql]);
-        }
-
-        var ansCount = 0;
-        var expCount = 0;
-        var allHeadings = body.querySelectorAll('h1, h2, h3, h4, h5, div, span, p');
-        for (var hi = 0; hi < allHeadings.length; hi++) {
-          var hn = allHeadings[hi];
-          if (!isBefore(m0.headerEl, hn)) continue;
-          if (hn.children && hn.children.length > 3) continue;
-          if (isInsideIgnoredChrome(hn)) continue;
-          var htxt = normText(hn);
-          if (htxt.length < 4 || htxt.length > 200) continue;
-          var hlow = htxt.toLowerCase();
-          if (/^H[1-5]$/.test(hn.tagName)) {
-            if (hlow === 'answer' || hlow === 'correct answer') {
-              ansCount++;
-              if (ansCount >= 2) addStop(hn);
-            } else if (hlow === 'explanation' || hlow === 'solution') {
-              expCount++;
-              if (expCount >= 2) addStop(hn);
+        function pickM0(allowWeak) {
+          for (var pass = 0; pass < 4; pass++) {
+            for (var pi = 0; pi < markers.length; pi++) {
+              var mk = markers[pi];
+              if (!allowWeak && (mk.otherLink || mk.crumb)) continue;
+              if (pass === 0 && (mk.paired || ((mk.metaEl || mk.hasMark) && (pi + 1 === markers.length || hasBodyBetween(mk, markers[pi + 1]))))) return pi;
+              if (pass === 1 && mk.hasMark) return pi;
+              if (pass === 2 && mk.metaEl) return pi;
+              if (pass === 3) return pi;
             }
           }
-          if (stopHeadingRe.test(htxt)) {
-            addStop(hn);
-          }
+          return -1;
         }
+        var m0Idx = pickM0(false);
+        if (m0Idx < 0) m0Idx = pickM0(true);
 
-        var boundary = null;
-        for (var st = 0; st < stops.length; st++) {
-          if (!boundary || isBefore(stops[st], boundary)) {
-            boundary = stops[st];
-          }
-        }
+        var card = null, q1Branch = null, m0 = null, subsequentMarkers = [], stops = [], earlyInlineHide = [];
+        var tier = 0, isoReason = '', totalMarkers = markers.length;
 
-        // 5. Isolate strictly Q1 via LCA slice [q1Branch, boundaryBranch) or single-question wrapper.
-        var card = null;
-        var q1Branch = null;
-        if (boundary) {
-          var lcaRoot = findLCA(m0.headerEl, boundary);
-          q1Branch = directChildContaining(lcaRoot, m0.headerEl);
-          var bBranch = directChildContaining(lcaRoot, boundary);
-          if (q1Branch && bBranch && q1Branch !== bBranch) {
-            var q1Idx = childIndex(lcaRoot, q1Branch);
-            var bIdx = childIndex(lcaRoot, bBranch);
-            if (q1Idx >= 0 && bIdx > q1Idx) {
-              var lKids = lcaRoot.children;
-              for (var lk = 0; lk < lKids.length; lk++) {
-                if (lk < q1Idx || lk >= bIdx) hideNode(lKids[lk]);
+        if (m0Idx >= 0) {
+          m0 = markers[m0Idx];
+          // Absorb a directly following complementary marker (e.g. meta and badge split by a wide toolbar) into M0.
+          if (!m0.paired && m0Idx + 1 < markers.length) {
+            var nmk = markers[m0Idx + 1];
+            var isComp = (!m0.badgeEl && !!nmk.badgeEl) || (!m0.metaEl && !!nmk.metaEl);
+            if (isComp && !nmk.otherLink) {
+              var tA = m0.metaEl ? 'meta' : 'badge', tB = nmk.metaEl ? 'meta' : 'badge';
+              var wAdj = isAdjacentHeaderPair(m0.headerEl, tA, nmk.headerEl, tB, false, true);
+              if (wAdj.ok) {
+                if (!m0.badgeEl && nmk.badgeEl) { m0.badgeEl = nmk.badgeEl; m0.badgeText = nmk.badgeText; m0.hasMark = m0.hasMark || nmk.hasMark; }
+                if (!m0.metaEl && nmk.metaEl) { m0.metaEl = nmk.metaEl; m0.metaText = nmk.metaText; }
+                m0.extraEls.push(nmk.headerEl);
+                m0.paired = !!(m0.badgeEl && m0.metaEl);
+                markers.splice(m0Idx + 1, 1);
               }
-              if (lcaRoot !== body) hideAncestorsSiblings(lcaRoot);
-              card = (bIdx === q1Idx + 1) ? q1Branch : lcaRoot;
+            }
+          }
+
+          for (var sm = m0Idx + 1; sm < markers.length; sm++) {
+            var cand = markers[sm];
+            if (!isInsideMarker(cand.headerEl, m0) && !containsAnyAnchor(cand.headerEl, m0) && isBefore(m0.headerEl, cand.headerEl)) {
+              subsequentMarkers.push(cand);
+            }
+          }
+
+          // 4. Collect trailing stop markers strictly after M0.
+          function addStop(node, hard) {
+            if (!node || node === body || node === root || isSiteChromeTag(node) || isInsideIgnoredChrome(node)) return;
+            if (isInsideMarker(node, m0) || containsAnyAnchor(node, m0)) return;
+            if (m0.metaEl && m0.badgeEl) {
+              var fa = isBefore(m0.metaEl, m0.badgeEl) ? m0.metaEl : m0.badgeEl;
+              var sa = fa === m0.metaEl ? m0.badgeEl : m0.metaEl;
+              if (isBefore(fa, node) && isBefore(node, sa)) { if (!hard) earlyInlineHide.push(node); return; }
+            }
+            if (isBefore(m0.headerEl, node)) stops.push({ node: node, hard: !!hard });
+          }
+          for (var si = 0; si < subsequentMarkers.length; si++) addStop(subsequentMarkers[si].headerEl, true);
+          var tLinks = body.querySelectorAll('a[href*="/test?"]');
+          for (var tl = 0; tl < tLinks.length; tl++) addStop(tLinks[tl], false);
+          var qLinks = body.querySelectorAll('a[href*="/past-years/jee/question/"]');
+          for (var ql = 0; ql < qLinks.length; ql++) if (isOtherQHref(qLinks[ql].getAttribute('href'))) addStop(qLinks[ql], false);
+
+          var ansC = 0, expC = 0;
+          var allH = body.querySelectorAll('h1, h2, h3, h4, h5, div, span, p');
+          for (var hi = 0; hi < allH.length; hi++) {
+            var hn = allH[hi];
+            if (!isBefore(m0.headerEl, hn) || (hn.children && hn.children.length > 3) || isInsideIgnoredChrome(hn)) continue;
+            var htxt = normText(hn);
+            if (htxt.length < 4 || htxt.length > 200) continue;
+            var hlow = htxt.toLowerCase();
+            if (/^H[1-5]$/.test(hn.tagName)) {
+              if ((hlow === 'answer' || hlow === 'correct answer') && ++ansC >= 2) addStop(hn, true);
+              else if ((hlow === 'explanation' || hlow === 'solution') && ++expC >= 2) addStop(hn, true);
+            }
+            if (stopHeadingRe.test(htxt)) addStop(hn, false);
+          }
+
+          stops.sort(function(x, y) { return x.node === y.node ? (x.hard === y.hard ? 0 : (x.hard ? -1 : 1)) : (isBefore(x.node, y.node) ? -1 : 1); });
+
+          var boundary = null;
+          for (var st = 0; st < stops.length; st++) {
+            var cs = stops[st], cLca = findLCA(m0.headerEl, cs.node);
+            var cQ1 = directChildContaining(cLca, m0.headerEl), cB = directChildContaining(cLca, cs.node);
+            var qi = (cQ1 && cB && cQ1 !== cB) ? childIndex(cLca, cQ1) : -1;
+            var bi2 = (cQ1 && cB && cQ1 !== cB) ? childIndex(cLca, cB) : -1;
+            var hb = (qi >= 0 && bi2 > qi) ? sliceHasBody(cLca, qi, bi2, m0) : false;
+            if (!cs.hard && !hb) { earlyInlineHide.push(cs.node); continue; }
+            if (hb || cs.hard) { boundary = cs.node; break; }
+          }
+
+          // 5a. Tier 1: Exact LCA slice [q1Branch, boundaryBranch).
+          if (boundary) {
+            var lcaRoot = findLCA(m0.headerEl, boundary);
+            var t1Q1 = directChildContaining(lcaRoot, m0.headerEl), t1B = directChildContaining(lcaRoot, boundary);
+            if (t1Q1 && t1B && t1Q1 !== t1B) {
+              var q1Idx = childIndex(lcaRoot, t1Q1), bIdx = childIndex(lcaRoot, t1B);
+              if (q1Idx >= 0 && bIdx > q1Idx && sliceHasBody(lcaRoot, q1Idx, bIdx, m0)) {
+                for (var lk = 0; lk < lcaRoot.children.length; lk++) if (lk < q1Idx || lk >= bIdx) hideNode(lcaRoot.children[lk]);
+                if (lcaRoot !== body) hideAncestorsSiblings(lcaRoot);
+                card = (bIdx === q1Idx + 1) ? t1Q1 : lcaRoot;
+                q1Branch = t1Q1; tier = 1; isoReason = 'lca_slice';
+              }
+            }
+          }
+
+          // 5b. Tier 2: Single-question wrapper (prefer container without any other marker; trim any Q2+ in place).
+          if (!card) {
+            var cleanBest = null, noOtherBest = null, bodyBest = null;
+            for (var cur = m0.headerEl; cur && cur !== body; cur = cur.parentElement) {
+              if (normText(cur).length > 80000 || !hasBodyBeyond(cur, m0.headerEl)) {
+                var anchorLen = (m0.metaEl ? normText(m0.metaEl).length : 0) + (m0.badgeEl && m0.badgeEl !== m0.metaEl ? normText(m0.badgeEl).length : 0);
+                var hasVisMedia = !!(cur.querySelector && cur.querySelector(VIS_MEDIA_SEL));
+                if (normText(cur).length > 80000 || (normText(cur).length - anchorLen < 12 && !hasVisMedia)) continue;
+              }
+              var hasOther = false;
+              for (var s2 = 0; s2 < markers.length; s2++) {
+                if (markers[s2] === m0) continue;
+                var omEl = markers[s2].headerEl;
+                if (!isInsideMarker(omEl, m0) && cur.contains && cur.contains(omEl)) { hasOther = true; break; }
+              }
+              if (!hasOther && !containsPromoOrHeading(cur, null)) cleanBest = cur;
+              if (!hasOther) noOtherBest = cur;
+              if (!bodyBest) bodyBest = cur;
+            }
+            card = cleanBest || noOtherBest || bodyBest || null;
+            if (card && card !== body) {
+              hideAncestorsSiblings(card);
+              q1Branch = card; tier = 2;
+              isoReason = cleanBest ? 'wrapper_clean' : (noOtherBest ? 'wrapper_nosub' : 'wrapper_trim');
             }
           }
         } else {
-          var cur = m0.headerEl;
-          var cleanBest = null;
-          var bodyBest = null;
-          while (cur && cur !== body) {
-            var clen = normText(cur).length;
-            var hasBody = hasBodyBeyond(cur, m0.headerEl);
-            if (clen <= 60000) {
-              if (hasBody && !containsPromoOrHeading(cur, null)) cleanBest = cur;
-              if (hasBody && !bodyBest) bodyBest = cur;
-            }
-            cur = cur.parentElement;
+          // 5c. Tier 3: Anchorless <article> / <main> fallback when wording changed; never reveals document.body or skeletons.
+          function qualifies(box) {
+            if (!box || box === body || isSiteChromeTag(box)) return false;
+            var tlen = normText(box).length, hm = !!(box.querySelector && box.querySelector(VIS_MEDIA_SEL));
+            if (tlen < 40 && !hm) return false;
+            if (countDistinctOptionLetters(box).distinct >= 2 || hasAnswerHeading(box)) return true;
+            if (box.querySelector && box.querySelector('input, textarea')) return true;
+            var bs = box.querySelectorAll ? box.querySelectorAll('button, [role="button"], summary') : [];
+            for (var j = 0; j < bs.length; j++) if (expandBtnRe.test(normText(bs[j]))) return true;
+            return false;
           }
-          card = cleanBest || bodyBest || m0.headerEl;
+          var arts = body.querySelectorAll('article');
+          for (var a3 = 0; a3 < arts.length; a3++) if (!isInsideIgnoredChrome(arts[a3]) && qualifies(arts[a3])) { card = arts[a3]; isoReason = 'anchorless_article'; tier = 3; break; }
+          if (!card) {
+            var mains = body.querySelectorAll('main');
+            for (var m3 = 0; m3 < mains.length; m3++) if (qualifies(mains[m3])) { card = mains[m3]; isoReason = 'anchorless_main'; tier = 3; break; }
+          }
           if (card && card !== body) {
             hideAncestorsSiblings(card);
-            q1Branch = card;
+            var ac3 = 0, ec3 = 0, hs3 = card.querySelectorAll('h1, h2, h3, h4, h5, div, span, p');
+            for (var h3 = 0; h3 < hs3.length; h3++) {
+              var n3 = hs3[h3];
+              if ((n3.children && n3.children.length > 3) || isInsideIgnoredChrome(n3)) continue;
+              var ht3 = normText(n3), hl3 = ht3.toLowerCase();
+              if (/^H[1-5]$/.test(n3.tagName)) {
+                if ((hl3 === 'answer' || hl3 === 'correct answer') && ++ac3 >= 2) stops.push({ node: n3, hard: true });
+                else if ((hl3 === 'explanation' || hl3 === 'solution') && ++ec3 >= 2) stops.push({ node: n3, hard: true });
+              }
+              if (stopHeadingRe.test(ht3)) stops.push({ node: n3, hard: false });
+            }
+            var tl3 = card.querySelectorAll('a[href*="/test?"]');
+            for (var t3 = 0; t3 < tl3.length; t3++) stops.push({ node: tl3[t3], hard: false });
+            var ql3 = card.querySelectorAll('a[href*="/past-years/jee/question/"]');
+            for (var q3 = 0; q3 < ql3.length; q3++) if (isOtherQHref(ql3[q3].getAttribute('href'))) stops.push({ node: ql3[q3], hard: false });
+            var oc3 = countDistinctOptionLetters(card);
+            if (oc3.aNodes.length >= 2) stops.push({ node: oc3.aNodes[1], hard: true });
           }
         }
 
-        if (!card || card === body && !boundary) {
-          root.classList.add('nitepad-exam-pending');
-          emit({ isolated: false, challenge: false, pending: true, badge: '', answer: '', explanation: '', options: [], visibleMarkers: 0 });
-          return;
+        if (!card || (card === body && tier !== 1)) {
+          return emitFail(m0Idx < 0 ? 'no_anchors' : 'no_card', true, false, 0, totalMarkers, 0, tier);
         }
-
         if (card.classList) card.classList.add('nitepad-mock-card');
 
-        // 6. Trim leading promos, chapter H1, and standalone "1" pill inside q1Branch before M0.
-        if (q1Branch) {
-          var leadWalk = m0.headerEl;
-          while (leadWalk && leadWalk !== q1Branch.parentElement && leadWalk !== body) {
-            var sibPrev = leadWalk.previousElementSibling;
-            while (sibPrev) {
-              var prevNext = sibPrev.previousElementSibling;
-              var spTxt = normText(sibPrev);
-              if (containsPromoOrHeading(sibPrev, m0.headerEl) ||
-                (/^Q?\.?\s*1$/i.test(spTxt) && spTxt.length <= 4 && (!sibPrev.closest || !sibPrev.closest('.katex, math, table, button, li, p')))) {
-                hideNode(sibPrev);
-              }
-              sibPrev = prevNext;
-            }
-            leadWalk = leadWalk.parentElement;
-          }
-        }
-
-        // Also hide standalone "1" pill placed inside M0.headerEl before the meta/badge node.
-        var firstAnchorNode = m0.metaEl || m0.badgeEl;
-        if (firstAnchorNode && m0.headerEl) {
-          var hdrKids = m0.headerEl.querySelectorAll('div, span, p');
-          for (var hk = 0; hk < hdrKids.length; hk++) {
-            var hkn = hdrKids[hk];
-            if (hkn === firstAnchorNode || (hkn.contains && hkn.contains(firstAnchorNode))) continue;
-            if (hkn.children && hkn.children.length > 0) continue;
-            if (isBefore(hkn, firstAnchorNode) && /^Q?\.?\s*1$/i.test(normText(hkn))) {
-              hideNode(hkn);
+        // 6. Trim leading promos, chapter H1, site chrome, standalone "1" pill, and header-inline soft stops.
+        if (m0 && q1Branch) {
+          for (var lw = m0.headerEl; lw && lw !== q1Branch.parentElement && lw !== body; lw = lw.parentElement) {
+            for (var sp = lw.previousElementSibling; sp; ) {
+              var pn = sp.previousElementSibling, spt = normText(sp);
+              if (isSiteChromeTag(sp) || containsPromoOrHeading(sp, m0.headerEl) ||
+                (/^Q?\.?\s*1$/i.test(spt) && spt.length <= 4 && (!sp.closest || !sp.closest('.katex, math, table, button, li, p')))) hideNode(sp);
+              sp = pn;
             }
           }
         }
+        var firstA = m0 ? (m0.metaEl || m0.badgeEl) : null;
+        if (m0 && firstA && m0.headerEl) {
+          var hks = m0.headerEl.querySelectorAll('div, span, p');
+          for (var hk = 0; hk < hks.length; hk++) {
+            var hkn = hks[hk];
+            if (hkn !== firstA && (!hkn.contains || !hkn.contains(firstA)) && (!hkn.children || hkn.children.length === 0) && isBefore(hkn, firstA) && /^Q?\.?\s*1$/i.test(normText(hkn))) hideNode(hkn);
+          }
+        }
+        for (var eih = 0; eih < earlyInlineHide.length; eih++) {
+          var en = earlyInlineHide[eih];
+          if (en && !isHidden(en) && !containsAnyAnchor(en, m0) && !hasStemContent(en, null)) hideNode(en);
+        }
 
-        // 7. Defense-in-depth inside card: hide promo links/blocks, duplicate H1, and any surviving Q2+ stop nodes.
-        var promoLinks = card.querySelectorAll('a[href*="room.examgoal.com"], a[href*="promotion_banner"], a[href*="/test?"]');
-        for (var pl = 0; pl < promoLinks.length; pl++) {
-          if (isHidden(promoLinks[pl])) continue;
-          var best = promoLinks[pl];
-          var box = promoLinks[pl].parentElement;
-          while (box && box !== card && box !== body && !containsAnyAnchor(box, m0) && normText(box).length < 1800) {
-            best = box;
-            box = box.parentElement;
+        // 7. Defense-in-depth inside card: hide site chrome, promo links/blocks, H1, and surviving stop nodes.
+        var cNodes = card.querySelectorAll('header, footer, nav, aside');
+        for (var cn = 0; cn < cNodes.length; cn++) {
+          if (cNodes[cn] !== card && !isHidden(cNodes[cn]) && !containsAnyAnchor(cNodes[cn], m0) && isSiteChromeTag(cNodes[cn])) hideNode(cNodes[cn]);
+        }
+        var pLinks = card.querySelectorAll('a[href*="room.examgoal.com"], a[href*="promotion_banner"], a[href*="/test?"]');
+        for (var pl = 0; pl < pLinks.length; pl++) {
+          if (isHidden(pLinks[pl])) continue;
+          var best = pLinks[pl], box = pLinks[pl].parentElement;
+          while (box && box !== card && box !== body && !containsAnyAnchor(box, m0) && !hasStemContent(box, null) && normText(box).length < 500 && !(box.querySelector && box.querySelector('h2, h3'))) {
+            best = box; box = box.parentElement;
           }
           hideNode(best);
         }
-
-        var blocks = card.querySelectorAll('section, article, div, aside, h1');
-        for (var bl = 0; bl < blocks.length; bl++) {
-          var blk = blocks[bl];
-          if (blk === card || isHidden(blk)) continue;
-          if (containsAnyAnchor(blk, m0)) continue;
-          if (blk.tagName === 'H1') {
-            hideNode(blk);
-            continue;
-          }
-          var bt = normText(blk);
-          if (bt.length > 0 && bt.length < 1200 && promoRe.test(bt)) {
-            hideNode(blk);
+        var blks = card.querySelectorAll('section, article, div, aside, h1');
+        for (var bl = 0; bl < blks.length; bl++) {
+          var blk = blks[bl];
+          if (blk === card || isHidden(blk) || containsAnyAnchor(blk, m0)) continue;
+          if (blk.tagName === 'H1') { hideNode(blk); continue; }
+          if (!hasStemContent(blk, null)) {
+            var bt = normText(blk);
+            if (bt.length > 0 && bt.length < 900 && promoRe.test(bt)) hideNode(blk);
           }
         }
 
-        for (var ds = 0; ds < stops.length; ds++) {
-          var sn = stops[ds];
-          if (card.contains && card.contains(sn) && !isHidden(sn)) {
-            var cut = sn;
-            while (cut.parentElement && cut.parentElement !== card && !containsAnyAnchor(cut.parentElement, m0)) {
-              cut = cut.parentElement;
-            }
-            var tail = cut;
-            while (tail) {
-              hideNode(tail);
-              tail = tail.nextElementSibling;
-            }
+        function trimTailFrom(sn, hard) {
+          if (!sn || !card.contains || !card.contains(sn) || isHidden(sn)) return;
+          if (m0 && (isInsideMarker(sn, m0) || containsAnyAnchor(sn, m0))) return;
+          var cut = sn;
+          while (cut.parentElement && cut.parentElement !== card && (!m0 || !containsAnyAnchor(cut.parentElement, m0))) {
+            if (!hard && hasStemContent(cut.parentElement, null) && normText(cut.parentElement).length > normText(cut).length + 60) break;
+            cut = cut.parentElement;
           }
+          if (!hard) {
+            var bv = countVisibleContent(card, false), tLen = 0;
+            for (var ts = cut; ts; ts = ts.nextElementSibling) if (!isHidden(ts)) tLen += normText(ts).length;
+            if (bv.len - tLen - markerHeaderTextLen(m0) < 15 && !bv.hasMedia) { hideNode(sn); return; }
+          }
+          for (var tail = cut; tail; tail = tail.nextElementSibling) if (!m0 || !containsAnyAnchor(tail, m0)) hideNode(tail);
         }
+        for (var ds = 0; ds < stops.length; ds++) trimTailFrom(stops[ds].node, stops[ds].hard);
 
-        // 8. Extract & guard Q1's own Answer, Explanation, and option signals (strictly visible subtree).
-        var answerText = '';
-        var explanationText = '';
-        var domOptions = [];
-
+        // 8. Extract & guard Q1's own Answer, Explanation, and option signals.
+        var answerText = '', explanationText = '', domOptions = [];
         function markSolution(node) {
-          if (!node || node === card || node === body || isHidden(node)) return;
-          if (node.contains && node.contains(m0.headerEl)) return;
+          if (!node || node === card || node === body || isHidden(node) || (m0 && containsAnyAnchor(node, m0))) return;
           node.classList.add('nitepad-exam-spoiler');
           node.classList.add('nitepad-exam-solution');
           if (node.setAttribute) {
@@ -3282,37 +3702,30 @@ function(reveal, hideMeta, lockInput, seq) {
             if (!c.reveal) node.setAttribute('aria-hidden', 'true');
           }
           if (c.reveal) {
-            var anc = node;
-            while (anc && anc !== card && anc !== body && !isHidden(anc)) {
+            for (var anc = node; anc && anc !== card && anc !== body && !isHidden(anc); anc = anc.parentElement) {
               anc.classList.remove('hidden');
               if (anc.removeAttribute) anc.removeAttribute('hidden');
               if (anc.getAttribute && anc.getAttribute('aria-hidden') === 'true') anc.setAttribute('aria-hidden', 'false');
-              anc = anc.parentElement;
             }
           }
         }
-
         var headings = card.querySelectorAll('h1, h2, h3, h4, h5');
         for (var h = 0; h < headings.length; h++) {
           var hd = headings[h];
           if (isHidden(hd)) continue;
           var ht = normText(hd).toLowerCase();
           if (ht === 'answer' || ht === 'correct answer' || ht === 'explanation' || ht === 'solution') {
-            var sectionBox = hd.parentElement;
-            var collected = '';
-            if (sectionBox && sectionBox !== card && sectionBox !== body && (!sectionBox.contains || !sectionBox.contains(m0.headerEl)) && normText(sectionBox).length < 55000) {
-              markSolution(sectionBox);
-              collected = normText(sectionBox);
-            } else {
+            var sBox = hd.parentElement, collected = '';
+            var wrapOk = sBox && sBox !== card && sBox !== body && (!m0 || !containsAnyAnchor(sBox, m0)) &&
+              normText(sBox).length < 65000 && !(sBox.querySelector && sBox.querySelector('[data-option], [role="radio"], [role="checkbox"]'));
+            if (wrapOk) { markSolution(sBox); collected = normText(sBox); }
+            else {
               markSolution(hd);
-              var sib = hd.nextElementSibling;
-              while (sib) {
-                if (isHidden(sib)) { sib = sib.nextElementSibling; continue; }
-                var stTxt = normText(sib);
-                if (/^(?:answer|correct answer|explanation|solution)$/i.test(stTxt) || strictBadgeRe.test(stTxt) || metaAnchorRe.test(stTxt)) break;
-                markSolution(sib);
-                collected += ' ' + stTxt;
-                sib = sib.nextElementSibling;
+              for (var sib = hd.nextElementSibling; sib; sib = sib.nextElementSibling) {
+                if (isHidden(sib)) continue;
+                var stt = normText(sib);
+                if (/^(?:answer|correct answer|explanation|solution)$/i.test(stt) || strictBadgeRe.test(stt) || metaAnchorRe.test(stt)) break;
+                markSolution(sib); collected += ' ' + stt;
               }
             }
             if (ht.indexOf('answer') !== -1 && !answerText) answerText = collected;
@@ -3320,13 +3733,10 @@ function(reveal, hideMeta, lockInput, seq) {
           }
         }
 
-        var seenOpt = {};
-        var optNodes = card.querySelectorAll('button, label, li, [role="radio"], [role="checkbox"], [data-option], [data-correct], [data-is-correct]');
-        var visibleCorrectOpts = [];
+        var seenOpt = {}, optNodes = card.querySelectorAll(OPT_SEL), visCorrect = [];
         for (var o = 0; o < optNodes.length; o++) {
           var on = optNodes[o];
-          if (isHidden(on)) continue;
-          if (on.closest && on.closest('.nitepad-exam-spoiler')) continue;
+          if (isHidden(on) || (on.closest && on.closest('.nitepad-exam-spoiler'))) continue;
           var ot = normText(on);
           if (ot.length < 1 || ot.length > 900) continue;
           var lead = ot.match(/^([A-D])(?:\s|\)|\.|:)/);
@@ -3337,58 +3747,42 @@ function(reveal, hideMeta, lockInput, seq) {
           }
           if (letter) {
             if (!c.reveal) on.classList.add('nitepad-exam-nolick');
-            var isMarked = on.getAttribute && (
-              on.getAttribute('data-correct') === 'true' ||
-              on.getAttribute('data-is-correct') === 'true' ||
-              on.getAttribute('aria-checked') === 'true'
-            );
-            if (isMarked && !seenOpt[letter]) {
-              seenOpt[letter] = true;
-              visibleCorrectOpts.push(letter);
-            }
+            var marked = on.getAttribute && (on.getAttribute('data-correct') === 'true' || on.getAttribute('data-is-correct') === 'true' || on.getAttribute('aria-checked') === 'true');
+            if (marked && !seenOpt[letter]) { seenOpt[letter] = 1; visCorrect.push(letter); }
             if (!c.reveal && on.removeAttribute) {
-              on.removeAttribute('data-correct');
-              on.removeAttribute('data-is-correct');
-              on.removeAttribute('aria-checked');
-              on.removeAttribute('aria-selected');
+              on.removeAttribute('data-correct'); on.removeAttribute('data-is-correct'); on.removeAttribute('aria-checked'); on.removeAttribute('aria-selected');
             }
           }
         }
-        if (visibleCorrectOpts.length >= 1 && visibleCorrectOpts.length <= 4) {
-          domOptions = visibleCorrectOpts;
-        }
+        if (visCorrect.length >= 1 && visCorrect.length <= 4) domOptions = visCorrect;
 
         var inputs = card.querySelectorAll('input, textarea');
         for (var ip = 0; ip < inputs.length; ip++) {
           var inp = inputs[ip];
           if (isHidden(inp)) continue;
           var wrap = inp.closest ? (inp.closest('form') || inp.parentElement) : inp.parentElement;
-          var target = (wrap && wrap !== card && wrap !== body && (!wrap.contains || !wrap.contains(m0.headerEl))) ? wrap : inp;
-          target.classList.add('nitepad-exam-spoiler');
-          if (target.setAttribute) target.setAttribute('data-np-spoiler', '1');
-          var itype = (inp.getAttribute && (inp.getAttribute('type') || '') || '').toLowerCase();
+          var tgt = (wrap && wrap !== card && wrap !== body && (!m0 || !containsAnyAnchor(wrap, m0)) && !hasStemContent(wrap, null)) ? wrap : inp;
+          tgt.classList.add('nitepad-exam-spoiler');
+          if (tgt.setAttribute) tgt.setAttribute('data-np-spoiler', '1');
+          var itype = ((inp.getAttribute && inp.getAttribute('type')) || '').toLowerCase();
           if (itype !== 'radio' && itype !== 'checkbox') {
-            target.classList.add('nitepad-exam-stale');
-            if (target.setAttribute) target.setAttribute('data-np-stale', '1');
+            tgt.classList.add('nitepad-exam-stale');
+            if (tgt.setAttribute) tgt.setAttribute('data-np-stale', '1');
           }
         }
 
-        var micro = card.querySelectorAll('span, div, p');
+        var micro = card.querySelectorAll('span, div, p, a, time, small, strong, b, label');
         for (var m = 0; m < micro.length; m++) {
           var me = micro[m];
-          if (isHidden(me) || (me.children && me.children.length > 2)) continue;
+          if (isHidden(me) || (me.children && me.children.length > 3)) continue;
           var mt = normText(me);
           if (mt === 'Your answer' || mt === 'Your answer \u2014' || mt === 'Your answer\u2014' || mt === 'Your answer -' || mt === 'Your answer-') {
-            me.classList.add('nitepad-exam-spoiler');
-            me.classList.add('nitepad-exam-stale');
-            if (me.setAttribute) {
-              me.setAttribute('data-np-spoiler', '1');
-              me.setAttribute('data-np-stale', '1');
-            }
+            me.classList.add('nitepad-exam-spoiler'); me.classList.add('nitepad-exam-stale');
+            if (me.setAttribute) { me.setAttribute('data-np-spoiler', '1'); me.setAttribute('data-np-stale', '1'); }
           } else if (mt === 'Correct' || mt === 'Incorrect' || mt === 'CorrectYour answer' || mt === 'Your answerCorrect' || mt === 'Correct Your answer' || mt === 'IncorrectYour answer' || mt === 'Incorrect Your answer') {
             me.classList.add('nitepad-exam-spoiler');
             if (me.setAttribute) me.setAttribute('data-np-spoiler', '1');
-          } else if (c.hideMeta && !c.reveal && metaAnchorRe.test(mt) && mt.length <= 108 && (!m0.badgeEl || !me.contains || !me.contains(m0.badgeEl))) {
+          } else if (c.hideMeta && !c.reveal && metaAnchorRe.test(mt) && mt.length <= 160 && (!m0 || !m0.badgeEl || !me.contains || !me.contains(m0.badgeEl)) && !hasStemContent(me, (m0 && m0.metaEl && me.contains && me.contains(m0.metaEl)) ? m0.metaEl : me)) {
             me.classList.add('nitepad-exam-spoiler');
             if (me.setAttribute) me.setAttribute('data-np-spoiler', '1');
           }
@@ -3396,14 +3790,11 @@ function(reveal, hideMeta, lockInput, seq) {
 
         if (c.reveal) {
           var dets = card.querySelectorAll('details');
-          for (var d = 0; d < dets.length; d++) {
-            if (!isHidden(dets[d])) dets[d].open = true;
-          }
+          for (var d = 0; d < dets.length; d++) if (!isHidden(dets[d])) dets[d].open = true;
           var btns = card.querySelectorAll('button, [role="button"], summary');
           for (var bti = 0; bti < btns.length; bti++) {
             var btn = btns[bti];
-            if (isHidden(btn)) continue;
-            if (btn.getAttribute && btn.getAttribute('data-nitepad-expanded') === '1') continue;
+            if (isHidden(btn) || (btn.getAttribute && btn.getAttribute('data-nitepad-expanded') === '1')) continue;
             var btx = normText(btn);
             if (btx.length > 0 && btx.length <= 42 && expandBtnRe.test(btx)) {
               if (btn.setAttribute) btn.setAttribute('data-nitepad-expanded', '1');
@@ -3412,61 +3803,70 @@ function(reveal, hideMeta, lockInput, seq) {
           }
         }
 
-        // Verify strictly 1 question marker remains visible.
+        // 9. Verify strictly 1 question remains visible and the card has non-empty visible content.
         var visibleMarkers = 1;
         for (var vm = 0; vm < subsequentMarkers.length; vm++) {
-          if (!isHidden(subsequentMarkers[vm].headerEl)) visibleMarkers++;
+          var smEl = subsequentMarkers[vm].headerEl;
+          if (!isHidden(smEl) && !isCssDisplayNone(smEl)) {
+            trimTailFrom(smEl, true);
+            if (!isHidden(smEl) && !isCssDisplayNone(smEl) && m0) {
+              var fLca = findLCA(m0.headerEl, smEl), fB = directChildContaining(fLca, smEl);
+              if (fB && !containsAnyAnchor(fB, m0)) {
+                for (var ft = fB; ft; ft = ft.nextElementSibling) if (!containsAnyAnchor(ft, m0)) hideNode(ft);
+              }
+            }
+            if (!isHidden(smEl) && !isCssDisplayNone(smEl)) visibleMarkers++;
+          }
         }
-
-        if (visibleMarkers > 1) {
-          root.classList.add('nitepad-exam-pending');
-          emit({ isolated: false, challenge: false, pending: false, badge: '', answer: '', explanation: '', options: [], visibleMarkers: visibleMarkers });
-          return;
+        if (visibleMarkers > 1) return emitFail('visible_markers_' + visibleMarkers, false, false, visibleMarkers, totalMarkers, 0, tier);
+        if (tier === 3) {
+          var oa = countDistinctOptionLetters(card);
+          if (oa.aNodes.length >= 2) return emitFail('multi_unanchored', false, false, oa.aNodes.length, oa.aNodes.length, 0, tier);
         }
+        var visInfo = countVisibleContent(card, !c.reveal);
+        if (visInfo.len < 5 && !visInfo.hasMedia) return emitFail('empty_card', true, false, 0, totalMarkers, visInfo.len, tier);
 
         root.classList.remove('nitepad-exam-pending');
-        var reportedBadge = m0.badgeText || m0.metaText || '';
-        emit({
-          isolated: true,
-          challenge: false,
-          pending: false,
-          badge: reportedBadge.slice(0, 120),
-          answer: answerText.trim().slice(0, 500),
-          explanation: explanationText.trim().slice(-1400),
-          options: domOptions,
-          visibleMarkers: visibleMarkers
+        var reportedBadge = m0 ? (m0.badgeText || m0.metaText || '') : '';
+        var payloadJson = emit({
+          isolated: true, challenge: false, pending: false, reason: isoReason,
+          badge: reportedBadge.slice(0, 120), answer: answerText.trim().slice(0, 500),
+          explanation: explanationText.trim().slice(-1400), options: domOptions,
+          visibleMarkers: 1, qCount: 1, visLen: visInfo.len, tier: tier
         });
-
         scheduleSpoilerScrub();
+        return payloadJson;
       } finally {
         window.__npMockApplying = false;
       }
     }
 
-    apply();
-
-    // Debounced MutationObserver keeps Q1 isolated across Next.js hydration and late DOM updates.
+    var resultJson = apply();
     if (!window.__npMockObserver && typeof MutationObserver !== 'undefined') {
       var obsTimer = 0;
       window.__npMockObserver = new MutationObserver(function() {
         if (window.__npMockApplying) return;
         if (obsTimer) clearTimeout(obsTimer);
-        obsTimer = setTimeout(apply, 60);
+        obsTimer = setTimeout(apply, 20);
       });
-      window.__npMockObserver.observe(root, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['class', 'style', 'hidden', 'data-np-hide']
-      });
+      window.__npMockObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-np-hide'] });
     }
+    return resultJson;
   } catch (err) {
     try {
       if (document && document.documentElement) document.documentElement.classList.add('nitepad-exam-pending');
-      if (window.NitepadMock && window.NitepadMock.onQuestionReady) {
-        window.NitepadMock.onQuestionReady(JSON.stringify({ isolated: false, challenge: false, pending: false, badge: '', answer: '', explanation: '', options: [], seq: typeof seq === 'number' ? seq : 0 }));
-      }
-    } catch (e2) {}
+      var errMsg = (err && err.message) ? String(err.message).replace(/[^a-zA-Z0-9_ :.-]/g, '').slice(0, 48) : 'exception';
+      var errJson = JSON.stringify({
+        isolated: false, challenge: false, pending: false, reason: 'js_error:' + errMsg,
+        badge: '', answer: '', explanation: '', options: [], visibleMarkers: 0, qCount: 0, visLen: 0, tier: 0,
+        seq: typeof seq === 'number' ? seq : 0
+      });
+      window.__npMockLastPayload = errJson;
+      if (window.NitepadMock && window.NitepadMock.onQuestionReady) window.NitepadMock.onQuestionReady(errJson);
+      return errJson;
+    } catch (e2) {
+      return null;
+    }
   }
 }
 """.trimIndent()
