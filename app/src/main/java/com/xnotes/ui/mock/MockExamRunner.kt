@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -429,17 +430,74 @@ internal fun MockRunnerScreen(
                         }
                     }
 
-                    HorizontalDivider(color = borderCol)
-                    // Native NTA/IIT response input bar
-                    ResponseInputBar(
-                        question = q,
-                        draft = session.draftResponse,
-                        enabled = inputsEnabled,
-                        onToggleOption = session::toggleOption,
-                        onAppendNumeric = session::appendNumericChar,
-                        onBackspaceNumeric = session::backspaceNumeric,
-                        onClearNumeric = { session.setNumericText("") },
-                    )
+                    val hasInlineOptions = q.kind != QuestionKind.NUMERICAL &&
+                        session.questionReady &&
+                        session.questionInlineOptions.size >= 4
+                    val showFallbackOptionBar = q.kind != QuestionKind.NUMERICAL &&
+                        session.questionReady &&
+                        session.questionInlineOptions.size < 4
+                    val accentHex = remember(accent, session.nightInvert) {
+                        if (session.nightInvert) null
+                        else String.format(Locale.US, "#%06X", accent.toArgb() and 0xFFFFFF)
+                    }
+                    LaunchedEffect(
+                        attempt.attemptId,
+                        attempt.currentIndex,
+                        session.draftResponse.selectedOptions,
+                        session.questionReady,
+                        session.questionInlineOptions,
+                        accentHex,
+                    ) {
+                        if (session.questionReady) {
+                            session.syncSelectedOptionsToWebView(
+                                selected = session.draftResponse.selectedOptions,
+                                accentHex = accentHex,
+                            )
+                        }
+                    }
+
+                    // Inline MCQ options live directly inside the WebView; keep the native bar for
+                    // numerical questions or as an automatic fallback when fewer than 4 options bind.
+                    when {
+                        q.kind == QuestionKind.NUMERICAL || showFallbackOptionBar -> {
+                            HorizontalDivider(color = borderCol)
+                            ResponseInputBar(
+                                question = q,
+                                draft = session.draftResponse,
+                                enabled = inputsEnabled,
+                                onToggleOption = session::toggleOption,
+                                onAppendNumeric = session::appendNumericChar,
+                                onBackspaceNumeric = session::backspaceNumeric,
+                                onClearNumeric = { session.setNumericText("") },
+                            )
+                        }
+                        hasInlineOptions -> {
+                            HorizontalDivider(color = c.borderSubtle)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(c.surface)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    if (q.kind == QuestionKind.MULTI_MCQ) stringResource(R.string.mock_select_multi_hint)
+                                    else stringResource(R.string.mock_select_single_hint),
+                                    color = c.inkSubtle,
+                                    fontSize = 11.sp,
+                                )
+                                if (!session.draftResponse.isBlank) {
+                                    Text(
+                                        "${stringResource(R.string.mock_your_answer)}: ${session.draftResponse.display(q.kind)}",
+                                        color = accent,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     HorizontalDivider(color = borderCol)
 
                     // Bottom NTA action buttons

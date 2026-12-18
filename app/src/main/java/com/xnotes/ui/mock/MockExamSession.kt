@@ -89,6 +89,7 @@ private const val CLOCK_JUMP_THRESHOLD_MS = 15_000L
 private const val WEBVIEW_FETCH_TIMEOUT_MS = 10_000L
 private const val INVERT_STYLE_ID = "nitepad-mock-invert"
 private const val LOG_TAG = "MockExamSession"
+private val HEX_COLOR_RE = Regex("^#[0-9a-fA-F]{6}$")
 private const val HTTP_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
@@ -114,6 +115,7 @@ class MockExamBridge(
     private val onReady: (String) -> Unit,
     private val onHtmlCaptured: (Int, String) -> Unit,
     private val onSecurity: (String, String) -> Unit = { _, _ -> },
+    private val onOptionSelect: (String, Int) -> Unit = { _, _ -> },
 ) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -122,6 +124,15 @@ class MockExamBridge(
         if (payloadJson.length > MAX_BRIDGE_PAYLOAD_CHARS) return
         main.post {
             runCatching { if (isTrustedOrigin()) onReady(payloadJson) }
+        }
+    }
+
+    @JavascriptInterface
+    fun onOptionToggle(letter: String, seq: Int) {
+        val clean = letter.trim().uppercase(Locale.US)
+        if (clean.length != 1 || clean[0] !in 'A'..'D') return
+        main.post {
+            runCatching { if (isTrustedOrigin()) onOptionSelect(clean, seq) }
         }
     }
 
@@ -253,6 +264,9 @@ class MockExamSession(context: Context) {
         private set
     var questionReady by mutableStateOf(false)
         private set
+    var questionInlineOptions by mutableStateOf<Set<String>>(emptySet())
+        private set
+    private var lastAccentHex: String? = null
     var questionIsolationFailed by mutableStateOf(false)
         private set
     var questionNeedsChallenge by mutableStateOf(false)
@@ -1203,6 +1217,7 @@ class MockExamSession(context: Context) {
         lastReadySig = ""
         questionLoading = false
         questionReady = false
+        questionInlineOptions = emptySet()
         questionError = null
         questionIsolationFailed = false
         questionNeedsChallenge = false
@@ -1488,6 +1503,7 @@ class MockExamSession(context: Context) {
             }
             QuestionKind.NUMERICAL -> draftResponse
         }
+        syncSelectedOptionsToWebView()
     }
 
     fun appendNumericChar(ch: Char) {
@@ -1536,6 +1552,7 @@ class MockExamSession(context: Context) {
         val updated = a.questions.toMutableList()
         updated[idx] = updated[idx].copy(response = UserResponse(), visited = true)
         commitAttempt(a.copy(questions = updated))
+        syncSelectedOptionsToWebView()
     }
 
     private fun checkCadenceOnSave(a: MockAttempt, idx: Int, wasBlank: Boolean): Pair<IntegrityReport, String?> {
@@ -2054,6 +2071,7 @@ class MockExamSession(context: Context) {
         questionDiagnostic = null
         questionLoading = true
         questionReady = false
+        questionInlineOptions = emptySet()
         revealJob?.cancel()
         isolationRetryJob?.cancel()
         hydrationGuardJob?.cancel()
@@ -2095,6 +2113,11 @@ class MockExamSession(context: Context) {
             onReady = { payload -> handleQuestionReady(payload, fromDirectReturn = false) },
             onHtmlCaptured = { token, html -> handleLoaderPayload(token, html) },
             onSecurity = { kindId, detail -> onWebSecurityEvent(kindId, detail) },
+            onOptionSelect = { letter, seq ->
+                if (seq == loadSeq && !loadedReveal && questionReady) {
+                    toggleOption(letter)
+                }
+            },
         )
         wv.addJavascriptInterface(bridge, BRIDGE_NAME)
         wv.webViewClient = object : WebViewClient() {
@@ -2126,6 +2149,7 @@ class MockExamSession(context: Context) {
                 if (target !== webView || url == "about:blank") return
                 questionLoading = true
                 questionReady = false
+                questionInlineOptions = emptySet()
                 questionIsolationFailed = false
                 questionNeedsChallenge = false
                 questionDiagnostic = null
@@ -2187,6 +2211,7 @@ class MockExamSession(context: Context) {
                     hydrationGuardJob?.cancel()
                     questionLoading = false
                     questionReady = false
+                    questionInlineOptions = emptySet()
                     questionIsolationFailed = false
                     questionNeedsChallenge = false
                     questionDiagnostic = null
@@ -2204,6 +2229,7 @@ class MockExamSession(context: Context) {
                     webViewAlive = false
                     questionLoading = false
                     questionReady = false
+                    questionInlineOptions = emptySet()
                     questionIsolationFailed = false
                     questionNeedsChallenge = false
                     questionDiagnostic = null
@@ -2267,6 +2293,7 @@ class MockExamSession(context: Context) {
         hydrationGuardJob?.cancel()
         questionLoading = false
         questionReady = false
+        questionInlineOptions = emptySet()
         questionIsolationFailed = false
         questionNeedsChallenge = true
         questionDiagnostic = null
@@ -2284,6 +2311,7 @@ class MockExamSession(context: Context) {
         hydrationGuardJob?.cancel()
         questionLoading = false
         questionReady = false
+        questionInlineOptions = emptySet()
         questionNeedsChallenge = false
         webView?.alpha = 0f
         if (lastHttpErrorStatus == 404 || lastHttpErrorStatus == 410 || lastHttpErrorStatus == 429 || lastHttpErrorStatus in 500..599) {
@@ -2364,7 +2392,16 @@ class MockExamSession(context: Context) {
         val badge = parsed.optString("badge")
         val answerText = parsed.optString("answer")
         val explanationText = parsed.optString("explanation")
-        val readySig = "$seq|${if (loadedReveal) 1 else 0}|${if (loadedHideMeta) 1 else 0}|$badge|${answerText.length}|${explanationText.length}|${parsed.optJSONArray("options")?.toString().orEmpty()}"
+        val boundArr = if (loadedReveal) null else parsed.optJSONArray("boundOptions")
+        val parsedBound = buildSet {
+            if (boundArr != null) {
+                for (i in 0 until boundArr.length()) {
+                    val lt = boundArr.optString(i).trim().uppercase(Locale.US)
+                    if (lt.length == 1 && lt[0] in 'A'..'D') add(lt)
+                }
+            }
+        }
+        val readySig = "$seq|${if (loadedReveal) 1 else 0}|${if (loadedHideMeta) 1 else 0}|$badge|${answerText.length}|${explanationText.length}|${parsed.optJSONArray("options")?.toString().orEmpty()}|${parsedBound.sorted().joinToString(",")}"
         if (questionReady && readySig == lastReadySig) {
             webView?.alpha = 1f
             return
@@ -2426,10 +2463,15 @@ class MockExamSession(context: Context) {
             }
         }
         val wasReady = questionReady
+        val effectiveBound = if (!loadedReveal && currentLoadedKind() != QuestionKind.NUMERICAL && parsedBound.size >= 4) parsedBound else emptySet()
+        questionInlineOptions = effectiveBound
         questionIsolationFailed = false
         questionNeedsChallenge = false
         questionLoading = false
         questionReady = true
+        if (!loadedReveal && effectiveBound.isNotEmpty()) {
+            syncSelectedOptionsToWebView()
+        }
         if (!wasReady && tier == 3) {
             Log.w(LOG_TAG, "Isolated question via anchorless fallback (seq=$seq, reason=$reason, len=$visLen, direct=$fromDirectReturn)")
         }
@@ -2465,8 +2507,36 @@ class MockExamSession(context: Context) {
         }
     }
 
+    private fun currentLoadedKind(): QuestionKind? {
+        val a = currentAttempt ?: return null
+        val q = loadedQuestionId?.let { id -> a.questions.firstOrNull { it.id == id } }
+            ?: a.questions.getOrNull(a.currentIndex)
+        return q?.kind
+    }
+
+    internal fun syncSelectedOptionsToWebView(selected: Set<String> = draftResponse.selectedOptions) {
+        syncSelectedOptionsToWebView(selected, lastAccentHex)
+    }
+
+    internal fun syncSelectedOptionsToWebView(selected: Set<String>, accentHex: String?) {
+        val safeHex = accentHex?.takeIf { HEX_COLOR_RE.matches(it) }
+        lastAccentHex = safeHex
+        val wv = webView ?: return
+        if (loadedReveal || !questionReady) return
+        val clean = selected.asSequence()
+            .map { it.trim().uppercase(Locale.US) }
+            .filter { it.length == 1 && it[0] in 'A'..'D' }
+            .sorted()
+            .joinToString(",") { "'$it'" }
+        val hexArg = safeHex?.let { "'$it'" } ?: "null"
+        runCatching {
+            wv.evaluateJavascript("(function(){try{if(window.__npSetSelected)window.__npSetSelected([$clean],$hexArg);}catch(e){}})();", null)
+        }
+    }
+
     private fun injectExamMode(wv: WebView, revealSolution: Boolean, hideMeta: Boolean, lockInput: Boolean, seq: Int) {
-        val script = "($EXAM_MODE_JS)(${if (revealSolution) "true" else "false"}, ${if (hideMeta) "true" else "false"}, ${if (lockInput) "true" else "false"}, $seq);"
+        val allowSelect = !revealSolution && lockInput && currentLoadedKind() != QuestionKind.NUMERICAL
+        val script = "($EXAM_MODE_JS)(${if (revealSolution) "true" else "false"}, ${if (hideMeta) "true" else "false"}, ${if (lockInput) "true" else "false"}, $seq, ${if (allowSelect) "true" else "false"});"
         runCatching {
             wv.evaluateJavascript(script) { raw ->
                 if (seq != loadSeq || webView !== wv) return@evaluateJavascript
@@ -2811,8 +2881,8 @@ class MockExamSession(context: Context) {
  * auto-expands solutions in review (`reveal = true`), and reports extracted key signals back to
  * [MockExamBridge.onQuestionReady]. Never falls back to revealing `document.body`.
  */
-internal val EXAM_MODE_JS = """
-function(reveal, hideMeta, lockInput, seq) {
+internal val EXAM_MODE_JS_PART1 = """
+function(reveal, hideMeta, lockInput, seq, allowSelect) {
   try {
     var root = document.documentElement;
     var styleId = 'nitepad-mock-exam-style';
@@ -2827,6 +2897,10 @@ function(reveal, hideMeta, lockInput, seq) {
         'html.nitepad-exam-locked .nitepad-exam-spoiler, html.nitepad-exam-locked [data-np-spoiler="1"] { display: none !important; visibility: hidden !important; }',
         'html.nitepad-exam-locked, html.nitepad-exam-locked * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }',
         'html.nitepad-exam-locked .nitepad-exam-nolick, html.nitepad-exam-locked .nitepad-mock-card a { pointer-events: none !important; }',
+        'html.nitepad-exam-locked .nitepad-exam-nolick { background: var(--np-opt-bg, #f8fafc) !important; border-color: var(--np-opt-border, #cbd5e1) !important; box-shadow: none !important; }',
+        'html.nitepad-exam-locked [data-np-opt] { pointer-events: auto !important; cursor: pointer !important; -webkit-tap-highlight-color: transparent !important; background: var(--np-opt-bg, #f8fafc) !important; border: 1.5px solid var(--np-opt-border, #cbd5e1) !important; border-radius: 10px !important; box-shadow: none !important; outline: none !important; transition: background-color 120ms ease, border-color 120ms ease !important; }',
+        'html.nitepad-exam-locked [data-np-opt] * { pointer-events: none !important; }',
+        'html.nitepad-exam-locked [data-np-opt][data-np-selected="1"] { background: var(--np-opt-sel-bg, rgba(37,99,235,0.13)) !important; border-color: var(--np-opt-sel-border, #2563eb) !important; box-shadow: inset 4px 0 0 var(--np-opt-sel-border, #2563eb) !important; }',
         'html.nitepad-exam-revealed .nitepad-exam-solution { display: block !important; visibility: visible !important; opacity: 1 !important; max-height: none !important; height: auto !important; overflow: visible !important; }',
         'html.nitepad-exam-revealed .nitepad-exam-stale, html.nitepad-exam-revealed [data-np-stale="1"] { display: none !important; }',
         'nav, aside, body > header, body > footer { display: none !important; }',
@@ -2838,18 +2912,60 @@ function(reveal, hideMeta, lockInput, seq) {
     }
 
     var prevCfg = window.__npMockCfg;
+    var lockVal = lockInput === undefined ? !reveal : !!lockInput;
     var cfg = {
       reveal: !!reveal,
       hideMeta: !!hideMeta,
-      lockInput: lockInput === undefined ? !reveal : !!lockInput,
+      lockInput: lockVal,
+      allowSelect: allowSelect === undefined ? (!reveal && lockVal) : (!!allowSelect && !reveal && lockVal),
       seq: typeof seq === 'number' ? seq : (prevCfg ? prevCfg.seq : 0),
-      lastSig: (prevCfg && prevCfg.seq === seq && prevCfg.reveal === !!reveal && prevCfg.hideMeta === !!hideMeta) ? prevCfg.lastSig : '',
+      lastSig: (prevCfg && prevCfg.seq === seq && prevCfg.reveal === !!reveal && prevCfg.hideMeta === !!hideMeta && prevCfg.allowSelect === (allowSelect === undefined ? (!reveal && lockVal) : (!!allowSelect && !reveal && lockVal))) ? prevCfg.lastSig : '',
       scrubbed: (prevCfg && prevCfg.seq === seq && prevCfg.reveal === !!reveal) ? prevCfg.scrubbed : false,
       scrubTimer: prevCfg ? prevCfg.scrubTimer : 0,
       lastSecAt: prevCfg ? prevCfg.lastSecAt : 0
     };
     window.__npMockCfg = cfg;
+    if (!window.__npSelected || !prevCfg || prevCfg.seq !== cfg.seq || cfg.reveal) window.__npSelected = {};
     var gcs = (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') ? window.getComputedStyle : null;
+
+    function applySelection() {
+      var c = window.__npMockCfg;
+      if (!c || c.reveal) return;
+      var sel = window.__npSelected || {};
+      var wasApplying = !!window.__npMockApplying;
+      window.__npMockApplying = true;
+      try {
+        var nodes = document.querySelectorAll('[data-np-opt]');
+        for (var i = 0; i < nodes.length; i++) {
+          var lt = nodes[i].getAttribute('data-np-opt');
+          if (sel[lt]) nodes[i].setAttribute('data-np-selected', '1');
+          else nodes[i].removeAttribute('data-np-selected');
+        }
+      } finally {
+        window.__npMockApplying = wasApplying;
+      }
+    }
+    window.__npSetSelected = function(list, accentHex) {
+      var next = {};
+      if (list && list.length) {
+        for (var i = 0; i < list.length; i++) {
+          var lt = String(list[i] || '').toUpperCase();
+          if (/^[A-D]$/.test(lt)) next[lt] = 1;
+        }
+      }
+      window.__npSelected = next;
+      if (root && root.style && root.style.setProperty) {
+        if (accentHex && /^#[0-9a-fA-F]{6}$/.test(accentHex)) {
+          var rgb = parseInt(accentHex.slice(1, 3), 16) + ',' + parseInt(accentHex.slice(3, 5), 16) + ',' + parseInt(accentHex.slice(5, 7), 16);
+          root.style.setProperty('--np-opt-sel-border', accentHex);
+          root.style.setProperty('--np-opt-sel-bg', 'rgba(' + rgb + ',0.13)');
+        } else if (root.style.removeProperty) {
+          root.style.removeProperty('--np-opt-sel-border');
+          root.style.removeProperty('--np-opt-sel-bg');
+        }
+      }
+      applySelection();
+    };
 
     function reportSec(kind, detail) {
       var now = Date.now ? Date.now() : 0;
@@ -2874,6 +2990,73 @@ function(reveal, hideMeta, lockInput, seq) {
       };
       var evNames = ['copy', 'cut', 'contextmenu', 'dragstart', 'selectstart', 'beforecopy'];
       for (var ei = 0; ei < evNames.length; ei++) document.addEventListener(evNames[ei], blockEv, true);
+      function findOptTarget(t) {
+        var el = t;
+        while (el && el !== root && el !== document) {
+          if (el.getAttribute && el.getAttribute('data-np-opt')) return el;
+          el = el.parentElement || el.parentNode;
+        }
+        return null;
+      }
+      function isInteractiveNode(t) {
+        var el = t;
+        while (el && el !== root && el !== document) {
+          var tag = el.tagName;
+          if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'SUMMARY' || tag === 'LABEL' || tag === 'DETAILS') return true;
+          var rl = el.getAttribute && el.getAttribute('role');
+          if (rl === 'button' || rl === 'radio' || rl === 'checkbox' || rl === 'link' || rl === 'tab' || rl === 'switch') return true;
+          el = el.parentElement || el.parentNode;
+        }
+        return false;
+      }
+      function killEv(e) {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      }
+      function toggleOptNode(opt, c) {
+        var lt = opt.getAttribute('data-np-opt');
+        if (!/^[A-D]$/.test(lt)) return;
+        try {
+          if (window.NitepadMock && window.NitepadMock.onOptionToggle) window.NitepadMock.onOptionToggle(lt, c.seq);
+        } catch (be) {}
+      }
+      document.addEventListener('click', function(e) {
+        var c = window.__npMockCfg;
+        if (!c || !c.lockInput || c.reveal) return;
+        var opt = findOptTarget(e.target);
+        if (opt) {
+          killEv(e);
+          if (c.allowSelect) toggleOptNode(opt, c);
+          return false;
+        }
+        var t = e.target;
+        var inCard = false;
+        for (var p = t; p && p !== root && p !== document; p = p.parentElement || p.parentNode) {
+          if (p.classList && p.classList.contains('nitepad-mock-card')) { inCard = true; break; }
+        }
+        if (inCard || isInteractiveNode(t)) { killEv(e); return false; }
+      }, true);
+      var ptrEvs = ['mousedown', 'mouseup', 'pointerup'];
+      for (var pe = 0; pe < ptrEvs.length; pe++) {
+        document.addEventListener(ptrEvs[pe], function(e) {
+          var c = window.__npMockCfg;
+          if (!c || !c.lockInput || c.reveal) return;
+          if (findOptTarget(e.target) || isInteractiveNode(e.target)) {
+            if (e.stopPropagation) e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+          }
+        }, true);
+      }
+      var formEvs = ['submit', 'change'];
+      for (var fe = 0; fe < formEvs.length; fe++) {
+        document.addEventListener(formEvs[fe], function(e) {
+          var c = window.__npMockCfg;
+          if (!c || !c.lockInput || c.reveal) return;
+          killEv(e);
+          return false;
+        }, true);
+      }
       document.addEventListener('keydown', function(e) {
         var c = window.__npMockCfg;
         if (!c || !c.lockInput) return;
@@ -2884,6 +3067,16 @@ function(reveal, hideMeta, lockInput, seq) {
           if (e.stopPropagation) e.stopPropagation();
           reportSec('blocked_shortcut', 'web:' + k);
           return false;
+        }
+        if (!c.reveal && !mod && (k === 'enter' || k === ' ')) {
+          var kt = e.target || document.activeElement;
+          var kOpt = findOptTarget(kt);
+          if (kOpt) {
+            killEv(e);
+            if (c.allowSelect) toggleOptNode(kOpt, c);
+            return false;
+          }
+          if (isInteractiveNode(kt)) { killEv(e); return false; }
         }
       }, true);
     }
@@ -2922,6 +3115,11 @@ function(reveal, hideMeta, lockInput, seq) {
     var promoRe = /(?:Ultimate\s+Online\s+Test\s+Series|Transform\s+Your\s+JEE|Plans\s+start\s+at|Start\s+free\s+trial|Free\s+chapter\s+test|Test\s+yourself\s+on|Access\s+valid\s+till|Predictive\s+Percentile)/i;
     var stopHeadingRe = /^(?:Free\s+chapter\s+test|Test\s+yourself\s+on|Start\s+a\s+\d+-question\s+test|Similar\s+questions|Related\s+questions|More\s+questions|Recommended(?:\s+questions)?|Questions\s+Asked\s+from|Previous\s+Question|Next\s+Question|JEE\s+(?:Main|Advanced)\s+subjects|Browse\s+every\s+chapter|.+?\s+by\s+paper|(?:MCQ|Numerical|Integer|Match).*questions\s+per\s+paper)$/i;
     var expandBtnRe = /^(?:show|view|see|reveal|check|open)\s+(?:the\s+)?(?:answer|solution|explanation)(?:\s*(?:&|and)\s*(?:solution|explanation))?$/i;
+    var spoilerActionRe = /^(?:(?:show|view|see|reveal|check|open|verify|hide|watch|get|read|toggle)\s+(?:the\s+|my\s+)?(?:answer|ans\.?|solution|explanation|hint|video(?:\s+solution)?|answer\s+key|key|result|doubt|discussion|notes?)(?:\s*(?:&|and)\s*(?:solution|explanation|hint))?|check(?:\s+my)?(?:\s+answer)?|submit(?:\s+answer)?|verify|hint|solution|explanation|answer|bookmark|saved?|report(?:\s+(?:error|issue|bug|question))?|share|discuss(?:ion)?|ask\s+(?:a\s+)?doubt|like|dislike|upvote|downvote|copy(?:\s+link)?|add\s+to\s+.*|save\s+question|(?:view\s+)?comments?|clear(?:\s+response)?|reset|try\s+again|re-?attempt|practice|start\s+test)$/i;
+    var spoilerAriaRe = /(?:check|show|view|reveal|verify|answer|solution|explanation|bookmark|report|share|doubt|comment|hint|video|like|dislike|copy|reset|clear|submit)/i;
+    var inlinePromptRe = /^(?:enter\s+(?:your\s+)?(?:answer|value|number)|type\s+(?:your\s+)?answer|your\s+response|numerical\s+input)\s*:?$/i;
+    var statsChipRe = /^(?:accuracy|difficulty|avg\.?\s*time|attempted\s+by|you\s+scored|your\s+status|status\s*:|\d+%\s*(?:got\s+it\s+right|correct|accuracy|students|users))/i;
+    var nonHeadAnsRe = /^(?:correct\s+)?(?:answer|ans\.?)\s*(?:is|:|=)\s*(?:\(?[A-D]\)?|[+\-]?\d)/i;
     var structuralSkip = { SCRIPT: 1, STYLE: 1, LINK: 1, NOSCRIPT: 1, TEMPLATE: 1, META: 1 };
     var textSkip = { SCRIPT: 1, STYLE: 1, LINK: 1, NOSCRIPT: 1, TEMPLATE: 1, META: 1, SVG: 1 };
     var MEDIA_SEL = 'img, table, .katex, math, canvas, button, input, textarea, [role="radio"], [role="checkbox"], h2, h3';
@@ -2979,12 +3177,16 @@ function(reveal, hideMeta, lockInput, seq) {
     }
 
     function clearMarks() {
+      var prevSp = document.querySelectorAll('[data-np-spoiler="1"]');
+      for (var si = 0; si < prevSp.length; si++) {
+        if (prevSp[si].getAttribute && prevSp[si].getAttribute('aria-hidden') === 'true' && prevSp[si].removeAttribute) prevSp[si].removeAttribute('aria-hidden');
+      }
       var cls = ['nitepad-mock-hidden', 'nitepad-exam-spoiler', 'nitepad-exam-solution', 'nitepad-exam-stale', 'nitepad-exam-nolick', 'nitepad-mock-card'];
       for (var ci = 0; ci < cls.length; ci++) {
         var ns = document.querySelectorAll('.' + cls[ci]);
         for (var ni = 0; ni < ns.length; ni++) ns[ni].classList.remove(cls[ci]);
       }
-      var attrs = ['data-np-hide', 'data-np-spoiler', 'data-np-stale'];
+      var attrs = ['data-np-hide', 'data-np-spoiler', 'data-np-stale', 'data-np-opt', 'data-np-selected'];
       for (var ai = 0; ai < attrs.length; ai++) {
         var an = document.querySelectorAll('[' + attrs[ai] + ']');
         for (var aj = 0; aj < an.length; aj++) an[aj].removeAttribute(attrs[ai]);
@@ -3192,20 +3394,50 @@ function(reveal, hideMeta, lockInput, seq) {
       return { len: len, hasMedia: hasMedia };
     }
 
+    function extractOptLetter(el, strict) {
+      if (!el) return null;
+      if (el.getAttribute) {
+        var attr = (el.getAttribute('data-option') || el.getAttribute('value') || '').trim().toUpperCase();
+        if (/^[A-D]$/.test(attr)) return attr;
+      }
+      var ot = normText(el);
+      if (ot.length > 900) return null;
+      var kids = el.children;
+      if (kids && kids.length >= 1) {
+        var fk = kids[0];
+        if (!strict || kids.length >= 2 || fk.tagName !== 'P') {
+          var fm = normText(fk).match(/^\(?([A-D])\)?[\.\):]?$/);
+          if (fm) return fm[1];
+          if (strict && el.tagName !== 'P' && el.tagName !== 'TR' && el.tagName !== 'TABLE') {
+            var leaf = fk;
+            for (var dep = 0; dep < 3 && leaf && leaf.children && leaf.children.length >= 1; dep++) {
+              leaf = leaf.children[0];
+              if (leaf.tagName !== 'P') {
+                var lfm = normText(leaf).match(/^\(?([A-D])\)?[\.\):]?$/);
+                if (lfm) return lfm[1];
+              }
+            }
+          }
+        }
+      }
+      if (ot.length < 1) return null;
+      if (/^\(?([A-D])\)?$/.test(ot)) return ot.replace(/[^A-D]/g, '');
+      if (strict) {
+        if (el.tagName === 'TR' || el.tagName === 'TABLE' || el.tagName === 'THEAD' || el.tagName === 'TBODY') return null;
+        var sm = ot.match(/^(?:\(?([A-D])\)?[\.\):]|\(([A-D])\))\s+\S/);
+        return sm ? (sm[1] || sm[2]) : null;
+      }
+      var lead = ot.match(/^\(?([A-D])\)?(?:\s|\)|\.|:)/);
+      return lead ? lead[1] : null;
+    }
+
     function countDistinctOptionLetters(scope) {
       if (!scope || !scope.querySelectorAll) return { distinct: 0, aNodes: [] };
       var nodes = scope.querySelectorAll(OPT_SEL), seen = {}, distinct = 0, aNodes = [];
       for (var i = 0; i < nodes.length; i++) {
         var on = nodes[i];
         if (isHidden(on)) continue;
-        var ot = normText(on);
-        if (ot.length < 1 || ot.length > 900) continue;
-        var lead = ot.match(/^([A-D])(?:\s|\)|\.|:)/);
-        var letter = lead ? lead[1] : (ot.length === 1 && /[A-D]/.test(ot) ? ot : null);
-        if (!letter && on.getAttribute) {
-          var attr = (on.getAttribute('data-option') || on.getAttribute('value') || '').toUpperCase();
-          if (/^[A-D]$/.test(attr)) letter = attr;
-        }
+        var letter = extractOptLetter(on, false);
         if (letter) {
           if (!seen[letter]) { seen[letter] = 1; distinct++; }
           if (letter === 'A') {
@@ -3226,13 +3458,14 @@ function(reveal, hideMeta, lockInput, seq) {
       if (obj.qCount === undefined) obj.qCount = obj.visibleMarkers || 0;
       if (obj.visLen === undefined) obj.visLen = -1;
       if (obj.tier === undefined) obj.tier = 0;
+      if (obj.boundOptions === undefined) obj.boundOptions = [];
       var json = JSON.stringify(obj);
       window.__npMockLastPayload = json;
       var sig = [
         obj.isolated ? '1' : '0', obj.challenge ? '1' : '0', obj.pending ? '1' : '0',
         obj.badge || '', (obj.answer || '').length, (obj.explanation || '').length,
-        (obj.options || []).join(','), obj.visibleMarkers || 0, obj.reason || '',
-        cfg.reveal ? '1' : '0', cfg.hideMeta ? '1' : '0', cfg.seq
+        (obj.options || []).join(','), (obj.boundOptions || []).join(','), obj.visibleMarkers || 0,
+        obj.reason || '', cfg.reveal ? '1' : '0', cfg.hideMeta ? '1' : '0', cfg.allowSelect ? '1' : '0', cfg.seq
       ].join('|');
       // Only suppress redundant bridge emissions once isolation succeeded; failed/pending passes always emit.
       if (obj.isolated && sig === cfg.lastSig) return json;
@@ -3247,7 +3480,7 @@ function(reveal, hideMeta, lockInput, seq) {
       root.classList.add('nitepad-exam-pending');
       return emit({
         isolated: false, challenge: !!challenge, pending: !!pending, reason: reason || '',
-        badge: '', answer: '', explanation: '', options: [],
+        badge: '', answer: '', explanation: '', options: [], boundOptions: [],
         visibleMarkers: visMarkers || 0, qCount: qCount || 0, visLen: visLen || 0, tier: tier || 0
       });
     }
@@ -3265,6 +3498,7 @@ function(reveal, hideMeta, lockInput, seq) {
           for (var i = 0; i < sp.length; i++) {
             var node = sp[i];
             if (node.classList && node.classList.contains('nitepad-mock-card')) continue;
+            if (node.querySelector && node.querySelector('[data-np-opt]')) continue;
             if (node.setAttribute) node.setAttribute('aria-hidden', 'true');
             var kids = node.querySelectorAll ? node.querySelectorAll('*') : [];
             if (kids.length === 0) node.textContent = '';
@@ -3275,7 +3509,9 @@ function(reveal, hideMeta, lockInput, seq) {
         }
       }, 800);
     }
+""".trimIndent()
 
+internal val EXAM_MODE_JS_PART2 = """
     function apply() {
       if (window.__npMockApplying) return window.__npMockLastPayload || null;
       window.__npMockApplying = true;
@@ -3709,82 +3945,195 @@ function(reveal, hideMeta, lockInput, seq) {
             }
           }
         }
+        function markSpoiler(node, stale, allowMeta) {
+          if (!node || node === card || node === body || isHidden(node) || (m0 && !allowMeta && containsAnyAnchor(node, m0))) return false;
+          if (node.getAttribute && node.getAttribute('data-np-opt')) return false;
+          if (node.querySelector && node.querySelector('[data-np-opt]')) return false;
+          node.classList.add('nitepad-exam-spoiler');
+          if (node.setAttribute) {
+            node.setAttribute('data-np-spoiler', '1');
+            if (!c.reveal) node.setAttribute('aria-hidden', 'true');
+          }
+          if (stale) {
+            node.classList.add('nitepad-exam-stale');
+            if (node.setAttribute) node.setAttribute('data-np-stale', '1');
+          }
+          return true;
+        }
+        function markSolutionFromHeading(hd, ht) {
+          var sBox = hd.parentElement, collected = '';
+          var wrapOk = sBox && sBox !== card && sBox !== body && (!m0 || !containsAnyAnchor(sBox, m0)) &&
+            normText(sBox).length < 65000 && !(sBox.querySelector && sBox.querySelector('[data-option], [role="radio"], [role="checkbox"], [data-np-opt]'));
+          if (wrapOk) { markSolution(sBox); collected = normText(sBox); }
+          else {
+            markSolution(hd);
+            for (var sib = hd.nextElementSibling; sib; sib = sib.nextElementSibling) {
+              if (isHidden(sib)) continue;
+              var stt = normText(sib);
+              if (/^(?:answer|correct\s+answer|explanation|solution)\s*:?$/i.test(stt) || strictBadgeRe.test(stt) || metaAnchorRe.test(stt)) break;
+              markSolution(sib); collected += ' ' + stt;
+            }
+          }
+          if (ht.indexOf('answer') !== -1 && !answerText) answerText = collected;
+          if ((ht.indexOf('explanation') === 0 || ht.indexOf('solution') === 0) && !explanationText) explanationText = collected;
+        }
         var headings = card.querySelectorAll('h1, h2, h3, h4, h5');
         for (var h = 0; h < headings.length; h++) {
           var hd = headings[h];
           if (isHidden(hd)) continue;
-          var ht = normText(hd).toLowerCase();
+          var ht = normText(hd).toLowerCase().replace(/:$/, '');
           if (ht === 'answer' || ht === 'correct answer' || ht === 'explanation' || ht === 'solution') {
-            var sBox = hd.parentElement, collected = '';
-            var wrapOk = sBox && sBox !== card && sBox !== body && (!m0 || !containsAnyAnchor(sBox, m0)) &&
-              normText(sBox).length < 65000 && !(sBox.querySelector && sBox.querySelector('[data-option], [role="radio"], [role="checkbox"]'));
-            if (wrapOk) { markSolution(sBox); collected = normText(sBox); }
-            else {
-              markSolution(hd);
-              for (var sib = hd.nextElementSibling; sib; sib = sib.nextElementSibling) {
-                if (isHidden(sib)) continue;
-                var stt = normText(sib);
-                if (/^(?:answer|correct answer|explanation|solution)$/i.test(stt) || strictBadgeRe.test(stt) || metaAnchorRe.test(stt)) break;
-                markSolution(sib); collected += ' ' + stt;
-              }
-            }
-            if (ht.indexOf('answer') !== -1 && !answerText) answerText = collected;
-            if ((ht === 'explanation' || ht === 'solution') && !explanationText) explanationText = collected;
+            markSolutionFromHeading(hd, ht);
           }
         }
-
-        var seenOpt = {}, optNodes = card.querySelectorAll(OPT_SEL), visCorrect = [];
+        var rawBadgeTxt = m0 ? (m0.badgeText || '') : '';
+        var isNumericBadge = /\b(?:numeric(?:al)?|integer|decimal|subjective|fill\s+in\s+the\s+blank)\b/i.test(rawBadgeTxt) && !/\bmcq\b/i.test(rawBadgeTxt);
+        var canBindInline = !!(c.allowSelect && !isNumericBadge);
+        var optNodes = card.querySelectorAll(OPT_SEL);
+        var seenOpt = {}, visCorrect = [], optMap = { A: null, B: null, C: null, D: null }, optPrio = { A: 0, B: 0, C: 0, D: 0 };
         for (var o = 0; o < optNodes.length; o++) {
           var on = optNodes[o];
           if (isHidden(on) || (on.closest && on.closest('.nitepad-exam-spoiler'))) continue;
-          var ot = normText(on);
-          if (ot.length < 1 || ot.length > 900) continue;
-          var lead = ot.match(/^([A-D])(?:\s|\)|\.|:)/);
-          var letter = lead ? lead[1] : (ot.length === 1 && /[A-D]/.test(ot) ? ot : null);
-          if (!letter && on.getAttribute) {
-            var attr = (on.getAttribute('data-option') || on.getAttribute('value') || '').toUpperCase();
-            if (/^[A-D]$/.test(attr)) letter = attr;
+          var letter = extractOptLetter(on, false);
+          if (!letter) continue;
+          if (!c.reveal && on.tagName !== 'INPUT') on.classList.add('nitepad-exam-nolick');
+          var marked = on.getAttribute && (on.getAttribute('data-correct') === 'true' || on.getAttribute('data-is-correct') === 'true' || on.getAttribute('aria-checked') === 'true');
+          if (marked && !seenOpt[letter]) { seenOpt[letter] = 1; visCorrect.push(letter); }
+          if (!c.reveal && on.removeAttribute) {
+            on.removeAttribute('data-correct'); on.removeAttribute('data-is-correct');
+            on.removeAttribute('aria-checked'); on.removeAttribute('aria-selected');
+            on.removeAttribute('data-selected'); on.removeAttribute('data-state');
           }
-          if (letter) {
-            if (!c.reveal) on.classList.add('nitepad-exam-nolick');
-            var marked = on.getAttribute && (on.getAttribute('data-correct') === 'true' || on.getAttribute('data-is-correct') === 'true' || on.getAttribute('aria-checked') === 'true');
-            if (marked && !seenOpt[letter]) { seenOpt[letter] = 1; visCorrect.push(letter); }
-            if (!c.reveal && on.removeAttribute) {
-              on.removeAttribute('data-correct'); on.removeAttribute('data-is-correct'); on.removeAttribute('aria-checked'); on.removeAttribute('aria-selected');
+          if (canBindInline && on.tagName !== 'INPUT' && on !== card && (!m0 || !containsAnyAnchor(on, m0))) {
+            var prio = (on.tagName === 'LI') ? 1 : 2;
+            var multi = false;
+            if (on.querySelectorAll) {
+              var sub = on.querySelectorAll(OPT_SEL);
+              for (var sbi = 0; sbi < sub.length; sbi++) {
+                var sl = extractOptLetter(sub[sbi], false);
+                if (sl && sl !== letter) { multi = true; break; }
+              }
+            }
+            if (!multi) {
+              var cur = optMap[letter];
+              if (!cur || prio > optPrio[letter] || (prio === optPrio[letter] && on.contains && on.contains(cur))) {
+                optMap[letter] = on; optPrio[letter] = prio;
+              }
             }
           }
         }
         if (visCorrect.length >= 1 && visCorrect.length <= 4) domOptions = visCorrect;
 
+        // Pass 2: if semantic selectors didn't find all 4 options, detect sibling A-D containers (incl. 2x2 grids).
+        if (canBindInline && !(optMap.A && optMap.B && optMap.C && optMap.D)) {
+          var boxes = [card];
+          var subBoxes = card.querySelectorAll('div, ul, ol, section, form');
+          for (var bi = 0; bi < subBoxes.length; bi++) boxes.push(subBoxes[bi]);
+          var bestBox = null;
+          for (var bj = 0; bj < boxes.length; bj++) {
+            var box = boxes[bj];
+            if (isHidden(box) || (box.closest && box.closest('.nitepad-exam-spoiler'))) continue;
+            var bKids = box.children;
+            if (!bKids || bKids.length < 2 || bKids.length > (box === card ? 24 : 16)) continue;
+            var flat = [];
+            for (var fi = 0; fi < bKids.length; fi++) {
+              var fk2 = bKids[fi];
+              if (isHidden(fk2) || (fk2.classList && fk2.classList.contains('nitepad-exam-spoiler'))) continue;
+              var subOpts = [];
+              if (bKids.length <= 4 && fk2.children && fk2.children.length >= 2 && fk2.children.length <= 4 && fk2.tagName !== 'TABLE') {
+                for (var fj = 0; fj < fk2.children.length; fj++) {
+                  if (extractOptLetter(fk2.children[fj], true)) subOpts.push(fk2.children[fj]);
+                }
+              }
+              if (subOpts.length >= 2) {
+                for (var fk3 = 0; fk3 < subOpts.length; fk3++) flat.push(subOpts[fk3]);
+              } else if (extractOptLetter(fk2, true)) {
+                flat.push(fk2);
+              }
+            }
+            if (flat.length < 4) continue;
+            var cand = { A: null, B: null, C: null, D: null }, ord = '', ok = true;
+            for (var bk = 0; bk < flat.length; bk++) {
+              var kd = flat[bk];
+              if (isHidden(kd) || (kd.classList && kd.classList.contains('nitepad-exam-spoiler'))) continue;
+              if (m0 && containsAnyAnchor(kd, m0)) { ok = false; break; }
+              var klt = extractOptLetter(kd, true);
+              if (!klt) continue;
+              if (cand[klt]) { ok = false; break; }
+              cand[klt] = kd; ord += klt;
+            }
+            if (ok && ord === 'ABCD') bestBox = cand;
+          }
+          if (bestBox) optMap = bestBox;
+        }
+
+        var boundOptions = [];
+        if (canBindInline && optMap.A && optMap.B && optMap.C && optMap.D) {
+          var letters = ['A', 'B', 'C', 'D'];
+          var distinctNodes = true;
+          for (var li = 0; li < 4; li++) {
+            for (var lj = li + 1; lj < 4; lj++) {
+              if (optMap[letters[li]] === optMap[letters[lj]] ||
+                (optMap[letters[li]].contains && optMap[letters[li]].contains(optMap[letters[lj]])) ||
+                (optMap[letters[lj]].contains && optMap[letters[lj]].contains(optMap[letters[li]]))) {
+                distinctNodes = false; break;
+              }
+            }
+          }
+          if (distinctNodes) {
+            for (var lk = 0; lk < 4; lk++) {
+              var lch = letters[lk], node = optMap[lch];
+              node.classList.remove('nitepad-exam-nolick');
+              if (node.setAttribute) {
+                node.setAttribute('data-np-opt', lch);
+                if (node.tagName !== 'BUTTON' && !node.getAttribute('tabindex')) node.setAttribute('tabindex', '0');
+              }
+              boundOptions.push(lch);
+            }
+            applySelection();
+          }
+        }
+
         var inputs = card.querySelectorAll('input, textarea');
         for (var ip = 0; ip < inputs.length; ip++) {
           var inp = inputs[ip];
           if (isHidden(inp)) continue;
-          var wrap = inp.closest ? (inp.closest('form') || inp.parentElement) : inp.parentElement;
-          var tgt = (wrap && wrap !== card && wrap !== body && (!m0 || !containsAnyAnchor(wrap, m0)) && !hasStemContent(wrap, null)) ? wrap : inp;
-          tgt.classList.add('nitepad-exam-spoiler');
-          if (tgt.setAttribute) tgt.setAttribute('data-np-spoiler', '1');
           var itype = ((inp.getAttribute && inp.getAttribute('type')) || '').toLowerCase();
-          if (itype !== 'radio' && itype !== 'checkbox') {
-            tgt.classList.add('nitepad-exam-stale');
-            if (tgt.setAttribute) tgt.setAttribute('data-np-stale', '1');
+          if (itype === 'radio' || itype === 'checkbox') {
+            inp.classList.add('nitepad-exam-spoiler');
+            if (inp.setAttribute) { inp.setAttribute('data-np-spoiler', '1'); inp.setAttribute('aria-hidden', 'true'); }
+            continue;
           }
+          var wrap = inp.closest ? (inp.closest('form') || inp.parentElement) : inp.parentElement;
+          var hasOpt = !!(wrap && wrap.querySelector && wrap.querySelector('[data-np-opt]'));
+          var tgt = (wrap && wrap !== card && wrap !== body && !hasOpt && (!m0 || !containsAnyAnchor(wrap, m0)) && !hasStemContent(wrap, null)) ? wrap : inp;
+          markSpoiler(tgt, true);
         }
 
-        var micro = card.querySelectorAll('span, div, p, a, time, small, strong, b, label');
+        function isInsideOpt(el) {
+          for (var p = el; p && p !== card && p !== body; p = p.parentElement) {
+            if (p.getAttribute && p.getAttribute('data-np-opt')) return true;
+          }
+          return false;
+        }
+        var micro = card.querySelectorAll('span, div, p, a, time, small, strong, b, label, dt');
         for (var m = 0; m < micro.length; m++) {
           var me = micro[m];
           if (isHidden(me) || (me.children && me.children.length > 3)) continue;
           var mt = normText(me);
           if (mt === 'Your answer' || mt === 'Your answer \u2014' || mt === 'Your answer\u2014' || mt === 'Your answer -' || mt === 'Your answer-') {
-            me.classList.add('nitepad-exam-spoiler'); me.classList.add('nitepad-exam-stale');
-            if (me.setAttribute) { me.setAttribute('data-np-spoiler', '1'); me.setAttribute('data-np-stale', '1'); }
+            markSpoiler(me, true);
           } else if (mt === 'Correct' || mt === 'Incorrect' || mt === 'CorrectYour answer' || mt === 'Your answerCorrect' || mt === 'Correct Your answer' || mt === 'IncorrectYour answer' || mt === 'Incorrect Your answer') {
-            me.classList.add('nitepad-exam-spoiler');
-            if (me.setAttribute) me.setAttribute('data-np-spoiler', '1');
+            markSpoiler(me, false);
           } else if (c.hideMeta && !c.reveal && metaAnchorRe.test(mt) && mt.length <= 160 && (!m0 || !m0.badgeEl || !me.contains || !me.contains(m0.badgeEl)) && !hasStemContent(me, (m0 && m0.metaEl && me.contains && me.contains(m0.metaEl)) ? m0.metaEl : me)) {
-            me.classList.add('nitepad-exam-spoiler');
-            if (me.setAttribute) me.setAttribute('data-np-spoiler', '1');
+            markSpoiler(me, false, true);
+          } else if (!c.reveal && !isInsideOpt(me) && (!me.children || me.children.length <= 2) && (!me.querySelector || !me.querySelector(VIS_MEDIA_SEL)) && (!m0 || !containsAnyAnchor(me, m0))) {
+            var ml = mt.toLowerCase().replace(/:$/, '');
+            if (ml === 'answer' || ml === 'correct answer' || ml === 'explanation' || ml === 'solution') {
+              markSolutionFromHeading(me, ml);
+            } else if ((mt.length <= 80 && nonHeadAnsRe.test(mt)) || (mt.length <= 45 && spoilerActionRe.test(mt)) || (mt.length <= 60 && inlinePromptRe.test(mt)) || (mt.length <= 90 && statsChipRe.test(mt))) {
+              markSpoiler(me, inlinePromptRe.test(mt));
+            }
           }
         }
 
@@ -3799,6 +4148,48 @@ function(reveal, hideMeta, lockInput, seq) {
             if (btx.length > 0 && btx.length <= 42 && expandBtnRe.test(btx)) {
               if (btn.setAttribute) btn.setAttribute('data-nitepad-expanded', '1');
               try { btn.click(); } catch (ce) {}
+            }
+          }
+        } else {
+          var hDets = card.querySelectorAll('details');
+          for (var hd2 = 0; hd2 < hDets.length; hd2++) {
+            var dt = hDets[hd2];
+            if (isHidden(dt) || isInsideOpt(dt)) continue;
+            dt.open = false;
+            markSpoiler(dt, false);
+          }
+          var actNodes = card.querySelectorAll('button, [role="button"], summary, a, [type="submit"], [type="button"]');
+          for (var ai2 = 0; ai2 < actNodes.length; ai2++) {
+            var ab = actNodes[ai2];
+            if (isHidden(ab) || isInsideOpt(ab)) continue;
+            if (m0 && containsAnyAnchor(ab, m0)) continue;
+            if (ab.querySelector && ab.querySelector('[data-np-opt]')) continue;
+            if (extractOptLetter(ab, false)) continue;
+            var atx = normText(ab);
+            var aType = ((ab.getAttribute && ab.getAttribute('type')) || '').toLowerCase();
+            var aAria = ((ab.getAttribute && (ab.getAttribute('aria-label') || ab.getAttribute('title'))) || '');
+            var isBtn = ab.tagName === 'BUTTON' || ab.tagName === 'SUMMARY' || aType === 'submit' || aType === 'button' || (ab.getAttribute && ab.getAttribute('role') === 'button');
+            var hasVisMedia = !!(ab.querySelector && ab.querySelector(VIS_MEDIA_SEL));
+            var shouldHide = aType === 'submit' ||
+              (atx.length > 0 && atx.length <= 48 && spoilerActionRe.test(atx)) ||
+              (aAria && spoilerAriaRe.test(aAria)) ||
+              (isBtn && !hasVisMedia && (atx.length === 0 || /^[^a-zA-Z0-9]{1,3}$/.test(atx) || atx.length <= 45));
+            if (shouldHide && markSpoiler(ab, false)) {
+              var par = ab.parentElement;
+              if (par && par !== card && par !== body && !isHidden(par) && !isInsideOpt(par) && (!m0 || !containsAnyAnchor(par, m0)) && !(par.querySelector && par.querySelector('[data-np-opt]'))) {
+                var allSpoiled = true;
+                var pk = par.children || [];
+                for (var pki = 0; pki < pk.length; pki++) {
+                  if (!isHidden(pk[pki]) && !(pk[pki].classList && pk[pki].classList.contains('nitepad-exam-spoiler'))) { allSpoiled = false; break; }
+                }
+                if (allSpoiled && par.childNodes) {
+                  for (var pni = 0; pni < par.childNodes.length; pni++) {
+                    var pcn = par.childNodes[pni];
+                    if (pcn.nodeType === 3 && String(pcn.nodeValue || pcn.data || '').trim()) { allSpoiled = false; break; }
+                  }
+                }
+                if (allSpoiled && pk.length > 0 && normText(par).length <= 180) markSpoiler(par, false);
+              }
             }
           }
         }
@@ -3832,6 +4223,7 @@ function(reveal, hideMeta, lockInput, seq) {
           isolated: true, challenge: false, pending: false, reason: isoReason,
           badge: reportedBadge.slice(0, 120), answer: answerText.trim().slice(0, 500),
           explanation: explanationText.trim().slice(-1400), options: domOptions,
+          boundOptions: boundOptions,
           visibleMarkers: 1, qCount: 1, visLen: visInfo.len, tier: tier
         });
         scheduleSpoilerScrub();
@@ -3858,7 +4250,7 @@ function(reveal, hideMeta, lockInput, seq) {
       var errMsg = (err && err.message) ? String(err.message).replace(/[^a-zA-Z0-9_ :.-]/g, '').slice(0, 48) : 'exception';
       var errJson = JSON.stringify({
         isolated: false, challenge: false, pending: false, reason: 'js_error:' + errMsg,
-        badge: '', answer: '', explanation: '', options: [], visibleMarkers: 0, qCount: 0, visLen: 0, tier: 0,
+        badge: '', answer: '', explanation: '', options: [], boundOptions: [], visibleMarkers: 0, qCount: 0, visLen: 0, tier: 0,
         seq: typeof seq === 'number' ? seq : 0
       });
       window.__npMockLastPayload = errJson;
@@ -3870,6 +4262,13 @@ function(reveal, hideMeta, lockInput, seq) {
   }
 }
 """.trimIndent()
+
+/** Combined pure-ES5 exam-isolation script (split across two literals to stay well below the 65,535-byte JVM CONSTANT_Utf8 limit). */
+internal val EXAM_MODE_JS: String = buildString(EXAM_MODE_JS_PART1.length + EXAM_MODE_JS_PART2.length + 1) {
+    append(EXAM_MODE_JS_PART1)
+    append('\n')
+    append(EXAM_MODE_JS_PART2)
+}
 
 /** Compact pure-ES5 DOM walker for ExamSIDE chapter pages (returns `"CF"` on Cloudflare challenge). */
 private val EXTRACT_CHAPTER_LINKS_JS = """
