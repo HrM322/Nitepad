@@ -899,8 +899,15 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     override var selectedEditingText by mutableStateOf<String?>(null)
         private set
 
+    override var activeEditingLink by mutableStateOf<String?>(null)
+        private set
+
     override fun updateEditingSelection(text: String?) {
         selectedEditingText = text
+    }
+
+    override fun updateEditingLink(uri: String?) {
+        activeEditingLink = uri
     }
 
     override fun updateEditingText(text: String) {
@@ -948,6 +955,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         editingLabel = null
         labelBefore = null
         selectedEditingText = null
+        activeEditingLink = null
         editingField = null
         textBar = null
         document.itemChanged(shape)
@@ -967,6 +975,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val r = shape?.labelFrame()
         if (shape == null || l == null || r == null) {
             selectedEditingText = null
+            activeEditingLink = null
             editingField = null
             textBar = null
             return
@@ -2267,6 +2276,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         editingLabel = null
         labelBefore = null
         selectedEditingText = null
+        activeEditingLink = null
         editingField = null
         textBar = null
         document.listener = null
