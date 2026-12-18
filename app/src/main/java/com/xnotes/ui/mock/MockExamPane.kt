@@ -1,8 +1,16 @@
 package com.xnotes.ui.mock
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -122,66 +130,84 @@ internal fun MockExamPane(
 
         Box(containerMod) {
         val attempt = session.currentAttempt
-        when {
-            attempt == null -> MockHubScreen(
-                session = session,
-                compactPane = compactPane,
-                sidebarOpen = sidebarOpen,
-                onShowSidebar = onShowSidebar,
-                onOpenThemePicker = { showThemePicker = true },
-                onOpenExamSideUrl = onOpenExamSideUrl,
-                onSwapSides = onSwapSides,
-                onExpand = onExpand,
-                onClose = onClose,
-            )
-            attempt.phase == AttemptPhase.INSTRUCTIONS -> {
-                BackHandler(enabled = handleBack) { session.discardResumable() }
-                MockInstructionsScreen(
-                    attempt = attempt,
-                    securitySnapshot = session.securitySnapshot,
-                    compactPane = compactPane,
-                    onRecheckSecurity = { session.refreshSecurityEnvironment() },
-                    onBack = { session.discardResumable() },
-                    onStart = { session.beginExam() },
-                )
-            }
-            attempt.phase == AttemptPhase.SUBMITTED -> {
-                BackHandler(enabled = handleBack) { session.closeCurrentAttemptToHub() }
-                MockReviewScreen(
+        val currentPhaseKey = when (attempt?.phase) {
+            null -> "HUB"
+            AttemptPhase.INSTRUCTIONS -> "INST:${attempt.attemptId}"
+            AttemptPhase.RUNNING, AttemptPhase.PAUSED -> "RUN:${attempt.attemptId}"
+            AttemptPhase.SUBMITTED -> "REV:${attempt.attemptId}"
+        }
+        AnimatedContent(
+            targetState = currentPhaseKey to attempt,
+            contentKey = { it.first },
+            transitionSpec = {
+                (fadeIn(MockMotion.mediumTween(260)) + scaleIn(initialScale = 0.985f, animationSpec = MockMotion.mediumTween(260)))
+                    .togetherWith(fadeOut(MockMotion.fastTween(180)) + scaleOut(targetScale = 0.99f, animationSpec = MockMotion.fastTween(180)))
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "mockPhase",
+        ) { (slotKey, slotAttempt) ->
+            val slotActive = slotKey == currentPhaseKey
+            when {
+                slotAttempt == null -> MockHubScreen(
                     session = session,
-                    attempt = attempt,
                     compactPane = compactPane,
-                    mounted = mounted,
-                    onBack = { session.closeCurrentAttemptToHub() },
-                    onRetake = { session.retakeAttempt(attempt) },
+                    sidebarOpen = sidebarOpen,
+                    onShowSidebar = onShowSidebar,
                     onOpenThemePicker = { showThemePicker = true },
-                    onOpenRoughSheet = onOpenRoughSheet,
                     onOpenExamSideUrl = onOpenExamSideUrl,
                     onSwapSides = onSwapSides,
                     onExpand = onExpand,
                     onClose = onClose,
                 )
+                slotAttempt.phase == AttemptPhase.INSTRUCTIONS -> {
+                    BackHandler(enabled = handleBack && slotActive) { session.discardResumable() }
+                    MockInstructionsScreen(
+                        attempt = slotAttempt,
+                        securitySnapshot = session.securitySnapshot,
+                        compactPane = compactPane,
+                        onRecheckSecurity = { session.refreshSecurityEnvironment() },
+                        onBack = { session.discardResumable() },
+                        onStart = { session.beginExam() },
+                    )
+                }
+                slotAttempt.phase == AttemptPhase.SUBMITTED -> {
+                    BackHandler(enabled = handleBack && slotActive) { session.closeCurrentAttemptToHub() }
+                    MockReviewScreen(
+                        session = session,
+                        attempt = slotAttempt,
+                        compactPane = compactPane,
+                        mounted = mounted && slotActive,
+                        onBack = { session.closeCurrentAttemptToHub() },
+                        onRetake = { session.retakeAttempt(slotAttempt) },
+                        onOpenThemePicker = { showThemePicker = true },
+                        onOpenRoughSheet = onOpenRoughSheet,
+                        onOpenExamSideUrl = onOpenExamSideUrl,
+                        onSwapSides = onSwapSides,
+                        onExpand = onExpand,
+                        onClose = onClose,
+                    )
+                }
+                else -> MockRunnerScreen(
+                    session = session,
+                    attempt = slotAttempt,
+                    compactPane = compactPane,
+                    mounted = mounted && slotActive,
+                    handleBack = handleBack && slotActive,
+                    onOpenThemePicker = { showThemePicker = true },
+                    onOpenRoughSheet = onOpenRoughSheet,
+                    onVerifyExamSide = onOpenExamSideUrl?.let { open ->
+                        {
+                            // Pause without recording a leave and open the ExamSIDE home page (never q.url)
+                            // so the user can pass Cloudflare verification without exposing solutions.
+                            session.pauseExam(recordLeave = false)
+                            open(ExamSideUrl.HOME_URL)
+                        }
+                    },
+                    onSwapSides = onSwapSides,
+                    onExpand = onExpand,
+                    onClose = onClose,
+                )
             }
-            else -> MockRunnerScreen(
-                session = session,
-                attempt = attempt,
-                compactPane = compactPane,
-                mounted = mounted,
-                handleBack = handleBack,
-                onOpenThemePicker = { showThemePicker = true },
-                onOpenRoughSheet = onOpenRoughSheet,
-                onVerifyExamSide = onOpenExamSideUrl?.let { open ->
-                    {
-                        // Pause without recording a leave and open the ExamSIDE home page (never q.url)
-                        // so the user can pass Cloudflare verification without exposing solutions.
-                        session.pauseExam(recordLeave = false)
-                        open(ExamSideUrl.HOME_URL)
-                    }
-                },
-                onSwapSides = onSwapSides,
-                onExpand = onExpand,
-                onClose = onClose,
-            )
         }
         if (showThemePicker) {
             MockThemePickerDialog(
@@ -333,33 +359,44 @@ private fun MockHubScreen(
         }
         HorizontalDivider(color = c.border)
 
-        when (tab) {
-            HubTab.BUILDER -> MockBuilderTab(
-                session = session,
-                compactPane = compactPane,
-                onOpenExamSideUrl = onOpenExamSideUrl,
-            )
-            HubTab.HISTORY -> MockHistoryTab(
-                history = session.history,
-                compactPane = compactPane,
-                onOpen = { session.openHistoryAttempt(it) },
-                onRetake = { session.retakeAttempt(it) },
-                onDelete = { session.deleteHistoryAttempt(it.attemptId) },
-                onDrillSubject = { exam, subj, keys ->
-                    session.focusSubjectPriority(exam, subj, keys)
-                    tab = HubTab.BUILDER
-                },
-                onDrillTopPriority = { plan ->
-                    val top = plan.subjects.firstOrNull() ?: return@MockHistoryTab
-                    if (plan.recommendedChapterKeys.isNotEmpty()) {
-                        session.focusWeakChapters(plan.exam, plan.recommendedChapterKeys)
-                    } else {
-                        session.focusSubjectPriority(plan.exam, top.subject, top.weakChapterKeys)
-                    }
-                    tab = HubTab.BUILDER
-                },
-                onStartNew = { tab = HubTab.BUILDER },
-            )
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = {
+                val shift = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                (fadeIn(MockMotion.mediumTween(220)) + slideInHorizontally(MockMotion.mediumTween(240)) { it / 14 * shift })
+                    .togetherWith(fadeOut(MockMotion.fastTween(150)) + slideOutHorizontally(MockMotion.fastTween(180)) { -it / 16 * shift })
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "hubTab",
+        ) { activeTab ->
+            when (activeTab) {
+                HubTab.BUILDER -> MockBuilderTab(
+                    session = session,
+                    compactPane = compactPane,
+                    onOpenExamSideUrl = onOpenExamSideUrl,
+                )
+                HubTab.HISTORY -> MockHistoryTab(
+                    history = session.history,
+                    compactPane = compactPane,
+                    onOpen = { session.openHistoryAttempt(it) },
+                    onRetake = { session.retakeAttempt(it) },
+                    onDelete = { session.deleteHistoryAttempt(it.attemptId) },
+                    onDrillSubject = { exam, subj, keys ->
+                        session.focusSubjectPriority(exam, subj, keys)
+                        tab = HubTab.BUILDER
+                    },
+                    onDrillTopPriority = { plan ->
+                        val top = plan.subjects.firstOrNull() ?: return@MockHistoryTab
+                        if (plan.recommendedChapterKeys.isNotEmpty()) {
+                            session.focusWeakChapters(plan.exam, plan.recommendedChapterKeys)
+                        } else {
+                            session.focusSubjectPriority(plan.exam, top.subject, top.weakChapterKeys)
+                        }
+                        tab = HubTab.BUILDER
+                    },
+                    onStartNew = { tab = HubTab.BUILDER },
+                )
+            }
         }
     }
 }

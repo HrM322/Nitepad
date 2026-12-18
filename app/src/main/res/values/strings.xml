@@ -1521,6 +1521,8 @@
     <string name="mock_attempt_rate_fmt">%1$s attempted</string>
     <string name="mock_review_wrong_fmt">Review wrong (%1$d)</string>
     <string name="mock_retry_wrong_fmt">Retry wrong (%1$d)</string>
+    <string name="mock_retry_wrong_skipped_fmt">Retry wrong &amp; skipped (%1$d)</string>
+    <string name="mock_retry_skipped_fmt">Retry skipped (%1$d)</string>
     <string name="mock_share_report">Share report</string>
     <string name="mock_report_copied">Report copied to clipboard</string>
     <string name="mock_priority_raised_title">Subject priority increased</string>
@@ -1611,6 +1613,14 @@
     <string name="mock_question_challenge_body">ExamSIDE asked for a browser check. Pause the test, open ExamSIDE once to verify, then tap Retry.</string>
     <string name="mock_question_isolate_error_title">Could not isolate a single question</string>
     <string name="mock_question_isolate_error_body">To prevent multiple questions or answers from leaking into this slot, the page stayed hidden. Tap Retry to reload.</string>
+    <string name="mock_palette_filter_all">All</string>
+    <string name="mock_palette_filter_unanswered">Left</string>
+    <string name="mock_palette_filter_marked">Marked</string>
+    <string name="mock_timer_hidden">Hidden</string>
+    <string name="mock_timer_toggle_hint">Tap to hide or show timer</string>
+    <string name="mock_text_smaller">Decrease question text size</string>
+    <string name="mock_text_larger">Increase question text size</string>
+    <string name="mock_text_reset">Reset question text size</string>
     <plurals name="mock_warn_chapters_failed">
         <item quantity="one">%d chapter couldn\'t be loaded and was skipped.</item>
         <item quantity="other">%d chapters couldn\'t be loaded and were skipped.</item>

@@ -1,14 +1,32 @@
 package com.xnotes.ui.mock
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -50,12 +68,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -132,13 +154,59 @@ internal fun MockRunnerScreen(
 
         Column(Modifier.fillMaxSize()) {
             // --- Top CBT status & timer bar ---
-            val timerUrgent = attempt.remainingSeconds <= 300
-            val timerWarn = !timerUrgent && attempt.remainingSeconds <= 900
-            val timerColor = when {
-                timerUrgent -> c.danger
-                timerWarn -> c.warning
-                else -> textCol
+            val haptics = LocalHapticFeedback.current
+            LaunchedEffect(session.optionHapticTick) {
+                if (session.optionHapticTick > 0) {
+                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                }
             }
+            val timerUrgent = attempt.remainingSeconds <= 300
+            val timerCritical = attempt.phase == AttemptPhase.RUNNING && attempt.remainingSeconds in 1..60 && !session.hideMainTimer
+            val timerWarn = !timerUrgent && attempt.remainingSeconds <= 900
+            val timerColor by animateColorAsState(
+                targetValue = when {
+                    session.hideMainTimer -> dimCol
+                    timerUrgent -> c.danger
+                    timerWarn -> c.warning
+                    else -> textCol
+                },
+                animationSpec = MockMotion.mediumTween(280),
+                label = "timerFg",
+            )
+            val timerBg by animateColorAsState(
+                targetValue = when {
+                    session.hideMainTimer -> c.surfaceSubtle
+                    timerUrgent -> c.danger.copy(alpha = 0.12f)
+                    timerWarn -> c.warning.copy(alpha = 0.10f)
+                    else -> c.surfaceSubtle
+                },
+                animationSpec = MockMotion.mediumTween(280),
+                label = "timerBg",
+            )
+            val timerBorder by animateColorAsState(
+                targetValue = when {
+                    session.hideMainTimer -> borderCol
+                    timerUrgent -> c.danger.copy(alpha = 0.50f)
+                    timerWarn -> c.warning.copy(alpha = 0.40f)
+                    else -> borderCol
+                },
+                animationSpec = MockMotion.mediumTween(280),
+                label = "timerBorder",
+            )
+            val timerPulseAlpha = if (timerCritical) {
+                val pulse = rememberInfiniteTransition(label = "timerPulse")
+                val a by pulse.animateFloat(
+                    initialValue = 1f,
+                    targetValue = 0.70f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "timerPulseAlpha",
+                )
+                a
+            } else 1f
+            val timerInteraction = remember { MutableInteractionSource() }
             val barShape = MaterialTheme.shapes.small
             Row(
                 Modifier
@@ -182,24 +250,54 @@ internal fun MockRunnerScreen(
                     onClick = { showShieldDialog = true },
                 )
 
-                // Live countdown chip
-                Row(
-                    Modifier
-                        .clip(barShape)
-                        .background(if (timerUrgent) c.danger.copy(alpha = 0.12f) else c.surfaceSubtle)
-                        .border(1.dp, if (timerUrgent) c.danger.copy(alpha = 0.50f) else borderCol, barShape)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(XnotesIcons.clock, null, tint = if (timerUrgent || timerWarn) timerColor else dimCol, modifier = Modifier.size(13.5.dp))
-                    Text(
-                        MockExamEngine.formatClock(attempt.remainingSeconds),
-                        color = timerColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                // Live countdown chip (tap to hide/show during exam)
+                Tooltip(stringResource(R.string.mock_timer_toggle_hint)) {
+                    Box(
+                        Modifier
+                            .graphicsLayer { alpha = timerPulseAlpha }
+                            .mockPressScale(timerInteraction, pressedScale = 0.95f)
+                            .clip(barShape)
+                            .background(timerBg)
+                            .border(1.dp, timerBorder, barShape)
+                            .clickable(
+                                interactionSource = timerInteraction,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = session::toggleHideMainTimer,
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        AnimatedContent(
+                            targetState = session.hideMainTimer,
+                            transitionSpec = {
+                                (fadeIn(MockMotion.fastTween(160)) + scaleIn(initialScale = 0.92f, animationSpec = MockMotion.fastTween(160)))
+                                    .togetherWith(fadeOut(MockMotion.fastTween(120)) + scaleOut(targetScale = 0.92f, animationSpec = MockMotion.fastTween(120)))
+                                    .using(SizeTransform(clip = false))
+                            },
+                            label = "timerToggle",
+                        ) { hidden ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    if (hidden) XnotesIcons.eyeOff else XnotesIcons.clock,
+                                    null,
+                                    tint = if (!hidden && (timerUrgent || timerWarn)) timerColor else dimCol,
+                                    modifier = Modifier.size(13.5.dp),
+                                )
+                                Text(
+                                    if (hidden) stringResource(R.string.mock_timer_hidden) else MockExamEngine.formatClock(attempt.remainingSeconds),
+                                    color = timerColor,
+                                    fontSize = if (hidden) 12.sp else 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = if (hidden) FontFamily.Default else FontFamily.Monospace,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
                 }
 
                 ExplorerIcon(
@@ -279,8 +377,19 @@ internal fun MockRunnerScreen(
             val progressFrac = if (attempt.questions.isNotEmpty()) {
                 attempt.questions.count { it.isAnswered }.toFloat() / attempt.questions.size.toFloat()
             } else 0f
+            val animatedProgress by animateFloatAsState(
+                targetValue = progressFrac.coerceIn(0f, 1f),
+                animationSpec = MockMotion.gentleSpring(),
+                label = "progressRail",
+            )
             Box(Modifier.fillMaxWidth().height(2.dp).background(c.borderSubtle)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progressFrac.coerceIn(0f, 1f)).background(accent))
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(animatedProgress)
+                        .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
+                        .background(accent),
+                )
             }
 
             // --- Subject & Section strip ---
@@ -369,11 +478,61 @@ internal fun MockRunnerScreen(
                                 modifier = Modifier.widthIn(max = 220.dp),
                             )
                         }
-                        Text(
-                            MockExamEngine.formatClock(q.spentSeconds),
-                            color = c.inkSubtle,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
+                        val spentSec = q.spentSeconds
+                        val spentUrgent = spentSec >= 300
+                        val spentWarn = !spentUrgent && spentSec >= 180
+                        val spentBg by animateColorAsState(
+                            targetValue = when {
+                                spentUrgent -> c.danger.copy(alpha = 0.13f)
+                                spentWarn -> c.warning.copy(alpha = 0.14f)
+                                else -> c.chipFill
+                            },
+                            animationSpec = MockMotion.mediumTween(300),
+                            label = "spentBg",
+                        )
+                        val spentFg by animateColorAsState(
+                            targetValue = when {
+                                spentUrgent -> c.danger
+                                spentWarn -> c.warning
+                                else -> c.inkMuted
+                            },
+                            animationSpec = MockMotion.mediumTween(300),
+                            label = "spentFg",
+                        )
+                        val spentBorder by animateColorAsState(
+                            targetValue = when {
+                                spentUrgent -> c.danger.copy(alpha = 0.36f)
+                                spentWarn -> c.warning.copy(alpha = 0.36f)
+                                else -> c.borderSubtle
+                            },
+                            animationSpec = MockMotion.mediumTween(300),
+                            label = "spentBorder",
+                        )
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(spentBg)
+                                .border(1.dp, spentBorder, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(XnotesIcons.clock, null, tint = spentFg, modifier = Modifier.size(10.5.dp))
+                            Text(
+                                MockExamEngine.formatClock(spentSec),
+                                color = spentFg,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (spentWarn || spentUrgent) FontWeight.SemiBold else FontWeight.Medium,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        QuestionTextZoomControl(
+                            zoom = session.questionTextZoom,
+                            onSmaller = { session.adjustQuestionTextZoom(-10) },
+                            onLarger = { session.adjustQuestionTextZoom(10) },
+                            onReset = session::resetQuestionTextZoom,
                         )
                         if (narrow) {
                             ExplorerIcon(
@@ -396,7 +555,12 @@ internal fun MockRunnerScreen(
                             onVerifyExamSide = onVerifyExamSide,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (isPaused && !securityBlocked && humanChallenge == null) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = isPaused && !securityBlocked && humanChallenge == null,
+                            enter = fadeIn(MockMotion.mediumTween(220)) + scaleIn(initialScale = 0.96f, animationSpec = MockMotion.snappySpring()),
+                            exit = fadeOut(MockMotion.fastTween(160)) + scaleOut(targetScale = 0.97f, animationSpec = MockMotion.fastTween(160)),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
                             Box(
                                 Modifier
                                     .fillMaxSize()
@@ -440,10 +604,12 @@ internal fun MockRunnerScreen(
                         if (session.nightInvert) null
                         else String.format(Locale.US, "#%06X", accent.toArgb() and 0xFFFFFF)
                     }
+                    val currentEliminated = session.eliminatedOptions[q.id].orEmpty()
                     LaunchedEffect(
                         attempt.attemptId,
                         attempt.currentIndex,
                         session.draftResponse.selectedOptions,
+                        currentEliminated,
                         session.questionReady,
                         session.questionInlineOptions,
                         accentHex,
@@ -452,49 +618,87 @@ internal fun MockRunnerScreen(
                             session.syncSelectedOptionsToWebView(
                                 selected = session.draftResponse.selectedOptions,
                                 accentHex = accentHex,
+                                eliminated = currentEliminated,
                             )
                         }
                     }
 
                     // Inline MCQ options live directly inside the WebView; keep the native bar for
                     // numerical questions or as an automatic fallback when fewer than 4 options bind.
-                    when {
-                        q.kind == QuestionKind.NUMERICAL || showFallbackOptionBar -> {
-                            HorizontalDivider(color = borderCol)
-                            ResponseInputBar(
-                                question = q,
-                                draft = session.draftResponse,
-                                enabled = inputsEnabled,
-                                onToggleOption = session::toggleOption,
-                                onAppendNumeric = session::appendNumericChar,
-                                onBackspaceNumeric = session::backspaceNumeric,
-                                onClearNumeric = { session.setNumericText("") },
-                            )
-                        }
-                        hasInlineOptions -> {
-                            HorizontalDivider(color = c.borderSubtle)
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .background(c.surface)
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    if (q.kind == QuestionKind.MULTI_MCQ) stringResource(R.string.mock_select_multi_hint)
-                                    else stringResource(R.string.mock_select_single_hint),
-                                    color = c.inkSubtle,
-                                    fontSize = 11.sp,
-                                )
-                                if (!session.draftResponse.isBlank) {
-                                    Text(
-                                        "${stringResource(R.string.mock_your_answer)}: ${session.draftResponse.display(q.kind)}",
-                                        color = accent,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                    val responseBarMode = when {
+                        q.kind == QuestionKind.NUMERICAL || showFallbackOptionBar -> 1
+                        hasInlineOptions -> 2
+                        else -> 0
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = MockMotion.snappySpring()),
+                    ) {
+                        AnimatedContent(
+                            targetState = responseBarMode,
+                            transitionSpec = {
+                                (fadeIn(MockMotion.fastTween(180)) + expandVertically(animationSpec = MockMotion.fastTween(200)))
+                                    .togetherWith(fadeOut(MockMotion.fastTween(130)) + shrinkVertically(animationSpec = MockMotion.fastTween(150)))
+                                    .using(SizeTransform(clip = false))
+                            },
+                            label = "responseBarMode",
+                        ) { mode ->
+                            when (mode) {
+                                1 -> Column(Modifier.fillMaxWidth()) {
+                                    HorizontalDivider(color = borderCol)
+                                    ResponseInputBar(
+                                        question = q,
+                                        draft = session.draftResponse,
+                                        eliminated = currentEliminated,
+                                        enabled = inputsEnabled,
+                                        onToggleOption = session::toggleOption,
+                                        onToggleEliminate = session::toggleEliminateOption,
+                                        onAppendNumeric = session::appendNumericChar,
+                                        onBackspaceNumeric = session::backspaceNumeric,
+                                        onClearNumeric = { session.setNumericText("") },
                                     )
                                 }
+                                2 -> Column(Modifier.fillMaxWidth()) {
+                                    HorizontalDivider(color = c.borderSubtle)
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(c.surface)
+                                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            if (q.kind == QuestionKind.MULTI_MCQ) stringResource(R.string.mock_select_multi_hint)
+                                            else stringResource(R.string.mock_select_single_hint),
+                                            color = c.inkSubtle,
+                                            fontSize = 11.sp,
+                                        )
+                                        AnimatedVisibility(
+                                            visible = !session.draftResponse.isBlank,
+                                            enter = fadeIn(MockMotion.fastTween(160)) + scaleIn(initialScale = 0.88f, animationSpec = MockMotion.snappySpring()),
+                                            exit = fadeOut(MockMotion.fastTween(120)) + scaleOut(targetScale = 0.90f, animationSpec = MockMotion.fastTween(120)),
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(accent.copy(alpha = 0.12f))
+                                                    .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    "${stringResource(R.string.mock_your_answer)}: ${session.draftResponse.display(q.kind)}",
+                                                    color = accent,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                else -> Spacer(Modifier.fillMaxWidth())
                             }
                         }
                     }
@@ -559,13 +763,37 @@ internal fun MockRunnerScreen(
         }
 
         // Slide-over Palette drawer for phones & split-screen
-        AnimatedVisibility(
-            visible = !showPinnedPalette && paletteDrawerOpen,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable { paletteDrawerOpen = false }) {
+        val drawerVisible = !showPinnedPalette && paletteDrawerOpen
+        Box(Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = drawerVisible,
+                enter = fadeIn(MockMotion.mediumTween(220)),
+                exit = fadeOut(MockMotion.fastTween(180)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { paletteDrawerOpen = false },
+                        ),
+                )
+            }
+            AnimatedVisibility(
+                visible = drawerVisible,
+                enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = MockMotion.snappySpring()) +
+                    fadeIn(MockMotion.fastTween(160)),
+                exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = MockMotion.fastTween(200)) +
+                    fadeOut(MockMotion.fastTween(160)),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .widthIn(max = 300.dp)
+                    .fillMaxWidth(0.86f)
+                    .fillMaxHeight(),
+            ) {
                 QuestionPalettePanel(
                     attempt = attempt,
                     activeSubject = q.subject,
@@ -579,11 +807,12 @@ internal fun MockRunnerScreen(
                     },
                     onClose = { paletteDrawerOpen = false },
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .widthIn(max = 300.dp)
-                        .fillMaxWidth(0.86f)
-                        .fillMaxHeight()
-                        .clickable(enabled = false) {},
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
                 )
             }
         }
@@ -688,12 +917,15 @@ internal fun MockRunnerScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ResponseInputBar(
     question: MockQuestion,
     draft: UserResponse,
+    eliminated: Set<String> = emptySet(),
     enabled: Boolean = true,
     onToggleOption: (String) -> Unit,
+    onToggleEliminate: (String) -> Unit = {},
     onAppendNumeric: (Char) -> Unit,
     onBackspaceNumeric: () -> Unit,
     onClearNumeric: () -> Unit,
@@ -742,7 +974,11 @@ private fun ResponseInputBar(
                     keypadExpanded = !keypadExpanded
                 }
             }
-            if (keypadExpanded) {
+            AnimatedVisibility(
+                visible = keypadExpanded,
+                enter = fadeIn(MockMotion.fastTween(180)) + expandVertically(animationSpec = MockMotion.snappySpring()),
+                exit = fadeOut(MockMotion.fastTween(140)) + shrinkVertically(animationSpec = MockMotion.fastTween(160)),
+            ) {
                 val row1 = listOf("7", "8", "9", "4", "5", "6", "⌫")
                 val row2 = listOf("1", "2", "3", "0", ".", "−", "C")
                 val keyShape = MaterialTheme.shapes.small
@@ -751,14 +987,21 @@ private fun ResponseInputBar(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             for (keyLabel in row) {
                                 val isAction = keyLabel == "⌫" || keyLabel == "C"
+                                val keyInteraction = remember { MutableInteractionSource() }
                                 Box(
                                     Modifier
                                         .weight(1f)
+                                        .mockPressScale(keyInteraction, enabled = enabled, pressedScale = 0.91f)
                                         .height(36.dp)
                                         .clip(keyShape)
                                         .background(if (isAction) c.danger.copy(alpha = 0.10f) else c.surfaceSubtle)
                                         .border(1.dp, if (isAction) c.danger.copy(alpha = 0.35f) else borderCol, keyShape)
-                                        .clickable(enabled = enabled, role = Role.Button) {
+                                        .clickable(
+                                            interactionSource = keyInteraction,
+                                            indication = null,
+                                            enabled = enabled,
+                                            role = Role.Button,
+                                        ) {
                                             when (keyLabel) {
                                                 "⌫" -> onBackspaceNumeric()
                                                 "C" -> onClearNumeric()
@@ -805,38 +1048,67 @@ private fun ResponseInputBar(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (letter in OPTION_LETTERS) {
                     val checked = letter in draft.selectedOptions
+                    val isElim = letter in eliminated && !checked
+                    val optInteraction = remember { MutableInteractionSource() }
                     val optBg by animateColorAsState(
-                        targetValue = if (checked) c.accent else c.surfaceSubtle,
-                        animationSpec = tween(140),
+                        targetValue = when {
+                            checked -> c.accent
+                            isElim -> c.surfaceSubtle.copy(alpha = 0.45f)
+                            else -> c.surfaceSubtle
+                        },
+                        animationSpec = MockMotion.fastTween(180),
                         label = "optBg",
                     )
                     val optFg by animateColorAsState(
-                        targetValue = if (checked) c.onAccent else textCol,
-                        animationSpec = tween(140),
+                        targetValue = when {
+                            checked -> c.onAccent
+                            isElim -> c.inkSubtle
+                            else -> textCol
+                        },
+                        animationSpec = MockMotion.fastTween(180),
                         label = "optFg",
+                    )
+                    val optBorder by animateColorAsState(
+                        targetValue = if (checked) Color.Transparent else c.borderSubtle,
+                        animationSpec = MockMotion.fastTween(180),
+                        label = "optBorder",
+                    )
+                    val optAlpha by animateFloatAsState(
+                        targetValue = if (isElim) 0.52f else 1f,
+                        animationSpec = MockMotion.fastTween(180),
+                        label = "optAlpha",
                     )
                     Row(
                         Modifier
                             .weight(1f)
+                            .graphicsLayer { alpha = optAlpha }
+                            .mockPressScale(optInteraction, enabled = enabled, pressedScale = 0.94f)
                             .height(40.dp)
                             .clip(controlShape)
                             .background(optBg)
-                            .then(if (!checked) Modifier.border(1.dp, c.borderSubtle, controlShape) else Modifier)
-                            .clickable(
+                            .border(1.dp, optBorder, controlShape)
+                            .combinedClickable(
                                 enabled = enabled,
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = optInteraction,
                                 indication = null,
                                 role = if (isMulti) Role.Checkbox else Role.RadioButton,
-                            ) {
-                                onToggleOption(letter)
-                            },
+                                onClick = { onToggleOption(letter) },
+                                onLongClick = { onToggleEliminate(letter) },
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        if (checked) {
-                            Icon(XnotesIcons.check, null, tint = optFg, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(5.dp))
-                        } else if (isMulti) {
+                        AnimatedVisibility(
+                            visible = checked,
+                            enter = fadeIn(MockMotion.fastTween(140)) + scaleIn(initialScale = 0.5f, animationSpec = MockMotion.snappySpring()),
+                            exit = fadeOut(MockMotion.fastTween(100)) + scaleOut(targetScale = 0.5f, animationSpec = MockMotion.fastTween(100)),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(XnotesIcons.check, null, tint = optFg, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                            }
+                        }
+                        if (!checked && isMulti) {
                             Box(
                                 Modifier
                                     .size(13.dp)
@@ -848,6 +1120,7 @@ private fun ResponseInputBar(
                         Text(
                             letter,
                             color = optFg,
+                            textDecoration = if (isElim) TextDecoration.LineThrough else TextDecoration.None,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -908,11 +1181,47 @@ private fun QuestionPalettePanel(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PaletteLegendRows(counts = counts, verbose = false)
+            var paletteFilter by remember(attempt.attemptId) { mutableStateOf(PaletteFilter.ALL) }
+            val subjectsToShow = if (showAllSubjects) attempt.subjects else listOf(activeSubject)
+            val scopedQuestions = remember(attempt.questions, subjectsToShow) {
+                attempt.questions.mapIndexedNotNull { i, q -> if (q.subject in subjectsToShow) i to q else null }
+            }
+            val leftCount = scopedQuestions.count { (_, q) ->
+                q.paletteState == PaletteState.NOT_ANSWERED || q.paletteState == PaletteState.NOT_VISITED || q.paletteState == PaletteState.MARKED
+            }
+            val markedCount = scopedQuestions.count { (_, q) ->
+                q.paletteState == PaletteState.MARKED || q.paletteState == PaletteState.ANSWERED_AND_MARKED
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                MockChip(
+                    "${stringResource(R.string.mock_palette_filter_all)} (${scopedQuestions.size})",
+                    paletteFilter == PaletteFilter.ALL,
+                ) { paletteFilter = PaletteFilter.ALL }
+                MockChip(
+                    "${stringResource(R.string.mock_palette_filter_unanswered)} ($leftCount)",
+                    paletteFilter == PaletteFilter.UNANSWERED,
+                ) { paletteFilter = PaletteFilter.UNANSWERED }
+                MockChip(
+                    "${stringResource(R.string.mock_palette_filter_marked)} ($markedCount)",
+                    paletteFilter == PaletteFilter.MARKED,
+                ) { paletteFilter = PaletteFilter.MARKED }
+            }
             HorizontalDivider(color = c.borderSubtle)
 
-            val subjectsToShow = if (showAllSubjects) attempt.subjects else listOf(activeSubject)
+            var anyShown = false
             for (subj in subjectsToShow) {
-                val indexed = attempt.questions.mapIndexedNotNull { i, q -> if (q.subject == subj) i to q else null }
+                val indexed = scopedQuestions.filter { (_, q) ->
+                    q.subject == subj && when (paletteFilter) {
+                        PaletteFilter.ALL -> true
+                        PaletteFilter.UNANSWERED -> q.paletteState == PaletteState.NOT_ANSWERED || q.paletteState == PaletteState.NOT_VISITED || q.paletteState == PaletteState.MARKED
+                        PaletteFilter.MARKED -> q.paletteState == PaletteState.MARKED || q.paletteState == PaletteState.ANSWERED_AND_MARKED
+                    }
+                }
+                if (indexed.isEmpty()) continue
+                anyShown = true
                 val bySection = indexed.groupBy { it.second.sectionIndex }.toSortedMap()
                 for ((_, list) in bySection) {
                     val sample = list.first().second
@@ -937,6 +1246,14 @@ private fun QuestionPalettePanel(
                         }
                     }
                 }
+            }
+            if (!anyShown) {
+                Text(
+                    stringResource(R.string.mock_no_matching_questions),
+                    color = c.inkSubtle,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
             }
         }
 
@@ -992,13 +1309,24 @@ private fun PaletteBadgeTile(
     onClick: (() -> Unit)?,
 ) {
     val c = mockColors()
-    val bg = when (state) {
+    val targetBg = if (active && state == PaletteState.NOT_VISITED) c.selBg else when (state) {
         PaletteState.NOT_VISITED -> c.surfaceSubtle
         PaletteState.NOT_ANSWERED -> c.badgeUnanswered
         PaletteState.ANSWERED -> c.badgeAnswered
         PaletteState.MARKED, PaletteState.ANSWERED_AND_MARKED -> c.badgeMarked
     }
-    val fg = if (state == PaletteState.NOT_VISITED) c.ink else Color.White
+    val targetFg = when {
+        active && state == PaletteState.NOT_VISITED -> c.selFg
+        state == PaletteState.NOT_VISITED -> c.ink
+        else -> Color.White
+    }
+    val bg by animateColorAsState(targetBg, MockMotion.fastTween(180), label = "palBg")
+    val fg by animateColorAsState(targetFg, MockMotion.fastTween(180), label = "palFg")
+    val activeScale by animateFloatAsState(
+        targetValue = if (active && onClick != null) 1.06f else 1f,
+        animationSpec = MockMotion.snappySpring(),
+        label = "palScale",
+    )
     val shape = when (state) {
         PaletteState.MARKED, PaletteState.ANSWERED_AND_MARKED -> CircleShape
         PaletteState.ANSWERED -> NtaAnsweredShape
@@ -1006,19 +1334,29 @@ private fun PaletteBadgeTile(
         PaletteState.NOT_VISITED -> MaterialTheme.shapes.extraSmall
     }
     val borderColor = if (state == PaletteState.NOT_VISITED) c.border else Color.Transparent
+    val interactionSource = remember { MutableInteractionSource() }
     val tile: @Composable () -> Unit = {
         Box(
             Modifier
+                .graphicsLayer { scaleX = activeScale; scaleY = activeScale }
+                .then(if (onClick != null) Modifier.mockPressScale(interactionSource, pressedScale = 0.90f) else Modifier)
                 .size(size)
                 .clip(shape)
-                .background(if (active && state == PaletteState.NOT_VISITED) c.selBg else bg)
+                .background(bg)
                 .then(if (!active && borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, shape) else Modifier)
-                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
+                .then(
+                    if (onClick != null) Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onClick,
+                    ) else Modifier
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 label,
-                color = if (active && state == PaletteState.NOT_VISITED) c.selFg else fg,
+                color = fg,
                 fontSize = if (size >= 34.dp) 12.5.sp else 10.5.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1250,56 +1588,68 @@ internal fun MockReviewScreen(
         }
         HorizontalDivider(color = borderCol)
 
-        when (tab) {
-            ReviewTab.ANALYSIS -> {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    MockAnalysisTab(
-                        analytics = analytics,
-                        session = session,
-                        compactPane = compactPane,
-                        onOpenAnswerKey = { tab = ReviewTab.ANSWER_KEY },
-                        onReviewPending = {
-                            filter = ReviewFilter.PENDING
-                            reviewIndex = report.byQuestion.firstOrNull { it.outcome == GradeOutcome.PENDING_KEY }?.index ?: 0
-                            tab = ReviewTab.SOLUTIONS
-                        },
-                        onReviewWrong = {
-                            filter = ReviewFilter.WRONG
-                            reviewIndex = report.byQuestion.firstOrNull { it.outcome == GradeOutcome.WRONG }?.index ?: 0
-                            tab = ReviewTab.SOLUTIONS
-                        },
-                        onRetryWrong = { session.startMistakeDrill(attempt) },
-                        onOpenSolutions = {
-                            filter = ReviewFilter.ALL
-                            tab = ReviewTab.SOLUTIONS
-                        },
-                        onDrillSubject = { subj, keys -> session.focusSubjectPriority(attempt.exam, subj, keys) },
-                        onDrillChapters = { keys -> session.focusWeakChapters(attempt.exam, keys) },
-                    )
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal
+                val shift = if (forward) 1 else -1
+                (fadeIn(MockMotion.mediumTween(220)) + slideInHorizontally(MockMotion.mediumTween(240)) { it / 12 * shift })
+                    .togetherWith(fadeOut(MockMotion.fastTween(150)) + slideOutHorizontally(MockMotion.fastTween(180)) { -it / 14 * shift })
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "reviewTab",
+        ) { activeTab ->
+            when (activeTab) {
+                ReviewTab.ANALYSIS -> {
+                    Box(Modifier.fillMaxSize()) {
+                        MockAnalysisTab(
+                            analytics = analytics,
+                            session = session,
+                            compactPane = compactPane,
+                            onOpenAnswerKey = { tab = ReviewTab.ANSWER_KEY },
+                            onReviewPending = {
+                                filter = ReviewFilter.PENDING
+                                reviewIndex = report.byQuestion.firstOrNull { it.outcome == GradeOutcome.PENDING_KEY }?.index ?: 0
+                                tab = ReviewTab.SOLUTIONS
+                            },
+                            onReviewWrong = {
+                                filter = ReviewFilter.WRONG
+                                reviewIndex = report.byQuestion.firstOrNull { it.outcome == GradeOutcome.WRONG }?.index ?: 0
+                                tab = ReviewTab.SOLUTIONS
+                            },
+                            onRetryWrong = { session.startMistakeDrill(attempt) },
+                            onRetryWrongAndSkipped = { session.startMistakeDrill(attempt, includeSkipped = true) },
+                            onOpenSolutions = {
+                                filter = ReviewFilter.ALL
+                                tab = ReviewTab.SOLUTIONS
+                            },
+                            onDrillSubject = { subj, keys -> session.focusSubjectPriority(attempt.exam, subj, keys) },
+                            onDrillChapters = { keys -> session.focusWeakChapters(attempt.exam, keys) },
+                        )
+                    }
                 }
-            }
-            ReviewTab.ANSWER_KEY -> {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    MockAnswerKeyTab(
-                        attempt = attempt,
-                        report = report,
-                        session = session,
-                        onOpenQuestion = { idx ->
-                            filter = ReviewFilter.ALL
-                            reviewIndex = idx
-                            tab = ReviewTab.SOLUTIONS
-                        },
-                    )
+                ReviewTab.ANSWER_KEY -> {
+                    Box(Modifier.fillMaxSize()) {
+                        MockAnswerKeyTab(
+                            attempt = attempt,
+                            report = report,
+                            session = session,
+                            onOpenQuestion = { idx ->
+                                filter = ReviewFilter.ALL
+                                reviewIndex = idx
+                                tab = ReviewTab.SOLUTIONS
+                            },
+                        )
+                    }
                 }
-            }
-            ReviewTab.SOLUTIONS -> {
-            // Solutions review tab
-            val filtered = remember(report.byQuestion, filter) {
-                report.byQuestion.filter { matchesReviewFilter(it, filter) }
-            }
-            val selectedScore = report.byQuestion.getOrNull(reviewIndex)
-            val filteredPos = filtered.indexOfFirst { it.index == reviewIndex }
-            Column(Modifier.weight(1f).fillMaxWidth()) {
+                ReviewTab.SOLUTIONS -> {
+                    // Solutions review tab
+                    val filtered = remember(report.byQuestion, filter) {
+                        report.byQuestion.filter { matchesReviewFilter(it, filter) }
+                    }
+                    val selectedScore = report.byQuestion.getOrNull(reviewIndex)
+                    val filteredPos = filtered.indexOfFirst { it.index == reviewIndex }
+                    Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1331,15 +1681,37 @@ internal fun MockReviewScreen(
                         val col = outcomeColor(qs.outcome, c)
                         val active = qs.index == reviewIndex
                         val tileMarks = MockExamEngine.formatMarksCompact(qs)
+                        val tileInteraction = remember { MutableInteractionSource() }
+                        val tileBg by animateColorAsState(
+                            targetValue = if (active) c.accent else col.copy(alpha = if (c.isDark) 0.16f else 0.10f),
+                            animationSpec = MockMotion.fastTween(180),
+                            label = "revTileBg",
+                        )
+                        val tileBorder by animateColorAsState(
+                            targetValue = if (active) Color.Transparent else col.copy(alpha = 0.28f),
+                            animationSpec = MockMotion.fastTween(180),
+                            label = "revTileBorder",
+                        )
+                        val tileNumCol by animateColorAsState(
+                            targetValue = if (active) c.onAccent else c.ink,
+                            animationSpec = MockMotion.fastTween(180),
+                            label = "revTileNum",
+                        )
+                        val tileMarkCol by animateColorAsState(
+                            targetValue = if (active) c.onAccent.copy(alpha = 0.92f) else col,
+                            animationSpec = MockMotion.fastTween(180),
+                            label = "revTileMark",
+                        )
                         Column(
                             Modifier
+                                .mockPressScale(tileInteraction, pressedScale = 0.92f)
                                 .widthIn(min = 42.dp)
                                 .heightIn(min = 44.dp)
                                 .clip(numShape)
-                                .background(if (active) c.accent else col.copy(alpha = if (c.isDark) 0.16f else 0.10f))
-                                .then(if (!active) Modifier.border(1.dp, col.copy(alpha = 0.28f), numShape) else Modifier)
+                                .background(tileBg)
+                                .border(1.dp, tileBorder, numShape)
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = tileInteraction,
                                     indication = null,
                                 ) { reviewIndex = qs.index }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -1348,7 +1720,7 @@ internal fun MockReviewScreen(
                         ) {
                             Text(
                                 qs.question.number.toString(),
-                                color = if (active) c.onAccent else c.ink,
+                                color = tileNumCol,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1356,7 +1728,7 @@ internal fun MockReviewScreen(
                             )
                             Text(
                                 tileMarks,
-                                color = if (active) c.onAccent.copy(alpha = 0.92f) else col,
+                                color = tileMarkCol,
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1411,6 +1783,12 @@ internal fun MockReviewScreen(
                                 "${q.subject.shortLabel} · ${MockExamEngine.formatDurationShort(q.spentSeconds)}",
                                 color = dimCol,
                                 fontSize = 11.5.sp,
+                            )
+                            QuestionTextZoomControl(
+                                zoom = session.questionTextZoom,
+                                onSmaller = { session.adjustQuestionTextZoom(-10) },
+                                onLarger = { session.adjustQuestionTextZoom(10) },
+                                onReset = session::resetQuestionTextZoom,
                             )
                             ExplorerIcon(
                                 XnotesIcons.contrast,
@@ -1485,13 +1863,14 @@ internal fun MockReviewScreen(
                     HorizontalDivider(color = borderCol)
                     MockQuestionWebView(
                         session = session,
-                        mounted = mounted,
+                        mounted = mounted && tab == ReviewTab.SOLUTIONS,
                         onVerifyExamSide = onOpenExamSideUrl?.let { open -> { open(ExamSideUrl.HOME_URL) } },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
             }
             }
+        }
         }
     }
 }
@@ -1588,90 +1967,205 @@ internal fun MockQuestionWebView(
                 )
             }
         }
-        val err = session.questionError
-        if (err != null) {
-            Column(
-                Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(XnotesIcons.graduationCap, null, tint = c.danger, modifier = Modifier.size(34.dp))
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.mock_question_load_error), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                if (err.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(err, color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
-                }
-                Spacer(Modifier.height(12.dp))
-                MockButton(stringResource(R.string.examside_retry), primary = true) {
-                    session.reloadCurrentQuestion()
-                }
-            }
-        } else if (session.questionNeedsChallenge) {
-            Column(
-                Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(XnotesIcons.shield, null, tint = c.warning, modifier = Modifier.size(34.dp))
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.mock_question_challenge_title), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.mock_question_challenge_body), color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (onVerifyExamSide != null) {
-                        MockButton(stringResource(R.string.mock_open_examside_btn), primary = false) {
-                            onVerifyExamSide()
+        val overlayState = when {
+            session.questionError != null -> 1
+            session.questionNeedsChallenge -> 2
+            session.questionIsolationFailed -> 3
+            session.questionLoading || !session.questionReady -> 4
+            else -> 0
+        }
+        AnimatedContent(
+            targetState = overlayState,
+            transitionSpec = {
+                (fadeIn(MockMotion.mediumTween(200)) + scaleIn(initialScale = 0.97f, animationSpec = MockMotion.fastTween(200)))
+                    .togetherWith(fadeOut(MockMotion.fastTween(150)) + scaleOut(targetScale = 0.98f, animationSpec = MockMotion.fastTween(150)))
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "webViewOverlay",
+        ) { state ->
+            when (state) {
+                1 -> {
+                    val err = session.questionError.orEmpty()
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(XnotesIcons.graduationCap, null, tint = c.danger, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.mock_question_load_error), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        if (err.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(err, color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        MockButton(stringResource(R.string.examside_retry), primary = true) {
+                            session.reloadCurrentQuestion()
                         }
                     }
-                    MockButton(stringResource(R.string.examside_retry), primary = true) {
-                        session.reloadCurrentQuestion()
+                }
+                2 -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(XnotesIcons.shield, null, tint = c.warning, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.mock_question_challenge_title), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(4.dp))
+                        Text(stringResource(R.string.mock_question_challenge_body), color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (onVerifyExamSide != null) {
+                                MockButton(stringResource(R.string.mock_open_examside_btn), primary = false) {
+                                    onVerifyExamSide()
+                                }
+                            }
+                            MockButton(stringResource(R.string.examside_retry), primary = true) {
+                                session.reloadCurrentQuestion()
+                            }
+                        }
                     }
                 }
+                3 -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(XnotesIcons.shieldAlert, null, tint = c.warning, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.mock_question_isolate_error_title), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(4.dp))
+                        Text(stringResource(R.string.mock_question_isolate_error_body), color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
+                        val diag = session.questionDiagnostic
+                        if (!diag.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                diag,
+                                color = c.inkSubtle,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.widthIn(max = 340.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        MockButton(stringResource(R.string.examside_retry), primary = true) {
+                            session.reloadCurrentQuestion()
+                        }
+                    }
+                }
+                4 -> {
+                    Column(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp, color = c.accent)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            stringResource(R.string.mock_loading_question),
+                            color = c.inkMuted,
+                            fontSize = 12.5.sp,
+                        )
+                    }
+                }
+                else -> Unit
             }
-        } else if (session.questionIsolationFailed) {
-            Column(
-                Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(XnotesIcons.shieldAlert, null, tint = c.warning, modifier = Modifier.size(34.dp))
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.mock_question_isolate_error_title), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.mock_question_isolate_error_body), color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
-                val diag = session.questionDiagnostic
-                if (!diag.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        diag,
-                        color = c.inkSubtle,
-                        fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 340.dp),
+        }
+    }
+}
+
+private enum class PaletteFilter { ALL, UNANSWERED, MARKED }
+
+@Composable
+private fun QuestionTextZoomControl(
+    zoom: Int,
+    onSmaller: () -> Unit,
+    onLarger: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val c = mockColors()
+    val pillShape = RoundedCornerShape(999.dp)
+    val canSmaller = zoom > 85
+    val canLarger = zoom < 150
+    val decInt = remember { MutableInteractionSource() }
+    val incInt = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .clip(pillShape)
+            .background(c.chipFill)
+            .border(1.dp, if (zoom != 100) c.accent.copy(alpha = 0.35f) else c.borderSubtle, pillShape)
+            .padding(horizontal = 2.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tooltip(stringResource(R.string.mock_text_smaller)) {
+            Box(
+                Modifier
+                    .mockPressScale(decInt, enabled = canSmaller, pressedScale = 0.88f)
+                    .clip(pillShape)
+                    .clickable(
+                        interactionSource = decInt,
+                        indication = null,
+                        enabled = canSmaller,
+                        role = Role.Button,
+                        onClick = onSmaller,
                     )
-                }
-                Spacer(Modifier.height(12.dp))
-                MockButton(stringResource(R.string.examside_retry), primary = true) {
-                    session.reloadCurrentQuestion()
-                }
-            }
-        } else if (session.questionLoading || !session.questionReady) {
-            Column(
-                Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp, color = c.accent)
-                Spacer(Modifier.height(10.dp))
                 Text(
-                    stringResource(R.string.mock_loading_question),
-                    color = c.inkMuted,
-                    fontSize = 12.5.sp,
+                    "A\u2212",
+                    color = if (canSmaller) c.inkMuted else c.inkSubtle.copy(alpha = 0.45f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        if (zoom != 100) {
+            Tooltip(stringResource(R.string.mock_text_reset)) {
+                Text(
+                    "$zoom%",
+                    color = c.accent,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .clip(pillShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onReset,
+                        )
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Tooltip(stringResource(R.string.mock_text_larger)) {
+            Box(
+                Modifier
+                    .mockPressScale(incInt, enabled = canLarger, pressedScale = 0.88f)
+                    .clip(pillShape)
+                    .clickable(
+                        interactionSource = incInt,
+                        indication = null,
+                        enabled = canLarger,
+                        role = Role.Button,
+                        onClick = onLarger,
+                    )
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "A+",
+                    color = if (canLarger) c.inkMuted else c.inkSubtle.copy(alpha = 0.45f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }
