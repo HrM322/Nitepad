@@ -858,5 +858,44 @@ class MockExamTest {
         assertEquals(5, customSections[1].count)
         assertEquals(110, MockExamEngine.resolveDurationMinutes(customCfg, 45))
     }
+
+    @Test
+    fun formatMarksCoversEveryReviewOutcomeAndThemeDefaultsToExamSide() {
+        val q = MockQuestion(
+            number = 1,
+            subject = JeeSubject.PHYSICS,
+            sectionIndex = 0,
+            sectionCode = "Sec A",
+            sectionTitle = "Single Correct MCQ",
+            kind = QuestionKind.SINGLE_MCQ,
+            maxAttemptInSection = 20,
+            marking = MarkingScheme.MAIN_STANDARD,
+            id = "q-fmt",
+            url = "https://questions.examside.com/past-years/jee/question/sample-abcdefghijkl",
+            chapterSlug = "kinematics",
+            chapterTitle = "Kinematics",
+            examLabel = "JEE Main 2026",
+            year = 2026,
+        )
+        assertEquals("+4", MockExamEngine.formatMarksCompact(QuestionScore(0, q, GradeOutcome.CORRECT, 4, 4)))
+        assertEquals("+4 marks gained", MockExamEngine.formatMarksDetail(QuestionScore(0, q, GradeOutcome.CORRECT, 4, 4)))
+        assertEquals("+1 mark gained", MockExamEngine.formatMarksDetail(QuestionScore(0, q, GradeOutcome.CORRECT, 1, 1)))
+        assertEquals("+2", MockExamEngine.formatMarksCompact(QuestionScore(0, q, GradeOutcome.PARTIAL, 2, 4)))
+        assertEquals("+2/4 partial", MockExamEngine.formatMarksDetail(QuestionScore(0, q, GradeOutcome.PARTIAL, 2, 4)))
+        assertEquals("−1", MockExamEngine.formatMarksCompact(QuestionScore(0, q, GradeOutcome.WRONG, -1, 4)))
+        assertEquals("−1 mark lost", MockExamEngine.formatMarksDetail(QuestionScore(0, q, GradeOutcome.WRONG, -1, 4)))
+        assertEquals("−2 marks lost", MockExamEngine.formatMarksDetail(QuestionScore(0, q, GradeOutcome.WRONG, -2, 4)))
+        assertEquals("0", MockExamEngine.formatMarksCompact(QuestionScore(0, q, GradeOutcome.WRONG, 0, 4)))
+        assertEquals("0 marks (no negative)", MockExamEngine.formatMarksDetail(QuestionScore(0, q, GradeOutcome.WRONG, 0, 4)))
+        assertEquals("0", MockExamEngine.formatMarksCompact(QuestionScore(0, q, GradeOutcome.UNATTEMPTED, 0, 4)))
+        assertEquals("0 marks (skipped)", MockExamEngine.formatMarksDetail(QuestionScore(0, q, GradeOutcome.UNATTEMPTED, 0, 4)))
+        assertEquals("?", MockExamEngine.formatMarksCompact(QuestionScore(0, q, GradeOutcome.PENDING_KEY, 0, 4)))
+        assertEquals("Key pending", MockExamEngine.formatMarksDetail(QuestionScore(0, q, GradeOutcome.PENDING_KEY, 0, 4)))
+
+        assertEquals(MockThemeStyle.EXAMSIDE, MockThemeStyle.fromId(null))
+        assertEquals(MockThemeStyle.EXAMSIDE, MockThemeStyle.fromId("unknown"))
+        assertEquals(MockThemeStyle.EXAMSIDE, MockThemeStyle.fromId("examside"))
+        assertEquals(MockThemeStyle.APP, MockThemeStyle.fromId("app"))
+    }
 }
 

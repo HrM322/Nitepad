@@ -203,4 +203,47 @@ class IncomingNoteIntentTest {
 
         assertNull(IncomingNoteIntent.classify(action = "android.intent.action.MAIN", mimeType = null))
     }
+
+    @Test
+    fun classifyCameraShortcutAndSharedImages() {
+        val cam = IncomingNoteIntent.classify(
+            action = IncomingNoteIntent.ACTION_CAMERA_NOTE,
+            mimeType = null,
+        )
+        assertEquals(IncomingNoteAction.CreateNote(useStylusMode = true, launchCamera = true), cam)
+        assertFalse(IncomingNoteIntent.isCreateNoteAction(IncomingNoteIntent.ACTION_CAMERA_NOTE))
+
+        val shot = IncomingNoteIntent.classify(
+            action = IncomingNoteIntent.ACTION_SEND,
+            mimeType = "image/png",
+            streamUri = "content://com.lenovo.pen/easyjot/1.png",
+            streamScheme = "content",
+            extraText = "Physics diagram\r\n",
+        )
+        assertEquals(
+            IncomingNoteAction.ImportImage("content://com.lenovo.pen/easyjot/1.png", "Physics diagram\n"),
+            shot,
+        )
+
+        val resolved = IncomingNoteIntent.classify(
+            action = IncomingNoteIntent.ACTION_SEND,
+            mimeType = null,
+            resolvedStreamMime = "image/jpeg",
+            streamUri = "content://media/external/images/media/9",
+            streamScheme = "content",
+        )
+        assertEquals(
+            IncomingNoteAction.ImportImage("content://media/external/images/media/9", null),
+            resolved,
+        )
+
+        assertNull(
+            IncomingNoteIntent.classify(
+                action = IncomingNoteIntent.ACTION_SEND,
+                mimeType = "image/png",
+                streamUri = "https://example.com/a.png",
+                streamScheme = "https",
+            ),
+        )
+    }
 }

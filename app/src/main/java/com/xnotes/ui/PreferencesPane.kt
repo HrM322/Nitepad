@@ -1,7 +1,9 @@
 package com.xnotes.ui
 
 import android.app.role.RoleManager
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -1169,6 +1171,21 @@ private fun DefaultNotesAppRow() {
                 runCatching { launcher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_NOTES)) }
             }) {
                 Text(stringResource(R.string.pref_default_notes_app_set), color = palette.accent.toComposeColor())
+            }
+        } else if (!available) {
+            TextButton(onClick = {
+                val opened = runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }.isSuccess
+                if (!opened) {
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+            }) {
+                Text(stringResource(R.string.pref_default_notes_app_open_settings), color = palette.accent.toComposeColor())
             }
         }
     }

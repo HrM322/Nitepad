@@ -71,12 +71,18 @@ Real captures of the editor and library explorer (new study pane screenshots are
 
 ## Download
 
-APKs are published on [GitHub Releases](https://github.com/HrM322/Nitepad/releases/latest) in **two editions**:
+APKs are published on [GitHub Releases](https://github.com/HrM322/Nitepad/releases/latest) in **six variants** (**Nitepad**, **Notepad**, and **Notepad (ZUI ID)** × **With / Without Spotify**):
 
-| Edition | Includes Spotify? | Extra permissions | Filename pattern |
-| --- | --- | --- | --- |
-| **With Spotify** | Yes | `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_LOCK` | `nitepad-<version>-spotify-<abi>.apk` |
-| **Without Spotify** | No (UI, service, and permissions removed) | None beyond notes/ExamSIDE | `nitepad-<version>-nospotify-<abi>.apk` |
+| Variant | Package ID | Spotify? | Filename pattern |
+| --- | --- | :---: | --- |
+| **Nitepad · With Spotify** | `com.nitepad` | Yes | `nitepad-<version>-spotify-<abi>.apk` |
+| **Nitepad · Without Spotify** | `com.nitepad` | No | `nitepad-<version>-nospotify-<abi>.apk` |
+| **Notepad · With Spotify** *(recommended)* | `com.nitepad.notepad` | Yes | `notepad-<version>-spotify-<abi>.apk` |
+| **Notepad · Without Spotify** *(recommended)* | `com.nitepad.notepad` | No | `notepad-<version>-nospotify-<abi>.apk` |
+| **Notepad (ZUI ID) · With Spotify** | `com.zui.notes` | Yes | `notepad-zui-<version>-spotify-<abi>.apk` |
+| **Notepad (ZUI ID) · Without Spotify** | `com.zui.notes` | No | `notepad-zui-<version>-nospotify-<abi>.apk` |
+
+*(The **Without Spotify** editions remove Spotify UI, `SpotifyPlaybackService`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and `WAKE_LOCK`.)*
 
 Pick the ABI for your device:
 
@@ -87,7 +93,9 @@ Pick the ABI for your device:
 
 Every release also includes `SHA256SUMS.txt` for verifying downloads.
 
-**Upgrading and switching editions:** Both editions use package ID `com.nitepad`, the same `versionCode`, and the same signing key. You can upgrade from `v1.0.0`+ or switch between **With Spotify** and **Without Spotify** without losing your notes. Because they share one package ID, they cannot be installed side by side. (If you are still on an early `v0.9.13` or `v0.9.15` preview, back up your notes first and uninstall the old preview after migrating.)
+**Upgrading and switching editions:** **Nitepad** (`com.nitepad`) and **Notepad** (`com.nitepad.notepad`) install side by side and upgrade cleanly from previous releases. Within each package ID, **With Spotify** and **Without Spotify** share the same `versionCode` and signing key so you can switch between them in place without losing your notes. (If you are still on an early `v0.9.13` or `v0.9.15` preview, back up your notes first and uninstall the old preview after migrating.)
+
+**Note on `notepad-zui` (`com.zui.notes`):** Android only accepts an APK as an in-place update when it is signed with the exact same private key as the installed app. Stock Lenovo Notepad is signed by Lenovo/ZUK, so `notepad-zui` cannot update it in place and only installs if stock `com.zui.notes` has been completely removed first. On tablets where `com.zui.notes` is a locked system app, install `notepad-<version>-*.apk` (`com.nitepad.notepad`) instead and use **Preferences → Default notes app**, the **Quick Note** Quick Settings tile, launcher shortcuts, or **Share** (images/screenshots/text).
 
 **Signing:** Until private `KEYSTORE_*` repository secrets are set, release APKs are signed (v2 + v3) with the public keystore in `app/signing/dev-public.p12` (SHA-256 `42:97:EB:D2:0E:A9:5D:3A:82:CB:4D:D0:23:1A:3D:4D:C8:BA:74:DE:38:0F:50:3C:26:0C:46:5A:55:1E:2D:4C`). Because that key is public, only install APKs downloaded directly from this repository's GitHub Releases and check them against `SHA256SUMS.txt`.
 
@@ -101,16 +109,18 @@ You need JDK 17, Android SDK (`compileSdk 36`, `build-tools 35.0.0`, `platform-t
 git clone https://github.com/HrM322/Nitepad.git
 cd Nitepad
 
-# Run unit tests and compile release Kotlin for all four variants (Nitepad & Notepad × Spotify / No Spotify)
+# Run unit tests and compile release Kotlin for all six variants (Nitepad, Notepad, Notepad ZUI × Spotify / No Spotify)
 ./gradlew :app:testNitepadSpotifyDebugUnitTest \
   :app:compileNitepadSpotifyReleaseKotlin :app:compileNitepadNospotifyReleaseKotlin \
-  :app:compileNotepadSpotifyReleaseKotlin :app:compileNotepadNospotifyReleaseKotlin
+  :app:compileNotepadSpotifyReleaseKotlin :app:compileNotepadNospotifyReleaseKotlin \
+  :app:compileNotepadZuiSpotifyReleaseKotlin :app:compileNotepadZuiNospotifyReleaseKotlin
 
 # Build release APKs for Nitepad (with and without Spotify)
 ./gradlew :app:assembleNitepadSpotifyRelease :app:assembleNitepadNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
-# Build release APKs for Notepad (with and without Spotify)
-./gradlew :app:assembleNotepadSpotifyRelease :app:assembleNotepadNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
+# Build release APKs for Notepad (com.nitepad.notepad) and Notepad ZUI (com.zui.notes)
+./gradlew :app:assembleNotepadSpotifyRelease :app:assembleNotepadNospotifyRelease \
+  :app:assembleNotepadZuiSpotifyRelease :app:assembleNotepadZuiNospotifyRelease -PsplitApks=true -PincludeArtProfile=true -PusePublicSigning=true
 
 # Single unsigned universal APK (matches F-Droid)
 ./gradlew :app:assembleNitepadNospotifyRelease

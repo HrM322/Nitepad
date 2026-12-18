@@ -34,7 +34,7 @@ jobs:
   test:
     name: Unit tests & Kotlin
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 
@@ -58,7 +58,7 @@ jobs:
           echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
 
-      - name: Run JVM unit tests & verify Kotlin, resources & manifests (all 4 variants)
+      - name: Run JVM unit tests & verify Kotlin, resources & manifests (all 6 variants)
         run: |
           set -o pipefail
           TASKS=(
@@ -67,10 +67,14 @@ jobs:
             :app:compileNitepadNospotifyReleaseKotlin
             :app:compileNotepadSpotifyReleaseKotlin
             :app:compileNotepadNospotifyReleaseKotlin
+            :app:compileNotepadZuiSpotifyReleaseKotlin
+            :app:compileNotepadZuiNospotifyReleaseKotlin
             :app:processNitepadSpotifyReleaseResources
             :app:processNitepadNospotifyReleaseResources
             :app:processNotepadSpotifyReleaseResources
             :app:processNotepadNospotifyReleaseResources
+            :app:processNotepadZuiSpotifyReleaseResources
+            :app:processNotepadZuiNospotifyReleaseResources
           )
           if ! ./gradlew "${TASKS[@]}" --no-daemon --console=plain --max-workers=1 \
               "-Dorg.gradle.jvmargs=${GRADLE_OPTS_CI}" \
@@ -97,7 +101,7 @@ jobs:
             exit 1
           fi
 
-      - name: Verify merged manifests across all 4 variants
+      - name: Verify merged manifests across all 6 variants
         run: |
           python3 - <<'PY'
           import glob, sys, xml.etree.ElementTree as ET
@@ -107,6 +111,8 @@ jobs:
               ("nitepadNospotifyRelease", "com.nitepad", False),
               ("notepadSpotifyRelease", "com.nitepad.notepad", True),
               ("notepadNospotifyRelease", "com.nitepad.notepad", False),
+              ("notepadZuiSpotifyRelease", "com.zui.notes", True),
+              ("notepadZuiNospotifyRelease", "com.zui.notes", False),
           ]
           for variant, pkg, has_spotify in expected:
               hits = glob.glob(f"app/build/intermediates/merged_manifests/{variant}/**/AndroidManifest.xml", recursive=True)
@@ -120,6 +126,8 @@ jobs:
               assert ("SpotifyPlaybackService" in raw) == has_spotify, f"{variant}: SpotifyPlaybackService mismatch (expected={has_spotify})"
               assert ("FOREGROUND_SERVICE_MEDIA_PLAYBACK" in raw) == has_spotify, f"{variant}: MEDIA_PLAYBACK mismatch"
               assert "android.intent.action.WEB_SEARCH" in raw, f"{variant}: missing WEB_SEARCH query"
+              assert "android.media.action.IMAGE_CAPTURE" in raw, f"{variant}: missing IMAGE_CAPTURE query"
+              assert "QuickNoteTileService" in raw, f"{variant}: missing QuickNoteTileService"
               print(f"::notice::Manifest OK: {variant} -> {pkg} (spotify={has_spotify})")
           PY
 
@@ -213,7 +221,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        brand: [nitepad, notepad]
+        brand: [nitepad, notepad, notepadZui]
         edition: [spotify, nospotify]
     steps:
       - uses: actions/checkout@v7
@@ -311,13 +319,23 @@ jobs:
           ls -lh "$OUT/"
           echo "$MODE" > "dist/.signing-mode-${BRAND}-${EDITION}"
 
-          if [ "$BRAND" = "notepad" ]; then
-            PKG="com.nitepad.notepad"
-            LABEL="Notepad"
-          else
-            PKG="com.nitepad"
-            LABEL="Nitepad"
-          fi
+          case "$BRAND" in
+            notepad)
+              PKG="com.nitepad.notepad"
+              LABEL="Notepad"
+              FILE_BRAND="notepad"
+              ;;
+            notepadZui)
+              PKG="com.zui.notes"
+              LABEL="Notepad"
+              FILE_BRAND="notepad-zui"
+              ;;
+            *)
+              PKG="com.nitepad"
+              LABEL="Nitepad"
+              FILE_BRAND="nitepad"
+              ;;
+          esac
 
           for ABI in arm64-v8a armeabi-v7a x86_64 universal; do
             SRC="$OUT/app-${BRAND}-${EDITION}-${ABI}-release.apk"
@@ -327,7 +345,7 @@ jobs:
             if [ ! -f "$SRC" ]; then
               SRC=$(find "$OUT" -maxdepth 1 -name "*${ABI}*.apk" | head -n 1 || true)
             fi
-            DST="dist/${BRAND}-${V}-${EDITION}-${ABI}.apk"
+            DST="dist/${FILE_BRAND}-${V}-${EDITION}-${ABI}.apk"
             [ -n "$SRC" ] && [ -f "$SRC" ] || { echo "::error::Missing APK for ${ABI} under $OUT (found: $(ls "$OUT"))"; exit 1; }
             cp "$SRC" "$DST"
             EXP_ABIS="$ABI"
@@ -388,7 +406,7 @@ jobs:
           echo "SIGNING_MODE=$MODE" >> "$GITHUB_ENV"
           rm -f dist/.signing-mode*
           COUNT=$(find dist -maxdepth 1 -name '*.apk' | wc -l | tr -d ' ')
-          [ "$COUNT" -eq 16 ] || { echo "::error::Expected 16 APKs (4 variants x 4 ABIs), got $COUNT"; ls -la dist; exit 1; }
+          [ "$COUNT" -eq 24 ] || { echo "::error::Expected 24 APKs (6 variants x 4 ABIs), got $COUNT"; ls -la dist; exit 1; }
           (cd dist && LC_ALL=C sha256sum *.apk > SHA256SUMS.txt)
           ls -lh dist/
           cat dist/SHA256SUMS.txt
@@ -416,7 +434,7 @@ jobs:
             cat > "$out" <<EOF
           ## Nitepad ${TAG} (versionCode ${C})
 
-          Nitepad ships in **four verified variants**: **Nitepad** and **Notepad** (renamed to \`Notepad\` with a golden-yellow adaptive notepad default launcher icon), each **With Spotify** or **Without Spotify**. All four share identical handwriting notes, infinite canvas, PDF annotation/export, Quick Search, ExamSIDE, and JEE Mock Tests.
+          Nitepad ships in **six verified variants** (built on [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh, MIT License): **Nitepad**, **Notepad** (side-by-side \`com.nitepad.notepad\`, updates \`v1.2.2\` Notepad in place), and **Notepad (ZUI ID)** (\`com.zui.notes\`, see signing note below), each **With Spotify** or **Without Spotify**. Both Notepad brands use the \`Notepad\` app name and golden-yellow adaptive notepad icon.
 
           ### Variants & Downloads
 
@@ -424,13 +442,16 @@ jobs:
           | --- | --- | --- | --- | --- | --- |
           | **Nitepad · With Spotify** | \`com.nitepad\` | \`nitepad-${V}-spotify-arm64-v8a.apk\` | \`nitepad-${V}-spotify-universal.apk\` | \`nitepad-${V}-spotify-armeabi-v7a.apk\` | \`nitepad-${V}-spotify-x86_64.apk\` |
           | **Nitepad · Without Spotify** | \`com.nitepad\` | \`nitepad-${V}-nospotify-arm64-v8a.apk\` | \`nitepad-${V}-nospotify-universal.apk\` | \`nitepad-${V}-nospotify-armeabi-v7a.apk\` | \`nitepad-${V}-nospotify-x86_64.apk\` |
-          | **Notepad · With Spotify** | \`com.nitepad.notepad\` | \`notepad-${V}-spotify-arm64-v8a.apk\` | \`notepad-${V}-spotify-universal.apk\` | \`notepad-${V}-spotify-armeabi-v7a.apk\` | \`notepad-${V}-spotify-x86_64.apk\` |
-          | **Notepad · Without Spotify** | \`com.nitepad.notepad\` | \`notepad-${V}-nospotify-arm64-v8a.apk\` | \`notepad-${V}-nospotify-universal.apk\` | \`notepad-${V}-nospotify-armeabi-v7a.apk\` | \`notepad-${V}-nospotify-x86_64.apk\` |
+          | **Notepad · With Spotify** *(recommended)* | \`com.nitepad.notepad\` | \`notepad-${V}-spotify-arm64-v8a.apk\` | \`notepad-${V}-spotify-universal.apk\` | \`notepad-${V}-spotify-armeabi-v7a.apk\` | \`notepad-${V}-spotify-x86_64.apk\` |
+          | **Notepad · Without Spotify** *(recommended)* | \`com.nitepad.notepad\` | \`notepad-${V}-nospotify-arm64-v8a.apk\` | \`notepad-${V}-nospotify-universal.apk\` | \`notepad-${V}-nospotify-armeabi-v7a.apk\` | \`notepad-${V}-nospotify-x86_64.apk\` |
+          | **Notepad (ZUI ID) · With Spotify** | \`com.zui.notes\` | \`notepad-zui-${V}-spotify-arm64-v8a.apk\` | \`notepad-zui-${V}-spotify-universal.apk\` | \`notepad-zui-${V}-spotify-armeabi-v7a.apk\` | \`notepad-zui-${V}-spotify-x86_64.apk\` |
+          | **Notepad (ZUI ID) · Without Spotify** | \`com.zui.notes\` | \`notepad-zui-${V}-nospotify-arm64-v8a.apk\` | \`notepad-zui-${V}-nospotify-universal.apk\` | \`notepad-zui-${V}-nospotify-armeabi-v7a.apk\` | \`notepad-zui-${V}-nospotify-x86_64.apk\` |
 
-          Checksums for all 16 APKs are in \`SHA256SUMS.txt\`.
+          Checksums for all 24 APKs are in \`SHA256SUMS.txt\`.
 
           - **Requirements:** Android 8.0+ (API 26–36).
-          - **Side-by-side & switching:** **Nitepad** (\`com.nitepad\`) and **Notepad** (\`com.nitepad.notepad\`) can be installed side by side. Within each brand, the **With Spotify** and **Without Spotify** builds share the same package ID, \`versionCode\`, and signing key so you can switch between them in place without losing notes or settings.
+          - **Side-by-side & switching:** **Nitepad** (\`com.nitepad\`) and **Notepad** (\`com.nitepad.notepad\`) install side by side and upgrade cleanly from \`v1.2.2\`. Within each package ID, **With Spotify** and **Without Spotify** switch in place without losing notes or settings.
+          - **Important note on \`notepad-zui\` (\`com.zui.notes\`):** Android only installs an APK as an in-place update if it is signed with the **exact same private key** as the installed app. Because stock Lenovo Notepad is signed by Lenovo/ZUK, \`notepad-zui\` **cannot** update stock Lenovo Notepad in place (Android rejects it with \`INSTALL_FAILED_UPDATE_INCOMPATIBLE\`). It only installs if stock \`com.zui.notes\` is completely uninstalled/removed first (on non-rooted ROMs where it is a locked system app, use \`notepad-${V}-*.apk\` instead).
           - **Without Spotify:** Removes Spotify UI entries, \`SpotifyPlaybackService\`, and the \`FOREGROUND_SERVICE_MEDIA_PLAYBACK\` and \`WAKE_LOCK\` permissions.
           EOF
 
@@ -449,13 +470,17 @@ jobs:
             cat >> "$out" <<EOF
 
           ### What's in ${TAG}
-          - **Four build variants (Nitepad & Notepad × With / Without Spotify):** Added the **Notepad** brand flavor (\`Notepad\` app name and an original golden-yellow adaptive notepad default launcher icon with themed monochrome layer) alongside **Nitepad**, each with and without Spotify.
-          - **Quick Search on selected text:** Select typed text on a note, inside a text box, on a labeled shape/connector (note or infinite canvas), or in a PDF to tap **Quick search** and search directly in your default browser.
-          - **Mock Tests redesign & authentic JEE Main full mock:**
-            - Replaced white selection outline rings and hollow radio/checkbox borders with borderless tonal/accent fills, a smoothly gliding segmented-control pill, leading accent bars, solid accent MCQ pills, and a clean bottom indicator under the active palette tile across Light, Dark, and OLED themes.
-            - Restored full 75-question / 180-minute JEE Main full mocks (20 MCQ + 5 numerical per subject) with reserve-chapter backfill.
-            - Fixed \`INSTRUCTIONS\` system Back handling, narrow-screen night-invert access, dark-mode contrast on tinted review buttons (\`Mark right\` / \`Mark wrong\`), deleted-chapter counts in unit \`Select all\`, active custom-count preset highlights, subject-drill tab targeting, empty past-paper state, and removed unused strings and dead code.
-          - **Documentation & metadata:** Refreshed README and feature guides, and scrubbed personal-name attribution from tracked metadata.
+          - **Prominent xnotes credit:** Added a dedicated **Credits** card in **About** (and a credit line in the About header and Welcome screen) crediting [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh (MIT License), alongside ExamSIDE and Spotify links. Bug-report and feature-request templates now use the installed app name (\`Nitepad\` or \`Notepad\`).
+          - **Quick note shortcuts, pen integration & camera:**
+            - Added a **Quick Note** Quick Settings tile (\`QuickNoteTileService\`, Android 14+ \`PendingIntent\` safe) opening a fresh pen-ready note with one tap (including over the lock screen while keeping existing notes locked).
+            - Added dynamic launcher shortcuts (**New note**, **Photo note**, **Text note**) across all variants and switched icon aliases, plus **Photo Note** in the Home **+** menu, **⋮** menu, and empty-folder view.
+            - Added \`ACTION_SEND\` \`image/*\` support so photos, screenshots, and Easy Jot captures can be shared straight into a fresh pen-ready note for annotation.
+            - Added optional camera hardware declarations, \`IMAGE_CAPTURE\` / \`MANAGE_DEFAULT_APPS_SETTINGS\` manifest queries, an **Open settings** button in **Preferences → Default notes app** when Android's \`ROLE_NOTES\` prompt isn't exposed, and a \`rememberSaveable\` fix so \`Take photo\` no longer drops captures if the activity is recreated while the camera is open.
+          - **Both Notepad package IDs:** Added the \`notepadZui\` flavor (\`com.zui.notes\`, \`notepad-zui-*\`) alongside \`notepad\` (\`com.nitepad.notepad\`) and \`nitepad\` (\`com.nitepad\`), each with and without Spotify (6 variants / 24 APKs).
+          - **Mock Tests — both ExamSIDE & App themes:** Added a persisted 1-tap theme toggle in Mock Tests (hub header and review bar) switching between the new **ExamSIDE** theme (default — cool slate canvas, crisp bordered cards, cobalt-blue accent, Light / Dark / OLED) and the **App** theme (follows your active app palette), keeping ring-free selection styling.
+          - **Post-mock solution review:**
+            - Automatically reveals and expands answer/explanation blocks by default in **Solutions** (including post-hydration retries for ExamSIDE toggles, higher card-length limits for long explanations, \`Free chapter test\` promo stripping, and hiding stale empty \`Your answer —\` prompts).
+            - Displays marks gained, partial, lost, skipped (\`0\`), or pending (\`?\`) for **every** question — both on every two-line tile in the question strip and in the question header badge (\`+4 marks gained\`, \`−1 mark lost\`, \`0 marks (no negative)\`, \`0 marks (skipped)\`, \`Key pending\`), fixing the previous \`Needs key (0)\` label.
 
           Full details are in [\`CHANGELOG.md\`](https://github.com/HrM322/Nitepad/blob/main/CHANGELOG.md).
           EOF

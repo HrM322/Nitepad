@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,12 +99,111 @@ internal data class MockPalette(
     val seriesMath: Color,
 )
 
+/** Selectable palette style for Mock Tests: ExamSIDE's slate-and-blue theme or the active app theme. */
+internal enum class MockThemeStyle(val id: String) {
+    EXAMSIDE("examside"),
+    APP("app"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): MockThemeStyle = entries.firstOrNull { it.id == id } ?: EXAMSIDE
+    }
+}
+
+internal val LocalMockThemeStyle = staticCompositionLocalOf { MockThemeStyle.EXAMSIDE }
+
+private val ExamSideLightPalette = MockPalette(
+    isDark = false,
+    canvas = Color(0xFFF3F5F8),
+    header = Color(0xFFFFFFFF),
+    headerCompact = Color(0xFFFFFFFF),
+    surface = Color(0xFFFFFFFF),
+    surfaceSubtle = Color(0xFFF8FAFC),
+    chipFill = Color(0xFFFFFFFF),
+    track = Color(0xFFE2E8F0),
+    border = Color(0xFFE2E8F0),
+    borderSubtle = Color(0xFFEAEEF4),
+    borderStrong = Color(0xFFCBD5E1),
+    ink = Color(0xFF0F172A),
+    inkMuted = Color(0xFF475569),
+    inkSubtle = Color(0xFF64748B),
+    accent = Color(0xFF2563EB),
+    onAccent = Color(0xFFFFFFFF),
+    selBg = Color(0xFFDBEAFE),
+    selFg = Color(0xFF1D4ED8),
+    rowTint = Color(0xFFEFF6FF),
+    positive = Color(0xFF16A34A),
+    warning = Color(0xFFD97706),
+    danger = Color(0xFFDC2626),
+    review = Color(0xFF7C3AED),
+    badgeAnswered = Color(0xFF16A34A),
+    badgeUnanswered = Color(0xFFDC2626),
+    badgeMarked = Color(0xFF7C3AED),
+    badgeMarkedDot = Color(0xFF4ADE80),
+    seriesPhysics = Color(0xFF2563EB),
+    seriesChemistry = Color(0xFF0D9488),
+    seriesMath = Color(0xFFD97706),
+)
+
+private val ExamSideDarkPalette = MockPalette(
+    isDark = true,
+    canvas = Color(0xFF0B1120),
+    header = Color(0xFF111827),
+    headerCompact = Color(0xFF0F172A),
+    surface = Color(0xFF151F32),
+    surfaceSubtle = Color(0xFF1B2740),
+    chipFill = Color(0xFF151F32),
+    track = Color(0xFF1E293B),
+    border = Color(0xFF24324A),
+    borderSubtle = Color(0xFF1E2B40),
+    borderStrong = Color(0xFF334155),
+    ink = Color(0xFFF1F5F9),
+    inkMuted = Color(0xFF94A3B8),
+    inkSubtle = Color(0xFF64748B),
+    accent = Color(0xFF3B82F6),
+    onAccent = Color(0xFFFFFFFF),
+    selBg = Color(0xFF1B355B),
+    selFg = Color(0xFF93C5FD),
+    rowTint = Color(0xFF172B4D),
+    positive = Color(0xFF4ADE80),
+    warning = Color(0xFFFBBF24),
+    danger = Color(0xFFF87171),
+    review = Color(0xFFA78BFA),
+    badgeAnswered = Color(0xFF16A34A),
+    badgeUnanswered = Color(0xFFDC2626),
+    badgeMarked = Color(0xFF7C3AED),
+    badgeMarkedDot = Color(0xFF4ADE80),
+    seriesPhysics = Color(0xFF60A5FA),
+    seriesChemistry = Color(0xFF2DD4BF),
+    seriesMath = Color(0xFFFBBF24),
+)
+
+private val ExamSideOledPalette = ExamSideDarkPalette.copy(
+    canvas = Color(0xFF000000),
+    header = Color(0xFF000000),
+    headerCompact = Color(0xFF000000),
+    surface = Color(0xFF0D1320),
+    surfaceSubtle = Color(0xFF121A2B),
+    chipFill = Color(0xFF0D1320),
+    track = Color(0xFF162033),
+    border = Color(0xFF1F2A3E),
+    borderSubtle = Color(0xFF172031),
+)
+
 @Composable
 @ReadOnlyComposable
 internal fun mockColors(): MockPalette {
     val p = LocalPalette.current
-    val m = p.materialColors
     val dark = p.isDark
+    if (LocalMockThemeStyle.current == MockThemeStyle.EXAMSIDE) {
+        val oled = dark && p.bg.toComposeColor() == Color.Black
+        return when {
+            oled -> ExamSideOledPalette
+            dark -> ExamSideDarkPalette
+            else -> ExamSideLightPalette
+        }
+    }
+    val m = p.materialColors
     val accent = p.accent.toComposeColor()
     val border = p.border.toComposeColor()
     val textDim = p.textDim.toComposeColor()
@@ -497,7 +597,7 @@ internal fun MockButton(
             text = label,
             color = if (enabled) fg else c.inkMuted.copy(alpha = 0.55f),
             fontSize = if (compact) 12.5.sp else 13.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

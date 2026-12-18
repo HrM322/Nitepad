@@ -8,9 +8,9 @@
 
 ## Build commands
 
-Nitepad defines two Gradle flavor dimensions producing four variants:
+Nitepad defines two Gradle flavor dimensions producing six variants:
 
-- **`brand`:** **`nitepad`** (default, `com.nitepad`, label `Nitepad`) and **`notepad`** (`com.nitepad.notepad`, label `Notepad`, golden-yellow adaptive notepad default launcher icon — installable side by side with Nitepad).
+- **`brand`:** **`nitepad`** (default, `com.nitepad`, label `Nitepad`), **`notepad`** (`com.nitepad.notepad`, label `Notepad`, golden-yellow adaptive notepad default launcher icon — installable side by side with Nitepad), and **`notepadZui`** (`com.zui.notes`, label `Notepad`, reusing `src/notepad/res` — only installable when stock `com.zui.notes` is completely removed first, as Android requires the original signing key for in-place updates).
 - **`edition`:** **`spotify`** (default, includes the built-in Spotify Web Player) and **`nospotify`** (strips Spotify UI, `SpotifyPlaybackService`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and `WAKE_LOCK`). Within each brand, both editions share that brand's `applicationId`.
 
 ```bash

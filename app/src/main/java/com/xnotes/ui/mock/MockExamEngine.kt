@@ -642,6 +642,34 @@ object MockExamEngine {
         }
     }
 
+    /** Compact signed marks label shown on question tiles and the Answer Key (`+4`, `−1`, `0`, `?`). */
+    fun formatMarksCompact(score: QuestionScore): String = when {
+        score.outcome == GradeOutcome.PENDING_KEY -> "?"
+        score.marks > 0 -> "+${score.marks}"
+        score.marks < 0 -> "−${-score.marks}"
+        else -> "0"
+    }
+
+    /** Explicit marks-awarded label shown in post-mock solution review for every question outcome. */
+    fun formatMarksDetail(score: QuestionScore): String = when (score.outcome) {
+        GradeOutcome.CORRECT -> {
+            val unit = if (score.marks == 1) "mark" else "marks"
+            "+${score.marks} $unit gained"
+        }
+        GradeOutcome.PARTIAL -> "+${score.marks}/${score.maxMarks} partial"
+        GradeOutcome.WRONG -> {
+            if (score.marks < 0) {
+                val lost = -score.marks
+                val unit = if (lost == 1) "mark" else "marks"
+                "−$lost $unit lost"
+            } else {
+                "0 marks (no negative)"
+            }
+        }
+        GradeOutcome.UNATTEMPTED -> "0 marks (skipped)"
+        GradeOutcome.PENDING_KEY -> "Key pending"
+    }
+
     /**
      * Builds a fresh follow-up drill containing only the wrong (and optionally skipped/partial)
      * questions from a submitted [source] attempt, preserving each question's detected answer key

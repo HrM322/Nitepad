@@ -586,6 +586,7 @@
     <string name="about">About</string>
     <string name="new_note_menu">New Note</string>
     <string name="new_canvas_menu">New Canvas</string>
+    <string name="photo_note_menu">Photo Note</string>
     <string name="import_pdf">Import PDF</string>
     <string name="create_new">New</string>
     <string name="choose_folder_hint">Choose a folder to keep and browse your notes in.</string>
@@ -879,6 +880,8 @@
     <string name="err_share_image">Couldn’t share the image.</string>
     <string name="take_photo">Take photo</string>
     <string name="err_no_camera">No camera app to take a photo with.</string>
+    <string name="err_take_photo">Couldn’t load the photo from the camera.</string>
+    <string name="err_import_image">Couldn’t read that image (or it is larger than 32 MB).</string>
     <string name="pref_volume_keys_turn_pages">Volume keys turn pages</string>
     <string name="rename_bookmark">Rename bookmark</string>
     <string name="bookmark_options">Bookmark options</string>
@@ -930,6 +933,13 @@
     <string name="star_on_github">Star it on GitHub</string>
     <string name="mit_license">MIT License</string>
     <string name="based_on_xnotes">Based on xnotes</string>
+    <string name="based_on_xnotes_by">Based on xnotes by Shardul Vikram Singh</string>
+    <string name="credits_heading">Credits</string>
+    <string name="xnotes_credit_title">Built on xnotes</string>
+    <string name="xnotes_credit_body">Nitepad is built on xnotes-android, an open-source handwriting notebook created by Shardul Vikram Singh (MIT License).</string>
+    <string name="xnotes_credit_link">shardulvs/xnotes-android</string>
+    <string name="examside_credit_line">Questions &amp; solutions: ExamSIDE (ExamGOAL)</string>
+    <string name="spotify_credit_line">Music player: Spotify</string>
     <string name="version_n">Version %1$s</string>
     <string name="version_copied">Version copied</string>
     <string name="icon_bubblegum">Nitepad</string>
@@ -1385,9 +1395,17 @@
     <string name="err_append_text_note">Couldn\'t append to that note (it may be read-only or an infinite canvas).</string>
     <string name="pref_default_notes_app">Default notes app</string>
     <string name="pref_default_notes_app_held">Nitepad is set as this device\'s default notes app.</string>
-    <string name="pref_default_notes_app_hint">Use Nitepad for stylus quick notes, lock-screen notes, and compatible Android shortcuts.</string>
-    <string name="pref_default_notes_app_unavailable">This Android version or device doesn\'t expose a system default notes app setting. You can still use Nitepad via Share, Open with (.txt, .md, .pdf), and note-taking shortcuts.</string>
+    <string name="pref_default_notes_app_hint">Use Nitepad for stylus quick notes, lock-screen notes, and compatible Android shortcuts. You can also add the Quick Note tile in Quick Settings or share screenshots and photos directly to Nitepad.</string>
+    <string name="pref_default_notes_app_unavailable">This device doesn\'t expose Android\'s default notes app prompt (some tablet pen menus, such as Easy Jot, are locked to the built-in notes app). You can still use the Quick Note tile in Quick Settings, app shortcuts, and Share (images, text, .md, .pdf).</string>
     <string name="pref_default_notes_app_set">Set default</string>
+    <string name="pref_default_notes_app_open_settings">Open settings</string>
+    <string name="quick_note_tile">Quick Note</string>
+    <string name="shortcut_new_note_short">New note</string>
+    <string name="shortcut_new_note_long">New pen note</string>
+    <string name="shortcut_camera_note_short">Photo note</string>
+    <string name="shortcut_camera_note_long">New note from camera</string>
+    <string name="shortcut_text_note_short">Text note</string>
+    <string name="shortcut_text_note_long">New typed note</string>
     <!-- JEE Mock Tests (ExamSIDE-powered CBT) -->
     <string name="mock_tests">Mock Tests</string>
     <string name="mock_tests_badge">JEE</string>
@@ -1395,6 +1413,9 @@
     <string name="mock_tests_browse_cta">Take JEE Mock Test</string>
     <string name="mock_tab_new">New</string>
     <string name="mock_tab_history">History</string>
+    <string name="mock_theme_examside">ExamSIDE</string>
+    <string name="mock_theme_app">App</string>
+    <string name="mock_switch_theme">Switch Mock Tests theme (ExamSIDE / App)</string>
     <string name="mock_resume_title">Resume: %1$s</string>
     <string name="mock_resume">Resume</string>
     <string name="mock_pause">Pause</string>

@@ -2,6 +2,24 @@
 
 All notable changes to **Nitepad** are documented in this file.
 
+## [1.2.3] - 2026-12-18
+
+### Added
+- **Prominent xnotes credit:** Added a dedicated **Credits** card in **About** (plus a tappable credit line in the About hero and a credit subtitle on the Welcome screen) crediting [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh (MIT License), along with links to ExamSIDE (ExamGOAL) and Spotify.
+- **Quick Note tile, launcher shortcuts, image sharing & Photo Note:**
+  - Added a **Quick Note** Quick Settings tile (`QuickNoteTileService`, using `PendingIntent` on Android 14+) to launch a fresh pen-ready note in one tap, including over the lock screen while keeping existing notes behind the keyguard.
+  - Added dynamic launcher shortcuts (`AppShortcuts`: **New note**, **Photo note**, **Text note**) registered against the installed package ID and refreshed across icon-alias switches.
+  - Added **Photo Note** to the Home **+** menu, **⋮** menu, and empty-folder action buttons (in addition to `Insert → Take photo` inside paged notes and infinite canvases).
+  - Added `ACTION_SEND` `image/*` support (bounded to 32 MB) so camera photos, partial screenshots, and Easy Jot captures can be shared straight into a fresh pen-ready note, plus an empty-MIME `com.google.android.gms.actions.CREATE_NOTE` filter and an **Open settings** button in **Preferences → Default notes app** when Android's `ROLE_NOTES` prompt is unavailable.
+- **Notepad (`com.zui.notes`) variant alongside `com.nitepad.notepad`:** Added the `notepadZui` Gradle brand flavor (`applicationId = "com.zui.notes"`, reusing `src/notepad/res`) with both `spotify` and `nospotify` editions (6 variants / 24 APKs total: `nitepad-*`, `notepad-*`, `notepad-zui-*`). Note that because Android requires the exact same private signing key for in-place updates, `notepad-zui` cannot update stock Lenovo Notepad in place and only installs when stock `com.zui.notes` is completely removed first; `notepad-*` (`com.nitepad.notepad`) remains recommended for side-by-side install and in-place upgrades from `v1.2.2`.
+- **Selectable Mock Tests themes (ExamSIDE & App):** Added a persisted 1-tap theme toggle in the Mock Tests hub header and review bar switching between **ExamSIDE** (default — crisp slate canvas, bordered cards, cobalt-blue accent, and emerald/amber/red status badges across Light, Dark, and OLED) and **App** (follows the app's active `LocalPalette`), keeping borderless, ring-free selection styling and gliding pills.
+
+### Changed & Fixed
+- **Post-mock solution review & marks for all questions:**
+  - Updated `EXAM_MODE_JS` and `MockExamSession` to reveal and expand answer/explanation sections by default when viewing **Solutions** (removing collapsed `hidden` wrappers, opening `<details>`, auto-clicking `Show/View/Reveal Answer/Solution/Explanation` toggles with post-hydration retries without resetting scroll, stripping `Free chapter test` promo cards, raising card-length limits to 60,000 chars for long solutions, and hiding stale empty `Your answer —` prompts).
+  - Updated **Solutions** question-strip tiles to show both question number and signed marks (`+4`, `−1`, `0`, `?`) and upgraded the question header badge to show explicit outcomes for every question (`+4 marks gained`, `−1 mark lost`, `0 marks (no negative)`, `0 marks (skipped)`, `Key pending`) via shared `MockExamEngine.formatMarksCompact` / `formatMarksDetail`, fixing `Needs key (0)` and ASCII minus signs.
+- **Camera capture reliability & branding:** Persisted pending `TakePicture` output path/pane via `rememberSaveable` so activity recreation no longer discards taken photos, added optional `android.hardware.camera` / `autofocus` `<uses-feature>` entries and `IMAGE_CAPTURE` / `MANAGE_DEFAULT_APPS_SETTINGS` `<queries>`, updated bug/feature report URLs in **About** to use the active app name (`Nitepad` or `Notepad`), and updated the Welcome screen tagline for `nospotify` builds.
+
 ## [1.2.2] - 2026-12-18
 
 ### Added
