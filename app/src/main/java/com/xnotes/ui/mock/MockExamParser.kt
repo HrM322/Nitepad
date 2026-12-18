@@ -37,7 +37,7 @@ object MockExamParser {
 
     private val BADGE_MARKING_RE = Regex("""\+\s*(\d+)\s*[-−–]\s*(\d+)""")
     private val FIRST_BADGE_RE = Regex(
-        """(MCQ\s*\((?:Single|More than One|Multiple)[^)]*\)|Numerical|Integer)\s*(\+\s*\d+\s*[-−–]\s*\d+)?""",
+        """(MCQ\s*\((?:Single|More than One|Multiple|One or More)[^)]*\)|\bSingle\s+Correct(?:\s+MCQ|\s+Answer)?\b|\bMultiple\s+Correct(?:\s+MCQ)?\b|\bOne\s+or\s+More\s+Correct\b|\bNumerical(?:\s+(?:Value|Type))?\b|\bInteger(?:\s+(?:Value|Type))?\b|\bMatch(?:ing)?\s+(?:the\s+)?(?:List|Column|Matrix)(?:\s+MCQ)?\b|\bMatrix\s+Match\b|\bParagraph(?:\s+(?:Based|Type))?\b|\bAssertion[\s\-&]+Reason(?:ing)?\b)\s*(\+\s*\d+\s*[-−–]\s*\d+)?""",
         RegexOption.IGNORE_CASE,
     )
     private val NUM_RANGE_RE = Regex("""(-?\d+(?:\.\d+)?)\s*(?:to|–|—|\s-\s)\s*(-?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
@@ -862,22 +862,17 @@ object MockExamParser {
                     val m = FIRST_BADGE_RE.find(probeBuf)
                     if (m != null) badgeText = m.value
                 } else if (badgeText.isNotEmpty() && section == 2) {
-                    if (FIRST_BADGE_RE.containsMatchIn(chunk) || "Transform Your JEE" in chunk || "Recommended" in chunk) {
-                        val cut = FIRST_BADGE_RE.find(chunk)?.range?.first
-                            ?: chunk.indexOf("Transform Your JEE").takeIf { it >= 0 }
-                            ?: chunk.indexOf("Recommended").takeIf { it >= 0 }
-                            ?: chunk.length
-                        if (cut > 0 && expBuf.length < 2400) {
-                            expBuf.append(' ').append(chunk, 0, minOf(cut, 2400 - expBuf.length))
+                    val stopAt = findTrailingQuestionStop(chunk)
+                    if (stopAt != null) {
+                        if (stopAt > 0 && expBuf.length < 2400) {
+                            expBuf.append(' ').append(chunk, 0, minOf(stopAt, 2400 - expBuf.length))
                         }
                         section = 3
                         return@scanHtmlStream
                     }
                 }
                 if (!fallbackClosed && badgeText.isNotEmpty() && fallbackBuf.length < 4000) {
-                    val stopAt = FIRST_BADGE_RE.find(chunk)?.takeIf { fallbackBuf.length > 40 }?.range?.first
-                        ?: chunk.indexOf("Transform Your JEE").takeIf { it >= 0 }
-                        ?: chunk.indexOf("Recommended").takeIf { it >= 0 }
+                    val stopAt = if (fallbackBuf.length > 40) findTrailingQuestionStop(chunk) else null
                     if (stopAt != null) {
                         fallbackBuf.append(' ').append(chunk, 0, minOf(stopAt, 4000 - fallbackBuf.length))
                         fallbackClosed = true
@@ -910,6 +905,43 @@ object MockExamParser {
             }
         return ExtractedQuestionMeta(detectedKind, markingPair, key, challenge && key == null)
     }
+
+    private fun findTrailingQuestionStop(chunk: String): Int? {
+        var best: Int? = null
+        fun consider(idx: Int) {
+            if (idx >= 0 && (best == null || idx < best!!)) best = idx
+        }
+        val m = FIRST_BADGE_RE.find(chunk)
+        if (m != null) {
+            val matched = m.value.trim().lowercase(Locale.US)
+            val isBareWord = matched == "integer" || matched == "numerical"
+            val before = chunk.substring(0, m.range.first).trimEnd().lowercase(Locale.US)
+            val insideProse = isBareWord && (
+                before.endsWith("an") || before.endsWith("a") || before.endsWith("the") ||
+                    before.endsWith("positive") || before.endsWith("negative") ||
+                    before.endsWith("non-negative") || before.endsWith("greatest") ||
+                    before.endsWith("smallest") || before.endsWith("any") ||
+                    before.endsWith("nearest") || before.endsWith("of") || before.endsWith("its")
+                )
+            if (!insideProse) consider(m.range.first)
+        }
+        EXAM_LABEL_RE.find(chunk)?.let { consider(it.range.first) }
+        for (marker in TRAILING_STOP_MARKERS) {
+            consider(chunk.indexOf(marker, ignoreCase = true))
+        }
+        return best
+    }
+
+    private val TRAILING_STOP_MARKERS = arrayOf(
+        "Free chapter test",
+        "Test yourself on",
+        "Transform Your JEE",
+        "questions per paper",
+        "JEE Main subjects",
+        "JEE Advanced subjects",
+        "Recommended",
+        "Similar questions",
+    )
 
     fun extractFirstQuestionFromHtml(html: String, hintKind: QuestionKind): ExtractedQuestionMeta =
         StringReader(html).use { extractFirstQuestionFromStream(it, hintKind, html.length.coerceAtMost(QUESTION_MAX_STREAM_CHARS)) }
@@ -1064,7 +1096,7 @@ object MockExamParser {
     // --- JSON serialization (R8-safe explicit string keys & enum ids) ---
 
     fun encodeAttempt(a: MockAttempt): JSONObject = JSONObject().apply {
-        put("v", 2)
+        put("v", 3)
         put("attemptId", a.attemptId)
         put("title", a.title)
         put("exam", a.exam.id)
@@ -1079,6 +1111,7 @@ object MockExamParser {
         put("phase", a.phase.id)
         put("currentIndex", a.currentIndex)
         put("warnings", JSONArray(a.warnings))
+        if (a.integrity.isRecorded) put("integrity", a.integrity.encode())
         put("questions", JSONArray().apply { a.questions.forEach { put(encodeQuestion(it)) } })
     }
 
@@ -1114,6 +1147,7 @@ object MockExamParser {
             questions = questions,
             warnings = warnings.filter { it.isNotBlank() },
             difficulty = DifficultyLevel.fromId(obj.optString("difficulty")),
+            integrity = IntegrityReport.decode(obj.optJSONObject("integrity")),
         )
     }.getOrNull()
 

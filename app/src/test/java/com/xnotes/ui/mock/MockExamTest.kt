@@ -897,5 +897,173 @@ class MockExamTest {
         assertEquals(MockThemeStyle.EXAMSIDE, MockThemeStyle.fromId("examside"))
         assertEquals(MockThemeStyle.APP, MockThemeStyle.fromId("app"))
     }
+
+    @Test
+    fun allEightMockThemesRoundTripAndCycle() {
+        val entries = MockThemeStyle.entries
+        assertEquals(8, entries.size)
+        assertEquals(entries.size, entries.map { it.id }.toSet().size)
+        for (style in entries) {
+            assertEquals(style, MockThemeStyle.fromId(style.id))
+        }
+        var cur = entries.first()
+        repeat(entries.size) { cur = cur.next() }
+        assertEquals(entries.first(), cur)
+        assertEquals(MockWebTint.SEPIA, MockThemeStyle.PAPER_SEPIA.webTint)
+        assertEquals(MockWebTint.HIGH_CONTRAST, MockThemeStyle.HIGH_CONTRAST.webTint)
+        assertEquals(MockWebTint.NONE, MockThemeStyle.EXAMSIDE.webTint)
+    }
+
+    @Test
+    fun integrityLedgerHashChainTamperAndCadenceDetection() {
+        val attemptId = "att-shield-1"
+        val ledger = IntegrityLedger(attemptId)
+        val t0 = 1_700_000_000_000L
+        assertNotNull(ledger.record(IntegrityEventKind.SESSION_STARTED, t0, 0, questionNumber = 1))
+        val clean = ledger.snapshot()
+        assertEquals(IntegrityStatus.VERIFIED, clean.status)
+        assertEquals(100, clean.score)
+        assertTrue(IntegrityLedger.verifyChain(attemptId, clean))
+
+        // Cooldown suppresses duplicate copy events inside the window
+        assertNotNull(ledger.record(IntegrityEventKind.COPY_ATTEMPT, t0 + 1_000L, 1, "copy", 1, cooldownMs = 2_000L))
+        assertNull(ledger.record(IntegrityEventKind.COPY_ATTEMPT, t0 + 1_500L, 1, "copy", 1, cooldownMs = 2_000L))
+
+        // Returning to a question already viewed >= 3s earlier is exempt from fast-dwell flagging
+        val revisited = ledger.recordAnswerSaved(t0 + 2_000L, 2, 2, questionShownAtMs = t0 + 1_700L, priorSpentSeconds = 5)
+        assertFalse(revisited.flaggedFast)
+        assertFalse(revisited.requireHumanCheck)
+
+        // Rapid-fire blind burst triggers human check on the 3rd consecutive fast answer
+        val f1 = ledger.recordAnswerSaved(t0 + 3_000L, 3, 3, questionShownAtMs = t0 + 2_600L, priorSpentSeconds = 0)
+        val f2 = ledger.recordAnswerSaved(t0 + 3_700L, 3, 4, questionShownAtMs = t0 + 3_300L, priorSpentSeconds = 0)
+        val f3 = ledger.recordAnswerSaved(t0 + 4_400L, 4, 5, questionShownAtMs = t0 + 4_000L, priorSpentSeconds = 0)
+        assertTrue(!f1.flaggedFast && !f1.requireHumanCheck)
+        assertTrue(f2.flaggedFast && !f2.requireHumanCheck)
+        assertTrue(f3.flaggedFast && f3.requireHumanCheck)
+
+        // Critical synthetic touch + focus loss moves status out of VERIFIED
+        ledger.record(IntegrityEventKind.SYNTHETIC_TOUCH, t0 + 5_000L, 5, questionNumber = 5)
+        ledger.record(IntegrityEventKind.APP_SWITCH, t0 + 6_000L, 6, questionNumber = 5)
+        val snap = ledger.snapshot()
+        assertEquals(1, snap.blockedTouches)
+        assertEquals(1, snap.focusLosses)
+        assertTrue(snap.score < 80)
+        assertTrue(IntegrityLedger.verifyChain(attemptId, snap))
+
+        // Tampering with any event detail invalidates the SHA-256 chain
+        val tampered = snap.copy(
+            events = snap.events.mapIndexed { i, ev -> if (i == 1) ev.copy(detail = "edited") else ev },
+        )
+        assertFalse(IntegrityLedger.verifyChain(attemptId, tampered))
+        assertFalse(IntegrityLedger.verifyChain("wrong-attempt-id", snap))
+
+        // Uniform robotic intervals trigger robotic cadence detection
+        val botLedger = IntegrityLedger("att-bot")
+        var triggeredRobotic = false
+        for (i in 0..8) {
+            val now = t0 + (i * 5_000L)
+            val res = botLedger.recordAnswerSaved(now, i * 5, i + 1, questionShownAtMs = now - 4_200L, priorSpentSeconds = 0)
+            if (res.flaggedRobotic && res.requireHumanCheck) triggeredRobotic = true
+        }
+        assertTrue("Expected identical 5000ms intervals to be flagged as robotic", triggeredRobotic)
+
+        // Human challenge always produces 4 unique choices including the exact sum
+        val ch = HumanChallenge.generate("seed-1", "Burst detected", nonce = 42L)
+        assertEquals(4, ch.choices.size)
+        assertEquals(4, ch.choices.toSet().size)
+        assertEquals(ch.left + ch.right, ch.correctAnswer)
+        assertTrue(ch.correctAnswer in ch.choices)
+    }
+
+    @Test
+    fun mockAttemptJsonV3RoundTripsIntegrityAndReadsV2WithoutIntegrity() {
+        val ledger = IntegrityLedger("att-json-v3")
+        ledger.record(IntegrityEventKind.SESSION_STARTED, 1_700_000_000_000L, 0, questionNumber = 1)
+        ledger.record(IntegrityEventKind.OBSCURED_TOUCH, 1_700_000_005_000L, 5, "overlay", questionNumber = 1)
+        val report = ledger.snapshot()
+
+        val q = MockQuestion(
+            number = 1,
+            sectionIndex = 0,
+            sectionCode = "PHY-A",
+            sectionTitle = "Section A",
+            subject = JeeSubject.PHYSICS,
+            kind = QuestionKind.SINGLE_MCQ,
+            maxAttemptInSection = 20,
+            marking = MarkingScheme.MAIN_STANDARD,
+            id = "q-1",
+            url = "https://questions.examside.com/past-years/jee/question/sample-abcdefghijkl",
+            chapterSlug = "kinematics",
+            chapterTitle = "Kinematics",
+            examLabel = "JEE Main 2026",
+            year = 2026,
+        )
+        val attempt = MockAttempt(
+            attemptId = "att-json-v3",
+            title = "Shield Test",
+            exam = JeeExam.MAIN,
+            patternId = ExamPatterns.JEE_MAIN_2026.id,
+            patternTitle = ExamPatterns.JEE_MAIN_2026.title,
+            createdAtMs = 1_700_000_000_000L,
+            submittedAtMs = 1_700_000_100_000L,
+            durationSeconds = 10800,
+            remainingSeconds = 10700,
+            hideMetaDuringTest = true,
+            phase = AttemptPhase.SUBMITTED,
+            currentIndex = 0,
+            questions = listOf(q),
+            integrity = report,
+        )
+        val encoded = MockExamParser.encodeAttempt(attempt)
+        assertEquals(3, encoded.getInt("v"))
+        val decoded = MockExamParser.decodeAttempt(encoded)
+        assertNotNull(decoded)
+        assertEquals(report.score, decoded!!.integrity.score)
+        assertEquals(report.chainHead, decoded.integrity.chainHead)
+        assertEquals(report.blockedTouches, decoded.integrity.blockedTouches)
+        assertTrue(IntegrityLedger.verifyChain(decoded.attemptId, decoded.integrity))
+
+        // Simulate legacy v2 JSON without integrity object
+        encoded.put("v", 2)
+        encoded.remove("integrity")
+        val legacy = MockExamParser.decodeAttempt(encoded)
+        assertNotNull(legacy)
+        assertFalse(legacy!!.integrity.isRecorded)
+    }
+
+    @Test
+    fun parserStopsAtTrailingQuestionBoundariesWithoutFalseCutOnProseInteger() {
+        val html = """
+            <html><body>
+            <div>JEE Main 2025 (Online) 22nd January Evening Shift</div>
+            <div>Numerical+4−1</div>
+            <p>Find the smallest positive integer such that the numerical value satisfies the equation.</p>
+            <h2>Answer</h2><p>Correct answer is 64</p>
+            <div>Free chapter test</div>
+            <div>JEE Main 2024 (Online) 9th April Evening Shift</div>
+            <div>Integer</div>
+            <h2>Answer</h2><p>Correct answer is 999</p>
+            </body></html>
+        """.trimIndent()
+        val meta = MockExamParser.extractFirstQuestionFromHtml(html, QuestionKind.NUMERICAL)
+        assertEquals(QuestionKind.NUMERICAL, meta.kind)
+        val numKey = meta.answerKey as? AnswerKey.Numerical
+        assertNotNull("Expected Q1 numerical key 64", numKey)
+        assertEquals(64.0, numKey!!.min, 1e-6)
+    }
+
+    @Test
+    fun examModeJsMaintainsStrictEs5AndNoBodyFallbackInvariants() {
+        assertTrue(EXAM_MODE_JS.isNotBlank())
+        assertFalse("EXAM_MODE_JS must not fall back to document.body", EXAM_MODE_JS.contains("card || document.body"))
+        assertFalse("EXAM_MODE_JS must not contain template backticks", EXAM_MODE_JS.contains('`'))
+        assertTrue("EXAM_MODE_JS must install a MutationObserver", EXAM_MODE_JS.contains("MutationObserver"))
+        assertTrue("EXAM_MODE_JS must enforce data-np-hide marker", EXAM_MODE_JS.contains("data-np-hide"))
+        assertFalse(
+            "EXAM_MODE_JS must avoid Kotlin raw-string template interpolation tokens",
+            Regex("""\$[A-Za-z_{]""").containsMatchIn(EXAM_MODE_JS),
+        )
+    }
 }
 

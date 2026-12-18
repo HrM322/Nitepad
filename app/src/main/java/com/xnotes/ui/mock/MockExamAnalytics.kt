@@ -752,6 +752,14 @@ object MockExamAnalytics {
             .append(" · Skipped: ").append(r.unattempted)
             .append(" · Earned +").append(analytics.grossPositiveMarks)
             .append(" / Lost -").append(analytics.negativeMarksLost).append('\n')
+        if (a.integrity.isRecorded) {
+            sb.append("Integrity: ").append(a.integrity.status.label)
+                .append(" (").append(a.integrity.score).append("/100")
+            if (a.integrity.shortReceipt.isNotEmpty()) {
+                sb.append(" · #").append(a.integrity.shortReceipt)
+            }
+            sb.append(")\n")
+        }
 
         if (analytics.subjects.isNotEmpty()) {
             sb.append("\nSubjects:\n")

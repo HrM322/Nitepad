@@ -2,6 +2,7 @@ package com.xnotes
 
 import com.xnotes.ui.glass.glassSource
 import android.app.KeyguardManager
+import android.app.assist.AssistContent
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
@@ -259,6 +260,8 @@ class EditorActivity : ComponentActivity() {
                                 onIncomingActionConsumed = { pendingAction = null },
                                 lockedQuickNote = lockedQuickNote,
                                 onRequestUnlock = ::requestUnlockThen,
+                                onBindMockSession = { activeMockSession = it },
+                                onMockVisibleChanged = { mockExamWindowVisible = it },
                             )
                             SideEffect { launched = true }
                         }
@@ -278,10 +281,46 @@ class EditorActivity : ComponentActivity() {
         }
     }
 
+    private var activeMockSession: com.xnotes.ui.mock.MockExamSession? = null
+    private var mockExamWindowVisible: Boolean = false
+
+    private fun isExamShieldLocked(): Boolean =
+        mockExamWindowVisible && activeMockSession?.isSecurityLocked == true
+
+    private fun isExamShieldRunning(): Boolean =
+        mockExamWindowVisible && activeMockSession?.isActivelyRunning == true
+
+    override fun onProvideAssistData(data: Bundle?) {
+        if (isExamShieldLocked()) {
+            data?.clear()
+            return
+        }
+        super.onProvideAssistData(data)
+    }
+
+    override fun onProvideAssistContent(outContent: AssistContent?) {
+        if (isExamShieldLocked()) {
+            outContent?.webUri = null
+            outContent?.clipData = null
+            outContent?.structuredData = null
+            return
+        }
+        super.onProvideAssistContent(outContent)
+    }
+
     // Stylus side-button keys (Bluetooth/USI pens report the button only this way) are caught here,
     // before Compose focus routing, so the controller sees both press and release regardless of
     // which view holds focus. Other keys fall through to the normal dispatch.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isExamShieldRunning()) {
+            val blockedReason = com.xnotes.ui.mock.MockExamSecurityProbe.blockedExamKeyReason(event)
+            if (blockedReason != null) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    activeMockSession?.onSecurityKey(blockedReason)
+                }
+                return true
+            }
+        }
         // The pen writes in whichever pane has the focus, so its button keys go to that pane too.
         if (editor?.active?.onStylusButtonKey(event) == true) return true
         if (editor?.active?.onVolumeKey(event) == true) return true
@@ -302,6 +341,13 @@ class EditorActivity : ComponentActivity() {
     // so the view tree never opens a touch target and the whole stroke is dropped. Rewrite them
     // here, the last point they are intact, and dispatch normally. A no-op on every other device.
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (isExamShieldRunning() && ev.actionMasked != MotionEvent.ACTION_CANCEL) {
+            val verdict = com.xnotes.ui.mock.MockExamSecurityProbe.inspectTouch(ev)
+            if (verdict != com.xnotes.ui.mock.TouchVerdict.OK) {
+                activeMockSession?.onSecurityTouch(verdict)
+                return true
+            }
+        }
         StylusButtonLatch.clicks.onTouch(ev) // a side-button press with the pen tip down is a hold, never a click
         val standard = standardPenAction(ev.actionMasked)
         if (standard < 0 || ev.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) {
@@ -415,6 +461,9 @@ class EditorActivity : ComponentActivity() {
         super.onConfigurationChanged(newConfig)
         val night = newConfig.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
         editor?.onSystemDarkModeChanged(night == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+        if (mockExamWindowVisible) {
+            activeMockSession?.refreshSecurityEnvironment(isInMultiWindowMode, isInPictureInPictureMode)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -523,6 +572,8 @@ private fun EditorScreen(
     onIncomingActionConsumed: () -> Unit = {},
     lockedQuickNote: Boolean = false,
     onRequestUnlock: (() -> Unit) -> Unit = { it() },
+    onBindMockSession: (com.xnotes.ui.mock.MockExamSession?) -> Unit = {},
+    onMockVisibleChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -551,12 +602,27 @@ private fun EditorScreen(
         DisposableEffect(spotifySession) { onDispose { spotifySession.destroy() } }
     }
     val mockExamSession = remember(context) { com.xnotes.ui.mock.MockExamSession(context) }
-    DisposableEffect(mockExamSession) { onDispose { mockExamSession.destroy() } }
+    DisposableEffect(mockExamSession) {
+        onBindMockSession(mockExamSession)
+        onDispose {
+            onBindMockSession(null)
+            onMockVisibleChanged(false)
+            mockExamSession.destroy()
+        }
+    }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(mockExamSession, lifecycleOwner) {
+        val act = context as? android.app.Activity
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) mockExamSession.onAppPause()
-            else if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) mockExamSession.onAppResume()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+                mockExamSession.onAppPause()
+            } else if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                mockExamSession.refreshSecurityEnvironment(
+                    act?.isInMultiWindowMode == true,
+                    act?.isInPictureInPictureMode == true,
+                )
+                mockExamSession.onAppResume()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -1475,16 +1541,67 @@ private fun EditorScreen(
             )
         val mockVisible = (!editorVisible && backstageView == com.xnotes.ui.BackstageView.MOCK_TESTS) ||
             (editorVisible && activeCompanion == CompanionPane.MOCK_TEST)
+        var hadMockVisible by remember { mutableStateOf(false) }
         LaunchedEffect(mockVisible) {
-            if (!mockVisible) mockExamSession.pauseExam()
+            onMockVisibleChanged(mockVisible)
+            val act = context as? android.app.Activity
+            if (mockVisible) {
+                hadMockVisible = true
+                mockExamSession.refreshSecurityEnvironment(
+                    act?.isInMultiWindowMode == true,
+                    act?.isInPictureInPictureMode == true,
+                )
+            } else if (hadMockVisible) {
+                // Brief debounce so Rough Sheet / expand pane transitions that flip editorVisible
+                // and activeCompanion across adjacent frames do not count as leaving the exam.
+                kotlinx.coroutines.delay(220L)
+                mockExamSession.pauseExam(recordLeave = true, leaveReason = "Switched away from Mock Tests")
+            }
         }
         val prefKeepAwake = remember(editor.prefsVersion) { editor.preferences.keepScreenOn }
-        val mockRunning = mockVisible && mockExamSession.currentAttempt?.phase == com.xnotes.ui.mock.AttemptPhase.RUNNING
+        val mockRunning = mockVisible && mockExamSession.isActivelyRunning
+        val mockSecure = mockVisible && mockExamSession.isSecurityLocked
         val keepAwake = (editorVisible && prefKeepAwake) || mockRunning
         val hostView = androidx.compose.ui.platform.LocalView.current
         DisposableEffect(hostView, keepAwake) {
             hostView.keepScreenOn = keepAwake
             onDispose { hostView.keepScreenOn = false }
+        }
+        DisposableEffect(hostView, mockSecure) {
+            val act = context as? android.app.Activity
+            val win = act?.window
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            var displayListener: DisplayManager.DisplayListener? = null
+            if (mockSecure) {
+                win?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching { win?.setHideOverlayWindows(true) }
+                }
+                win?.decorView?.filterTouchesWhenObscured = true
+                val listener = object : DisplayManager.DisplayListener {
+                    private fun refresh() = mockExamSession.refreshSecurityEnvironment(
+                        act?.isInMultiWindowMode == true,
+                        act?.isInPictureInPictureMode == true,
+                    )
+                    override fun onDisplayAdded(displayId: Int) = refresh()
+                    override fun onDisplayRemoved(displayId: Int) = refresh()
+                    override fun onDisplayChanged(displayId: Int) = refresh()
+                }
+                displayListener = listener
+                runCatching {
+                    dm?.registerDisplayListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+                }
+            }
+            onDispose {
+                if (mockSecure) {
+                    win?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        runCatching { win?.setHideOverlayWindows(false) }
+                    }
+                    win?.decorView?.filterTouchesWhenObscured = false
+                    displayListener?.let { runCatching { dm?.unregisterDisplayListener(it) } }
+                }
+            }
         }
         Box(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
             if (BuildConfig.ENABLE_SPOTIFY && spotifySession != null) {

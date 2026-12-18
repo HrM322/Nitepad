@@ -101,6 +101,9 @@ jobs:
             exit 1
           fi
 
+      - name: Run ExamSIDE isolation & ES5 script checks
+        run: node tools/test-exam-isolation.mjs
+
       - name: Verify merged manifests across all 6 variants
         run: |
           python3 - <<'PY'
@@ -469,18 +472,17 @@ jobs:
 
             cat >> "$out" <<EOF
 
-          ### What's in ${TAG}
-          - **Prominent xnotes credit:** Added a dedicated **Credits** card in **About** (and a credit line in the About header and Welcome screen) crediting [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh (MIT License), alongside ExamSIDE and Spotify links. Bug-report and feature-request templates now use the installed app name (\`Nitepad\` or \`Notepad\`).
-          - **Quick note shortcuts, pen integration & camera:**
-            - Added a **Quick Note** Quick Settings tile (\`QuickNoteTileService\`, Android 14+ \`PendingIntent\` safe) opening a fresh pen-ready note with one tap (including over the lock screen while keeping existing notes locked).
-            - Added dynamic launcher shortcuts (**New note**, **Photo note**, **Text note**) across all variants and switched icon aliases, plus **Photo Note** in the Home **+** menu, **⋮** menu, and empty-folder view.
-            - Added \`ACTION_SEND\` \`image/*\` support so photos, screenshots, and Easy Jot captures can be shared straight into a fresh pen-ready note for annotation.
-            - Added optional camera hardware declarations, \`IMAGE_CAPTURE\` / \`MANAGE_DEFAULT_APPS_SETTINGS\` manifest queries, an **Open settings** button in **Preferences → Default notes app** when Android's \`ROLE_NOTES\` prompt isn't exposed, and a \`rememberSaveable\` fix so \`Take photo\` no longer drops captures if the activity is recreated while the camera is open.
-          - **Both Notepad package IDs:** Added the \`notepadZui\` flavor (\`com.zui.notes\`, \`notepad-zui-*\`) alongside \`notepad\` (\`com.nitepad.notepad\`) and \`nitepad\` (\`com.nitepad\`), each with and without Spotify (6 variants / 24 APKs).
-          - **Mock Tests — both ExamSIDE & App themes:** Added a persisted 1-tap theme toggle in Mock Tests (hub header and review bar) switching between the new **ExamSIDE** theme (default — cool slate canvas, crisp bordered cards, cobalt-blue accent, Light / Dark / OLED) and the **App** theme (follows your active app palette), keeping ring-free selection styling.
-          - **Post-mock solution review:**
-            - Automatically reveals and expands answer/explanation blocks by default in **Solutions** (including post-hydration retries for ExamSIDE toggles, higher card-length limits for long explanations, \`Free chapter test\` promo stripping, and hiding stale empty \`Your answer —\` prompts).
-            - Displays marks gained, partial, lost, skipped (\`0\`), or pending (\`?\`) for **every** question — both on every two-line tile in the question strip and in the question header badge (\`+4 marks gained\`, \`−1 mark lost\`, \`0 marks (no negative)\`, \`0 marks (skipped)\`, \`Key pending\`), fixing the previous \`Needs key (0)\` label.
+          ### What's in ${TAG} (build ${C})
+          - **Strict 1-question-per-slot Mock Tests (75 Q JEE Main):** Rebuilt \`EXAM_MODE_JS\` and \`MockExamSession\` to guarantee strictly **1 question** per slot across both nested-card and flat-sibling ExamSIDE layouts, with unified LCA boundary slicing, support for \`Integer\`, bare \`Numerical\`, and \`Match List\` badges (without false cuts on prose words), debounced \`MutationObserver\` hydration re-enforcement, Cloudflare challenge detection, and fail-closed isolation (never falls back to revealing \`document.body\` with Q2–Q4 or answers).
+          - **Exam Shield (anti-automation & integrity protection):**
+            - Pre-exam readiness card on the instructions screen blocking start on active split-screen/PiP, external or virtual capture displays, attached debuggers, or known UI-automation accessibility services (with quick **Open settings** shortcuts and re-check).
+            - Active-exam protections scoped strictly to Mock Tests: \`FLAG_SECURE\` (blocks screenshots/screen recording), Android 12+ \`setHideOverlayWindows(true)\` and \`filterTouchesWhenObscured\`, Google Assistant/Gemini \`onProvideAssistData\`/\`onProvideAssistContent\` clearing, WebView content-capture & accessibility-data-sensitive hardening, blocked copy/selection/drag/context-menu/shortcuts, blocked **Quick Search** while running (still works everywhere else), and delayed spoiler DOM scrubbing (reloaded cleanly in Solutions).
+            - Synthetic/obscured touch rejection, wall-clock drift detection, behavioral answering-cadence monitoring (rapid-fire bursts and robotic uniform timing), and an on-demand 2-step human check (press-and-hold + quick arithmetic).
+            - Tamper-evident SHA-256 hash-chained **Exam Shield Integrity** report saved with each attempt (JSON v3, backwards-compatible with v2) and shown in post-exam **Analysis** and shared summaries.
+            - *Honest security limit:* Client-side defenses stop automated AI/UI-agent bots, screen-capture scrapers, assistant overlays, and copy/paste on standard devices, but no offline open-source APK can block a second physical camera or a rooted/modified OS.
+          - **8 Mock Test themes + live swatch picker:** Expanded Mock Tests themes to **ExamSIDE** (default), **App**, **NTA CBT**, **Paper Sepia**, **Midnight Ink**, **Emerald**, **Amber Slate**, and **High Contrast** — each adapting to Light, Dark, and OLED appearances with optional soft sheet tints (\`Sepia\` / \`High Contrast\`) and a ring-free 2-column live swatch picker accessible from the hub, runner, and review bars.
+          - **Prominent xnotes credit, Quick Note shortcuts, pen integration & camera:** Dedicated **Credits** card in **About** crediting [xnotes-android](https://github.com/shardulvs/xnotes-android) by Shardul Vikram Singh (MIT License); **Quick Note** Quick Settings tile; dynamic launcher shortcuts; **Photo Note** + \`TakePicture\` \`rememberSaveable\` fix + camera queries; \`ACTION_SEND\` \`image/*\` import; **Open settings** fallback; and all 6 package variants (\`nitepad\`, \`notepad\`, \`notepadZui\` × \`spotify\`/\`nospotify\`).
+          - **Post-mock solution review:** Auto-expanded answers and explanations by default in **Solutions**, with explicit marks gained/lost/partial/skipped/pending shown on every tile and header badge.
 
           Full details are in [\`CHANGELOG.md\`](https://github.com/HrM322/Nitepad/blob/main/CHANGELOG.md).
           EOF
@@ -494,9 +496,24 @@ jobs:
             else
               FLAGS+=(--latest)
             fi
-            if gh release view "$TAG" >/dev/null 2>&1; then
+            if REL_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id' 2>/dev/null) && [ -n "$REL_ID" ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+                -f sha="$GITHUB_SHA" -F force=true >/dev/null
               gh release upload "$TAG" dist/* --clobber
-              gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+              IS_PRE="false"
+              MAKE_LATEST="true"
+              if [ "${{ inputs.prerelease }}" = "true" ]; then
+                IS_PRE="true"
+                MAKE_LATEST="false"
+              fi
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${REL_ID}" \
+                -f tag_name="$TAG" \
+                -f target_commitish="$GITHUB_SHA" \
+                -f name="Nitepad ${TAG}" \
+                -F body=@"$RUNNER_TEMP/notes.md" \
+                -F draft=false \
+                -F prerelease="$IS_PRE" \
+                -f make_latest="$MAKE_LATEST" >/dev/null
             else
               gh release create "$TAG" dist/* "${FLAGS[@]}"
             fi

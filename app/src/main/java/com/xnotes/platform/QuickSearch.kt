@@ -12,6 +12,15 @@ private const val MAX_QUERY_CHARS = 1000
 private const val GOOGLE_SEARCH_BASE = "https://www.google.com/search?q="
 private const val BROWSER_PROBE_URL = "https://example.com"
 
+/** Process-wide hook toggled by an active protected mock exam to prevent web-search lookups. */
+object QuickSearchGuard {
+    @Volatile
+    var blockedForActiveExam: Boolean = false
+
+    @Volatile
+    var onBlocked: (() -> Unit)? = null
+}
+
 /** Normalize selected note or canvas text into a single-line query, or null when blank. */
 fun normalizeSearchQuery(raw: String?): String? {
     if (raw.isNullOrBlank()) return null
@@ -28,6 +37,10 @@ fun normalizeSearchQuery(raw: String?): String? {
  * to an HTTPS search URL in the same browser, then to the system default browser/search handler.
  */
 fun openQuickWebSearch(context: Context, rawText: String?): Boolean {
+    if (QuickSearchGuard.blockedForActiveExam) {
+        QuickSearchGuard.onBlocked?.invoke()
+        return false
+    }
     val query = normalizeSearchQuery(rawText) ?: return false
     val pm = (context.applicationContext ?: context).packageManager
     val browserPkg = resolveDefaultBrowser(pm)

@@ -41,7 +41,7 @@ android {
         applicationId = "com.nitepad"
         minSdk = 26
         targetSdk = 36
-        versionCode = 82
+        versionCode = 83
         versionName = "1.2.3"
         if (!splitApks) {
             ndk {

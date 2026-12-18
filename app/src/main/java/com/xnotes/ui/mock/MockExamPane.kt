@@ -99,12 +99,14 @@ internal fun MockExamPane(
     CompositionLocalProvider(LocalMockThemeStyle provides session.themeStyle) {
         val c = mockColors()
         val deskArgb = c.canvas.toArgb()
-        LaunchedEffect(c.isDark, deskArgb) {
-            session.syncTheme(c.isDark, deskArgb)
+        val webTint = session.themeStyle.webTint
+        LaunchedEffect(c.isDark, deskArgb, webTint) {
+            session.syncTheme(c.isDark, deskArgb, webTint)
         }
         SideEffect {
             session.onMessage = onMessage
         }
+        var showThemePicker by remember { mutableStateOf(false) }
 
         val frameShape = MaterialTheme.shapes.large
         val containerMod = if (compactPane) {
@@ -125,6 +127,7 @@ internal fun MockExamPane(
                 compactPane = compactPane,
                 sidebarOpen = sidebarOpen,
                 onShowSidebar = onShowSidebar,
+                onOpenThemePicker = { showThemePicker = true },
                 onOpenExamSideUrl = onOpenExamSideUrl,
                 onSwapSides = onSwapSides,
                 onExpand = onExpand,
@@ -134,7 +137,9 @@ internal fun MockExamPane(
                 BackHandler(enabled = handleBack) { session.discardResumable() }
                 MockInstructionsScreen(
                     attempt = attempt,
+                    securitySnapshot = session.securitySnapshot,
                     compactPane = compactPane,
+                    onRecheckSecurity = { session.refreshSecurityEnvironment() },
                     onBack = { session.discardResumable() },
                     onStart = { session.beginExam() },
                 )
@@ -148,6 +153,7 @@ internal fun MockExamPane(
                     mounted = mounted,
                     onBack = { session.closeCurrentAttemptToHub() },
                     onRetake = { session.retakeAttempt(attempt) },
+                    onOpenThemePicker = { showThemePicker = true },
                     onOpenRoughSheet = onOpenRoughSheet,
                     onOpenExamSideUrl = onOpenExamSideUrl,
                     onSwapSides = onSwapSides,
@@ -161,10 +167,18 @@ internal fun MockExamPane(
                 compactPane = compactPane,
                 mounted = mounted,
                 handleBack = handleBack,
+                onOpenThemePicker = { showThemePicker = true },
                 onOpenRoughSheet = onOpenRoughSheet,
                 onSwapSides = onSwapSides,
                 onExpand = onExpand,
                 onClose = onClose,
+            )
+        }
+        if (showThemePicker) {
+            MockThemePickerDialog(
+                selected = session.themeStyle,
+                onSelect = { session.setThemeStyle(it) },
+                onDismiss = { showThemePicker = false },
             )
         }
         }
@@ -177,6 +191,7 @@ private fun MockHubScreen(
     compactPane: Boolean,
     sidebarOpen: Boolean,
     onShowSidebar: (() -> Unit)?,
+    onOpenThemePicker: () -> Unit,
     onOpenExamSideUrl: ((String) -> Unit)?,
     onSwapSides: (() -> Unit)?,
     onExpand: (() -> Unit)?,
@@ -247,26 +262,28 @@ private fun MockHubScreen(
                 modifier = Modifier.weight(1f),
             )
 
-            val isExamSideTheme = session.themeStyle == MockThemeStyle.EXAMSIDE
+            val isCustomTheme = session.themeStyle != MockThemeStyle.APP
             val themeTooltip = stringResource(R.string.mock_switch_theme)
             if (compactPane) {
                 ExplorerIcon(
                     XnotesIcons.palette,
                     themeTooltip,
-                    tint = if (isExamSideTheme) c.accent else c.inkMuted,
-                ) { session.toggleThemeStyle() }
+                    tint = if (isCustomTheme) c.accent else c.inkMuted,
+                    onClick = onOpenThemePicker,
+                )
             } else {
                 Tooltip(themeTooltip) {
                     Row(
                         Modifier
                             .heightIn(min = 32.dp)
                             .clip(CircleShape)
-                            .background(if (isExamSideTheme) c.selBg else c.surfaceSubtle)
+                            .background(if (isCustomTheme) c.selBg else c.surfaceSubtle)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 role = Role.Button,
-                            ) { session.toggleThemeStyle() }
+                                onClick = onOpenThemePicker,
+                            )
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -274,12 +291,12 @@ private fun MockHubScreen(
                         Icon(
                             XnotesIcons.palette,
                             contentDescription = null,
-                            tint = if (isExamSideTheme) c.selFg else c.inkMuted,
+                            tint = if (isCustomTheme) c.selFg else c.inkMuted,
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = stringResource(if (isExamSideTheme) R.string.mock_theme_examside else R.string.mock_theme_app),
-                            color = if (isExamSideTheme) c.selFg else c.inkMuted,
+                            text = mockThemeLabel(session.themeStyle),
+                            color = if (isCustomTheme) c.selFg else c.inkMuted,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -1521,7 +1538,9 @@ private fun MockHistoryTab(
 @Composable
 private fun MockInstructionsScreen(
     attempt: MockAttempt,
+    securitySnapshot: EnvironmentSnapshot,
     compactPane: Boolean,
+    onRecheckSecurity: () -> Unit,
     onBack: () -> Unit,
     onStart: () -> Unit,
 ) {
@@ -1630,6 +1649,11 @@ private fun MockInstructionsScreen(
                     }
                 }
 
+                ExamShieldReadinessCard(
+                    snapshot = securitySnapshot,
+                    onRecheck = onRecheckSecurity,
+                )
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     MockSectionHeader(stringResource(R.string.mock_palette_legend_heading))
                     MockCard {
@@ -1662,7 +1686,13 @@ private fun MockInstructionsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             ) {
                 MockButton(stringResource(R.string.back), primary = false, onClick = onBack)
-                MockButton(stringResource(R.string.mock_begin_exam), primary = true, horizontalPadding = 22.dp, onClick = onStart)
+                MockButton(
+                    label = stringResource(if (securitySnapshot.hasBlocker) R.string.mock_shield_begin_blocked else R.string.mock_begin_exam),
+                    primary = true,
+                    enabled = !securitySnapshot.hasBlocker,
+                    horizontalPadding = 22.dp,
+                    onClick = onStart,
+                )
             }
         }
     }

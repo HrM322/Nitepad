@@ -99,11 +99,39 @@ internal data class MockPalette(
     val seriesMath: Color,
 )
 
-/** Selectable palette style for Mock Tests: ExamSIDE's slate-and-blue theme or the active app theme. */
-internal enum class MockThemeStyle(val id: String) {
+/** Subtle CSS tint applied to the live ExamSIDE sheet when night-invert is off. */
+internal enum class MockWebTint(val id: String) {
+    NONE("none"),
+    SEPIA("sepia"),
+    HIGH_CONTRAST("high_contrast"),
+}
+
+/** Mini preview swatch colors shown inside the Mock Tests theme picker. */
+@Immutable
+internal data class MockThemeSwatch(
+    val canvas: Color,
+    val surface: Color,
+    val accent: Color,
+    val ink: Color,
+    val secondary: Color,
+)
+
+/** Selectable palette styles for Mock Tests (all adapt to Light, Dark, and OLED appearances). */
+internal enum class MockThemeStyle(
+    val id: String,
+    val webTint: MockWebTint = MockWebTint.NONE,
+) {
     EXAMSIDE("examside"),
     APP("app"),
+    NTA_CBT("nta_cbt"),
+    PAPER_SEPIA("paper_sepia", MockWebTint.SEPIA),
+    MIDNIGHT_INK("midnight_ink"),
+    EMERALD("emerald"),
+    AMBER_SLATE("amber_slate"),
+    HIGH_CONTRAST("high_contrast", MockWebTint.HIGH_CONTRAST),
     ;
+
+    fun next(): MockThemeStyle = entries[(ordinal + 1) % entries.size]
 
     companion object {
         fun fromId(id: String?): MockThemeStyle = entries.firstOrNull { it.id == id } ?: EXAMSIDE
@@ -112,14 +140,81 @@ internal enum class MockThemeStyle(val id: String) {
 
 internal val LocalMockThemeStyle = staticCompositionLocalOf { MockThemeStyle.EXAMSIDE }
 
-private val ExamSideLightPalette = MockPalette(
+private fun buildMockPalette(
+    isDark: Boolean,
+    canvas: Color,
+    header: Color,
+    headerCompact: Color,
+    surface: Color,
+    surfaceSubtle: Color,
+    track: Color,
+    border: Color,
+    borderSubtle: Color,
+    borderStrong: Color,
+    ink: Color,
+    inkMuted: Color,
+    inkSubtle: Color,
+    accent: Color,
+    onAccent: Color,
+    selBg: Color,
+    selFg: Color,
+    rowTint: Color,
+    positive: Color = if (isDark) Color(0xFF4ADE80) else Color(0xFF16A34A),
+    warning: Color = if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+    danger: Color = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626),
+    review: Color = if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED),
+    seriesPhysics: Color = accent,
+    seriesChemistry: Color = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488),
+    seriesMath: Color = if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+) = MockPalette(
+    isDark = isDark,
+    canvas = canvas,
+    header = header,
+    headerCompact = headerCompact,
+    surface = surface,
+    surfaceSubtle = surfaceSubtle,
+    chipFill = surface,
+    track = track,
+    border = border,
+    borderSubtle = borderSubtle,
+    borderStrong = borderStrong,
+    ink = ink,
+    inkMuted = inkMuted,
+    inkSubtle = inkSubtle,
+    accent = accent,
+    onAccent = onAccent,
+    selBg = selBg,
+    selFg = selFg,
+    rowTint = rowTint,
+    positive = positive,
+    warning = warning,
+    danger = danger,
+    review = review,
+    badgeAnswered = if (isDark) Color(0xFF16A34A) else Color(0xFF15803D),
+    badgeUnanswered = if (isDark) Color(0xFFDC2626) else Color(0xFFB91C1C),
+    badgeMarked = if (isDark) Color(0xFF7C3AED) else Color(0xFF6D28D9),
+    badgeMarkedDot = Color(0xFF4ADE80),
+    seriesPhysics = seriesPhysics,
+    seriesChemistry = seriesChemistry,
+    seriesMath = seriesMath,
+)
+
+private fun MockPalette.toOled(): MockPalette = copy(
+    canvas = Color(0xFF000000),
+    header = Color(0xFF000000),
+    headerCompact = Color(0xFF000000),
+    surface = Color(0xFF0C0F14),
+    surfaceSubtle = Color(0xFF121720),
+    chipFill = Color(0xFF0C0F14),
+)
+
+private val ExamSideLightPalette = buildMockPalette(
     isDark = false,
     canvas = Color(0xFFF3F5F8),
     header = Color(0xFFFFFFFF),
     headerCompact = Color(0xFFFFFFFF),
     surface = Color(0xFFFFFFFF),
     surfaceSubtle = Color(0xFFF8FAFC),
-    chipFill = Color(0xFFFFFFFF),
     track = Color(0xFFE2E8F0),
     border = Color(0xFFE2E8F0),
     borderSubtle = Color(0xFFEAEEF4),
@@ -132,27 +227,15 @@ private val ExamSideLightPalette = MockPalette(
     selBg = Color(0xFFDBEAFE),
     selFg = Color(0xFF1D4ED8),
     rowTint = Color(0xFFEFF6FF),
-    positive = Color(0xFF16A34A),
-    warning = Color(0xFFD97706),
-    danger = Color(0xFFDC2626),
-    review = Color(0xFF7C3AED),
-    badgeAnswered = Color(0xFF16A34A),
-    badgeUnanswered = Color(0xFFDC2626),
-    badgeMarked = Color(0xFF7C3AED),
-    badgeMarkedDot = Color(0xFF4ADE80),
-    seriesPhysics = Color(0xFF2563EB),
-    seriesChemistry = Color(0xFF0D9488),
-    seriesMath = Color(0xFFD97706),
 )
 
-private val ExamSideDarkPalette = MockPalette(
+private val ExamSideDarkPalette = buildMockPalette(
     isDark = true,
     canvas = Color(0xFF0B1120),
     header = Color(0xFF111827),
     headerCompact = Color(0xFF0F172A),
     surface = Color(0xFF151F32),
     surfaceSubtle = Color(0xFF1B2740),
-    chipFill = Color(0xFF151F32),
     track = Color(0xFF1E293B),
     border = Color(0xFF24324A),
     borderSubtle = Color(0xFF1E2B40),
@@ -165,44 +248,335 @@ private val ExamSideDarkPalette = MockPalette(
     selBg = Color(0xFF1B355B),
     selFg = Color(0xFF93C5FD),
     rowTint = Color(0xFF172B4D),
-    positive = Color(0xFF4ADE80),
-    warning = Color(0xFFFBBF24),
-    danger = Color(0xFFF87171),
-    review = Color(0xFFA78BFA),
-    badgeAnswered = Color(0xFF16A34A),
-    badgeUnanswered = Color(0xFFDC2626),
-    badgeMarked = Color(0xFF7C3AED),
-    badgeMarkedDot = Color(0xFF4ADE80),
     seriesPhysics = Color(0xFF60A5FA),
+)
+
+private val NtaCbtLightPalette = buildMockPalette(
+    isDark = false,
+    canvas = Color(0xFFEDF2F7),
+    header = Color(0xFFF8FBFF),
+    headerCompact = Color(0xFFF8FBFF),
+    surface = Color(0xFFFFFFFF),
+    surfaceSubtle = Color(0xFFF2F6FB),
+    track = Color(0xFFD8E4F0),
+    border = Color(0xFFCBD9E8),
+    borderSubtle = Color(0xFFDEE8F3),
+    borderStrong = Color(0xFFA8C0D9),
+    ink = Color(0xFF0B1F3A),
+    inkMuted = Color(0xFF3B5574),
+    inkSubtle = Color(0xFF5D7694),
+    accent = Color(0xFF0B57A4),
+    onAccent = Color(0xFFFFFFFF),
+    selBg = Color(0xFFD6E9FA),
+    selFg = Color(0xFF08427D),
+    rowTint = Color(0xFFEAF3FC),
+    seriesPhysics = Color(0xFF0B57A4),
+    seriesChemistry = Color(0xFF0F766E),
+    seriesMath = Color(0xFFC2410C),
+)
+
+private val NtaCbtDarkPalette = buildMockPalette(
+    isDark = true,
+    canvas = Color(0xFF08121E),
+    header = Color(0xFF0C1A2B),
+    headerCompact = Color(0xFF0A1625),
+    surface = Color(0xFF102238),
+    surfaceSubtle = Color(0xFF162C47),
+    track = Color(0xFF1B3452),
+    border = Color(0xFF213E61),
+    borderSubtle = Color(0xFF18304D),
+    borderStrong = Color(0xFF315785),
+    ink = Color(0xFFEBF3FC),
+    inkMuted = Color(0xFF93B0CF),
+    inkSubtle = Color(0xFF6B89AB),
+    accent = Color(0xFF3898EC),
+    onAccent = Color(0xFF041424),
+    selBg = Color(0xFF163D63),
+    selFg = Color(0xFF8CC8FF),
+    rowTint = Color(0xFF12304F),
+    seriesPhysics = Color(0xFF5EB2FF),
     seriesChemistry = Color(0xFF2DD4BF),
+    seriesMath = Color(0xFFFB923C),
+)
+
+private val PaperSepiaLightPalette = buildMockPalette(
+    isDark = false,
+    canvas = Color(0xFFF4EFE4),
+    header = Color(0xFFFAF6EC),
+    headerCompact = Color(0xFFFAF6EC),
+    surface = Color(0xFFFFFCF5),
+    surfaceSubtle = Color(0xFFF7F2E7),
+    track = Color(0xFFE5DCCB),
+    border = Color(0xFFE2D8C5),
+    borderSubtle = Color(0xFFECE4D4),
+    borderStrong = Color(0xFFC9BBA2),
+    ink = Color(0xFF2B2218),
+    inkMuted = Color(0xFF605140),
+    inkSubtle = Color(0xFF806F5B),
+    accent = Color(0xFF8C4A1F),
+    onAccent = Color(0xFFFFFCF5),
+    selBg = Color(0xFFEFDFCC),
+    selFg = Color(0xFF6E3713),
+    rowTint = Color(0xFFF6ECDE),
+    positive = Color(0xFF2E6F40),
+    warning = Color(0xFFB4690E),
+    danger = Color(0xFFB4322A),
+    review = Color(0xFF6B4C8C),
+    seriesPhysics = Color(0xFF8C4A1F),
+    seriesChemistry = Color(0xFF2E6F5E),
+    seriesMath = Color(0xFFB4690E),
+)
+
+private val PaperSepiaDarkPalette = buildMockPalette(
+    isDark = true,
+    canvas = Color(0xFF17130E),
+    header = Color(0xFF1E1913),
+    headerCompact = Color(0xFF1B1610),
+    surface = Color(0xFF241E17),
+    surfaceSubtle = Color(0xFF2C251C),
+    track = Color(0xFF352C22),
+    border = Color(0xFF3E3428),
+    borderSubtle = Color(0xFF30281F),
+    borderStrong = Color(0xFF574938),
+    ink = Color(0xFFF3EBD9),
+    inkMuted = Color(0xFFBBAE97),
+    inkSubtle = Color(0xFF8E816C),
+    accent = Color(0xFFD99152),
+    onAccent = Color(0xFF1D1208),
+    selBg = Color(0xFF3F2C1B),
+    selFg = Color(0xFFF4BC89),
+    rowTint = Color(0xFF2F2217),
+    seriesPhysics = Color(0xFFE09F63),
+    seriesChemistry = Color(0xFF5EC2A6),
+    seriesMath = Color(0xFFE9C46A),
+)
+
+private val MidnightInkLightPalette = buildMockPalette(
+    isDark = false,
+    canvas = Color(0xFFF2F3FA),
+    header = Color(0xFFFFFFFF),
+    headerCompact = Color(0xFFFFFFFF),
+    surface = Color(0xFFFFFFFF),
+    surfaceSubtle = Color(0xFFF7F7FC),
+    track = Color(0xFFE1E3F2),
+    border = Color(0xFFDEDFF0),
+    borderSubtle = Color(0xFFEAEBF6),
+    borderStrong = Color(0xFFC2C5E2),
+    ink = Color(0xFF161830),
+    inkMuted = Color(0xFF4C5075),
+    inkSubtle = Color(0xFF6F749B),
+    accent = Color(0xFF4F46E5),
+    onAccent = Color(0xFFFFFFFF),
+    selBg = Color(0xFFE0E7FF),
+    selFg = Color(0xFF3730A3),
+    rowTint = Color(0xFFEEF2FF),
+    seriesPhysics = Color(0xFF4F46E5),
+    seriesChemistry = Color(0xFF0891B2),
+    seriesMath = Color(0xFFD946EF),
+)
+
+private val MidnightInkDarkPalette = buildMockPalette(
+    isDark = true,
+    canvas = Color(0xFF0E0F1D),
+    header = Color(0xFF141629),
+    headerCompact = Color(0xFF111324),
+    surface = Color(0xFF1A1C33),
+    surfaceSubtle = Color(0xFF222542),
+    track = Color(0xFF272B4D),
+    border = Color(0xFF2F345C),
+    borderSubtle = Color(0xFF242847),
+    borderStrong = Color(0xFF444B80),
+    ink = Color(0xFFEEF0FF),
+    inkMuted = Color(0xFFA0A6D1),
+    inkSubtle = Color(0xFF757CAB),
+    accent = Color(0xFF818CF8),
+    onAccent = Color(0xFF10122A),
+    selBg = Color(0xFF2A2E66),
+    selFg = Color(0xFFC7D2FE),
+    rowTint = Color(0xFF20234E),
+    seriesPhysics = Color(0xFF818CF8),
+    seriesChemistry = Color(0xFF38BDF8),
+    seriesMath = Color(0xFFE879F9),
+)
+
+private val EmeraldLightPalette = buildMockPalette(
+    isDark = false,
+    canvas = Color(0xFFF0F6F3),
+    header = Color(0xFFFFFFFF),
+    headerCompact = Color(0xFFFFFFFF),
+    surface = Color(0xFFFFFFFF),
+    surfaceSubtle = Color(0xFFF5FAF7),
+    track = Color(0xFFD9EAE1),
+    border = Color(0xFFD5E6DD),
+    borderSubtle = Color(0xFFE4F0E9),
+    borderStrong = Color(0xFFB3D1C1),
+    ink = Color(0xFF0E241B),
+    inkMuted = Color(0xFF3B5E4F),
+    inkSubtle = Color(0xFF5D8070),
+    accent = Color(0xFF059669),
+    onAccent = Color(0xFFFFFFFF),
+    selBg = Color(0xFFD1FAE5),
+    selFg = Color(0xFF047857),
+    rowTint = Color(0xFFECFDF5),
+    seriesPhysics = Color(0xFF0284C7),
+    seriesChemistry = Color(0xFF059669),
+    seriesMath = Color(0xFFD97706),
+)
+
+private val EmeraldDarkPalette = buildMockPalette(
+    isDark = true,
+    canvas = Color(0xFF091611),
+    header = Color(0xFF0E1F18),
+    headerCompact = Color(0xFF0B1A14),
+    surface = Color(0xFF12271E),
+    surfaceSubtle = Color(0xFF183227),
+    track = Color(0xFF1D3B2F),
+    border = Color(0xFF234738),
+    borderSubtle = Color(0xFF1A362A),
+    borderStrong = Color(0xFF33634F),
+    ink = Color(0xFFECFDF5),
+    inkMuted = Color(0xFF93BBA9),
+    inkSubtle = Color(0xFF68917F),
+    accent = Color(0xFF34D399),
+    onAccent = Color(0xFF042016),
+    selBg = Color(0xFF134232),
+    selFg = Color(0xFFA7F3D0),
+    rowTint = Color(0xFF103326),
+    seriesPhysics = Color(0xFF38BDF8),
+    seriesChemistry = Color(0xFF34D399),
     seriesMath = Color(0xFFFBBF24),
 )
 
-private val ExamSideOledPalette = ExamSideDarkPalette.copy(
+private val AmberSlateLightPalette = buildMockPalette(
+    isDark = false,
+    canvas = Color(0xFFF6F4F0),
+    header = Color(0xFFFFFFFF),
+    headerCompact = Color(0xFFFFFFFF),
+    surface = Color(0xFFFFFFFF),
+    surfaceSubtle = Color(0xFFFAF8F5),
+    track = Color(0xFFE7E2D8),
+    border = Color(0xFFE4DED3),
+    borderSubtle = Color(0xFFEFEAE1),
+    borderStrong = Color(0xFFCCC4B4),
+    ink = Color(0xFF1C1917),
+    inkMuted = Color(0xFF57534E),
+    inkSubtle = Color(0xFF78716C),
+    accent = Color(0xFFD97706),
+    onAccent = Color(0xFFFFFFFF),
+    selBg = Color(0xFFFEF3C7),
+    selFg = Color(0xFF92400E),
+    rowTint = Color(0xFFFFFBEB),
+    seriesPhysics = Color(0xFF2563EB),
+    seriesChemistry = Color(0xFF0D9488),
+    seriesMath = Color(0xFFD97706),
+)
+
+private val AmberSlateDarkPalette = buildMockPalette(
+    isDark = true,
+    canvas = Color(0xFF141210),
+    header = Color(0xFF1B1916),
+    headerCompact = Color(0xFF181613),
+    surface = Color(0xFF221F1B),
+    surfaceSubtle = Color(0xFF2A2621),
+    track = Color(0xFF332E28),
+    border = Color(0xFF3C362F),
+    borderSubtle = Color(0xFF2F2A24),
+    borderStrong = Color(0xFF544B41),
+    ink = Color(0xFFFAF8F5),
+    inkMuted = Color(0xFFB5ADA3),
+    inkSubtle = Color(0xFF8A8278),
+    accent = Color(0xFFF59E0B),
+    onAccent = Color(0xFF1C1102),
+    selBg = Color(0xFF452E0A),
+    selFg = Color(0xFFFDE68A),
+    rowTint = Color(0xFF332308),
+    seriesPhysics = Color(0xFF60A5FA),
+    seriesChemistry = Color(0xFF2DD4BF),
+    seriesMath = Color(0xFFF59E0B),
+)
+
+private val HighContrastLightPalette = buildMockPalette(
+    isDark = false,
+    canvas = Color(0xFFFFFFFF),
+    header = Color(0xFFFFFFFF),
+    headerCompact = Color(0xFFFFFFFF),
+    surface = Color(0xFFFFFFFF),
+    surfaceSubtle = Color(0xFFF1F5F9),
+    track = Color(0xFFCBD5E1),
+    border = Color(0xFF475569),
+    borderSubtle = Color(0xFF94A3B8),
+    borderStrong = Color(0xFF000000),
+    ink = Color(0xFF000000),
+    inkMuted = Color(0xFF1E293B),
+    inkSubtle = Color(0xFF334155),
+    accent = Color(0xFF0038B8),
+    onAccent = Color(0xFFFFFFFF),
+    selBg = Color(0xFF0038B8),
+    selFg = Color(0xFFFFFFFF),
+    rowTint = Color(0xFFDBEAFE),
+    positive = Color(0xFF006B2E),
+    warning = Color(0xFF8F4700),
+    danger = Color(0xFFB00020),
+    review = Color(0xFF5B1FA6),
+)
+
+private val HighContrastDarkPalette = buildMockPalette(
+    isDark = true,
     canvas = Color(0xFF000000),
     header = Color(0xFF000000),
     headerCompact = Color(0xFF000000),
-    surface = Color(0xFF0D1320),
-    surfaceSubtle = Color(0xFF121A2B),
-    chipFill = Color(0xFF0D1320),
-    track = Color(0xFF162033),
-    border = Color(0xFF1F2A3E),
-    borderSubtle = Color(0xFF172031),
+    surface = Color(0xFF0A0A0A),
+    surfaceSubtle = Color(0xFF141414),
+    track = Color(0xFF262626),
+    border = Color(0xFF94A3B8),
+    borderSubtle = Color(0xFF52525B),
+    borderStrong = Color(0xFFFFFFFF),
+    ink = Color(0xFFFFFFFF),
+    inkMuted = Color(0xFFE4E4E7),
+    inkSubtle = Color(0xFFD4D4D8),
+    accent = Color(0xFF7DD3FC),
+    onAccent = Color(0xFF000000),
+    selBg = Color(0xFF7DD3FC),
+    selFg = Color(0xFF000000),
+    rowTint = Color(0xFF0C2D48),
+    positive = Color(0xFF4ADE80),
+    warning = Color(0xFFFDE047),
+    danger = Color(0xFFFF6B6B),
+    review = Color(0xFFD8B4FE),
 )
+
+internal fun mockThemeSwatch(style: MockThemeStyle, isDark: Boolean, appFallback: MockPalette): MockThemeSwatch {
+    val pal = paletteForStyle(style, dark = isDark, oled = false) ?: appFallback
+    return MockThemeSwatch(
+        canvas = pal.canvas,
+        surface = pal.surface,
+        accent = pal.accent,
+        ink = pal.ink,
+        secondary = pal.positive,
+    )
+}
+
+private fun paletteForStyle(style: MockThemeStyle, dark: Boolean, oled: Boolean): MockPalette? {
+    val base = when (style) {
+        MockThemeStyle.APP -> return null
+        MockThemeStyle.EXAMSIDE -> if (dark) ExamSideDarkPalette else ExamSideLightPalette
+        MockThemeStyle.NTA_CBT -> if (dark) NtaCbtDarkPalette else NtaCbtLightPalette
+        MockThemeStyle.PAPER_SEPIA -> if (dark) PaperSepiaDarkPalette else PaperSepiaLightPalette
+        MockThemeStyle.MIDNIGHT_INK -> if (dark) MidnightInkDarkPalette else MidnightInkLightPalette
+        MockThemeStyle.EMERALD -> if (dark) EmeraldDarkPalette else EmeraldLightPalette
+        MockThemeStyle.AMBER_SLATE -> if (dark) AmberSlateDarkPalette else AmberSlateLightPalette
+        MockThemeStyle.HIGH_CONTRAST -> if (dark) HighContrastDarkPalette else HighContrastLightPalette
+    }
+    return if (oled && dark && style != MockThemeStyle.HIGH_CONTRAST) base.toOled() else base
+}
 
 @Composable
 @ReadOnlyComposable
 internal fun mockColors(): MockPalette {
     val p = LocalPalette.current
     val dark = p.isDark
-    if (LocalMockThemeStyle.current == MockThemeStyle.EXAMSIDE) {
-        val oled = dark && p.bg.toComposeColor() == Color.Black
-        return when {
-            oled -> ExamSideOledPalette
-            dark -> ExamSideDarkPalette
-            else -> ExamSideLightPalette
-        }
-    }
+    val oled = dark && p.bg.toComposeColor() == Color.Black
+    paletteForStyle(LocalMockThemeStyle.current, dark = dark, oled = oled)?.let { return it }
     val m = p.materialColors
     val accent = p.accent.toComposeColor()
     val border = p.border.toComposeColor()

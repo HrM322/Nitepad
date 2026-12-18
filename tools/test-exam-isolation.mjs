@@ -1,0 +1,825 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency ES5 & DOM isolation test suite for `EXAM_MODE_JS` in `MockExamSession.kt`.
+ *
+ * Extracts the exact `internal val EXAM_MODE_JS` Kotlin raw string, verifies:
+ *  1. Zero Kotlin raw-string template interpolation hazards (`$identifier` or `${...}`).
+ *  2. Valid ES5 syntax (no `let`, `const`, `=>`, template literals, or `class ` declarations).
+ *  3. 15 realistic multi-question ExamSIDE DOM & hydration scenarios ensuring strictly 1 question
+ *     is visible per slot, Q2–Q4/promos/related links stay hidden, spoilers are locked/scrubbed
+ *     during active exams, and solutions auto-expand during review.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const sessionPath = path.resolve(__dirname, '../app/src/main/java/com/xnotes/ui/mock/MockExamSession.kt');
+const kt = fs.readFileSync(sessionPath, 'utf8');
+
+const m = kt.match(/internal val EXAM_MODE_JS = """\n([\s\S]*?)\n"""\.trimIndent\(\)/);
+assert.ok(m, 'Could not locate `internal val EXAM_MODE_JS` in MockExamSession.kt');
+const rawJs = m[1];
+
+// 1. Kotlin interpolation hazard check
+const interpMatch = rawJs.match(/\$[A-Za-z_{]/);
+assert.equal(interpMatch, null, `Unexpected Kotlin template interpolation hazard in EXAM_MODE_JS: ${interpMatch?.[0]}`);
+
+// 2. Strict ES5 token check (outside single-quoted strings & regex literals)
+const stripped = rawJs
+  .replace(/\/\/[^\n]*/g, '')
+  .replace(/'(?:\\.|[^'\\])*'/g, "''");
+assert.equal(/\b(?:const|let|class)\b/.test(stripped), false, 'Found non-ES5 keyword (const/let/class) in EXAM_MODE_JS');
+assert.equal(/=>/.test(stripped), false, 'Found non-ES5 arrow function in EXAM_MODE_JS');
+assert.equal(/`/.test(rawJs), false, 'Found template literal backtick in EXAM_MODE_JS');
+
+// Compile as a standalone JS function
+const examModeFn = new Function('window', 'document', 'MutationObserver', 'setTimeout', 'clearTimeout', `return (${rawJs});`);
+
+// 3. Lightweight faithful DOM shim
+class ClassList {
+  constructor(el) {
+    this.el = el;
+    this.set = new Set();
+  }
+  _syncFromAttr(val) {
+    this.set = new Set(String(val || '').trim().split(/\s+/).filter(Boolean));
+  }
+  _syncToAttr() {
+    this.el._attrs.class = [...this.set].join(' ');
+    this.el._notify('attributes', 'class');
+  }
+  add(...names) {
+    let changed = false;
+    for (const n of names) if (n && !this.set.has(n)) { this.set.add(n); changed = true; }
+    if (changed) this._syncToAttr();
+  }
+  remove(...names) {
+    let changed = false;
+    for (const n of names) if (this.set.delete(n)) changed = true;
+    if (changed) this._syncToAttr();
+  }
+  contains(n) { return this.set.has(n); }
+  toString() { return [...this.set].join(' '); }
+}
+
+function splitTopLevel(str, sep) {
+  const out = [];
+  let depth = 0, quote = '', cur = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (quote) { cur += ch; if (ch === quote && str[i - 1] !== '\\') quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if (ch === '[' || ch === '(') { depth++; cur += ch; continue; }
+    if (ch === ']' || ch === ')') { depth--; cur += ch; continue; }
+    if (ch === sep && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+function matchesSimple(el, sel) {
+  if (!el || !sel) return false;
+  if (sel === '*') return true;
+  let rest = sel;
+  const tagM = rest.match(/^[A-Za-z][A-Za-z0-9]*/);
+  if (tagM) {
+    if (el.tagName !== tagM[0].toUpperCase()) return false;
+    rest = rest.slice(tagM[0].length);
+  }
+  while (rest.length > 0) {
+    if (rest[0] === '.') {
+      const cm = rest.match(/^\.([A-Za-z0-9_-]+)/);
+      if (!cm || !el.classList.contains(cm[1])) return false;
+      rest = rest.slice(cm[0].length);
+    } else if (rest[0] === '#') {
+      const im = rest.match(/^#([A-Za-z0-9_-]+)/);
+      if (!im || el.id !== im[1]) return false;
+      rest = rest.slice(im[0].length);
+    } else if (rest[0] === '[') {
+      const am = rest.match(/^\[([A-Za-z0-9_-]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/);
+      if (!am) return false;
+      const attr = am[1];
+      const op = am[2];
+      const val = am[3] ?? am[4] ?? am[5] ?? '';
+      const has = Object.prototype.hasOwnProperty.call(el._attrs, attr);
+      if (!has) return false;
+      const actual = String(el._attrs[attr]);
+      if (op === '=' && actual !== val) return false;
+      if (op === '*=' && !actual.includes(val)) return false;
+      if (op === '^=' && !actual.startsWith(val)) return false;
+      if (op === '$=' && !actual.endsWith(val)) return false;
+      rest = rest.slice(am[0].length);
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesSelector(el, selector) {
+  for (const group of splitTopLevel(selector, ',')) {
+    const parts = splitTopLevel(group, ' ').filter(Boolean);
+    if (parts.length === 0) continue;
+    if (!matchesSimple(el, parts[parts.length - 1])) continue;
+    let cur = el.parentElement;
+    let pi = parts.length - 2;
+    while (pi >= 0 && cur) {
+      if (matchesSimple(cur, parts[pi])) pi--;
+      cur = cur.parentElement;
+    }
+    if (pi < 0) return true;
+  }
+  return false;
+}
+
+class TextNode {
+  constructor(text, owner) {
+    this.nodeType = 3;
+    this.data = String(text);
+    this.ownerDocument = owner;
+    this.parentElement = null;
+  }
+  get textContent() { return this.data; }
+  set textContent(v) { this.data = String(v); }
+}
+
+class Element {
+  constructor(tag, owner, attrs = {}, children = []) {
+    this.nodeType = 1;
+    this.tagName = tag.toUpperCase();
+    this.ownerDocument = owner;
+    this._attrs = {};
+    this.classList = new ClassList(this);
+    this.style = {};
+    this.childNodes = [];
+    this.parentElement = null;
+    this.open = false;
+    this.clicks = 0;
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'class' || k === 'className') {
+        this._attrs.class = String(v);
+        this.classList._syncFromAttr(v);
+      } else if (k === 'id') {
+        this._attrs.id = String(v);
+      } else if (k === 'onClick') {
+        this._onClick = v;
+      } else {
+        this._attrs[k] = String(v);
+      }
+    }
+    for (const ch of children) {
+      if (ch === null || ch === undefined || ch === false) continue;
+      if (typeof ch === 'string' || typeof ch === 'number') this.appendChild(new TextNode(ch, owner));
+      else this.appendChild(ch);
+    }
+  }
+  get id() { return this._attrs.id || ''; }
+  set id(v) { this._attrs.id = String(v); }
+  get className() { return this.classList.toString(); }
+  set className(v) {
+    this._attrs.class = String(v || '');
+    this.classList._syncFromAttr(v);
+    this._notify('attributes', 'class');
+  }
+  get children() { return this.childNodes.filter(n => n.nodeType === 1); }
+  get nextElementSibling() {
+    if (!this.parentElement) return null;
+    const kids = this.parentElement.children;
+    const i = kids.indexOf(this);
+    return i >= 0 && i + 1 < kids.length ? kids[i + 1] : null;
+  }
+  get previousElementSibling() {
+    if (!this.parentElement) return null;
+    const kids = this.parentElement.children;
+    const i = kids.indexOf(this);
+    return i > 0 ? kids[i - 1] : null;
+  }
+  get textContent() {
+    return this.childNodes.map(n => n.textContent).join('');
+  }
+  set textContent(v) {
+    this.childNodes = v === '' ? [] : [new TextNode(v, this.ownerDocument)];
+    this._notify('childList');
+  }
+  get innerText() { return this.textContent; }
+  appendChild(node) {
+    if (node.parentElement) {
+      const idx = node.parentElement.childNodes.indexOf(node);
+      if (idx >= 0) node.parentElement.childNodes.splice(idx, 1);
+    }
+    node.parentElement = this;
+    this.childNodes.push(node);
+    this._notify('childList');
+    return node;
+  }
+  getAttribute(k) {
+    return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null;
+  }
+  setAttribute(k, v) {
+    this._attrs[k] = String(v);
+    if (k === 'class') this.classList._syncFromAttr(v);
+    this._notify('attributes', k);
+  }
+  removeAttribute(k) {
+    if (Object.prototype.hasOwnProperty.call(this._attrs, k)) {
+      delete this._attrs[k];
+      if (k === 'class') this.classList._syncFromAttr('');
+      this._notify('attributes', k);
+    }
+  }
+  contains(other) {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  closest(sel) {
+    let cur = this;
+    while (cur && cur.nodeType === 1) {
+      if (matchesSelector(cur, sel)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  _walk(fn) {
+    for (const ch of this.children) {
+      fn(ch);
+      ch._walk(fn);
+    }
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    this._walk(el => { if (matchesSelector(el, sel)) out.push(el); });
+    return out;
+  }
+  querySelector(sel) {
+    return this.querySelectorAll(sel)[0] || null;
+  }
+  compareDocumentPosition(other) {
+    if (this === other) return 0;
+    if (this.contains(other)) return 16 | 4;
+    if (other.contains(this)) return 8 | 2;
+    const order = [];
+    this.ownerDocument.documentElement._walk(n => order.push(n));
+    const a = order.indexOf(this);
+    const b = order.indexOf(other);
+    if (a < 0 || b < 0) return 1;
+    return a < b ? 4 : 2;
+  }
+  click() {
+    this.clicks++;
+    if (this._onClick) this._onClick();
+  }
+  _notify(type, attrName) {
+    this.ownerDocument._emitMutation({ type, target: this, attributeName: attrName });
+  }
+}
+
+function createEnv({ title = 'ExamSIDE', pathname = '/past-years/jee/question/sample-q1', buildBody }) {
+  const listeners = new Map();
+  const observers = [];
+  const timers = new Map();
+  let nextTimer = 1;
+  let now = 1000;
+
+  const doc = {
+    title,
+    documentElement: null,
+    head: null,
+    body: null,
+    createElement(tag) { return new Element(tag, doc); },
+    getElementById(id) { return doc.documentElement.querySelector(`#${id}`); },
+    querySelector(sel) { return doc.documentElement.querySelector(sel); },
+    querySelectorAll(sel) { return doc.documentElement.querySelectorAll(sel); },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(ev) {
+      ev.defaultPrevented = false;
+      ev.preventDefault = () => { ev.defaultPrevented = true; };
+      ev.stopPropagation = () => { ev.stopped = true; };
+      for (const fn of listeners.get(ev.type) || []) fn(ev);
+      return !ev.defaultPrevented;
+    },
+    _emitMutation(rec) {
+      for (const obs of observers) obs._handle(rec);
+    },
+  };
+  const h = (tag, attrsOrChild, ...rest) => {
+    if (attrsOrChild && typeof attrsOrChild === 'object' && !(attrsOrChild instanceof Element) && !(attrsOrChild instanceof TextNode) && !Array.isArray(attrsOrChild)) {
+      return new Element(tag, doc, attrsOrChild, rest.flat());
+    }
+    return new Element(tag, doc, {}, [attrsOrChild, ...rest].flat());
+  };
+  doc.documentElement = new Element('html', doc);
+  doc.head = new Element('head', doc);
+  doc.body = new Element('body', doc);
+  doc.documentElement.appendChild(doc.head);
+  doc.documentElement.appendChild(doc.body);
+  buildBody(h, doc);
+
+  const readyEvents = [];
+  const secEvents = [];
+  const win = {
+    location: { pathname },
+    NitepadMock: {
+      onQuestionReady(json) { readyEvents.push(JSON.parse(json)); },
+      onSecurityEvent(k, d) { secEvents.push({ k, d }); },
+    },
+  };
+
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; this.target = null; this.opts = null; }
+    observe(target, opts) { this.target = target; this.opts = opts || {}; observers.push(this); }
+    _handle(rec) {
+      if (!this.target || !this.target.contains(rec.target)) return;
+      if (rec.type === 'attributes' && this.opts.attributeFilter && !this.opts.attributeFilter.includes(rec.attributeName)) return;
+      this.cb([rec]);
+    }
+  }
+
+  const fakeSetTimeout = (fn, delay = 0) => {
+    const id = nextTimer++;
+    timers.set(id, { fn, runAt: now + delay });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const advanceTimers = (ms) => {
+    const target = now + ms;
+    while (true) {
+      let earliest = null;
+      for (const [id, t] of timers.entries()) {
+        if (t.runAt <= target && (!earliest || t.runAt < earliest.t.runAt)) earliest = { id, t };
+      }
+      if (!earliest) break;
+      timers.delete(earliest.id);
+      now = earliest.t.runAt;
+      earliest.t.fn();
+    }
+    now = target;
+  };
+
+  const run = examModeFn(win, doc, FakeMutationObserver, fakeSetTimeout, fakeClearTimeout);
+  const isNodeHidden = (el) => {
+    if (!el) return true;
+    if (doc.documentElement.classList.contains('nitepad-exam-pending')) return true;
+    let cur = el;
+    while (cur && cur !== doc.documentElement) {
+      if (cur.classList.contains('nitepad-mock-hidden') || cur.getAttribute('data-np-hide') === '1') return true;
+      if (doc.documentElement.classList.contains('nitepad-exam-locked') &&
+        (cur.classList.contains('nitepad-exam-spoiler') || cur.getAttribute('data-np-spoiler') === '1')) return true;
+      if (doc.documentElement.classList.contains('nitepad-exam-revealed') &&
+        (cur.classList.contains('nitepad-exam-stale') || cur.getAttribute('data-np-stale') === '1')) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+  const visibleText = () => {
+    if (doc.documentElement.classList.contains('nitepad-exam-pending')) return '';
+    const parts = [];
+    const walk = (n) => {
+      if (n.nodeType === 3) { parts.push(n.data); return; }
+      if (['SCRIPT', 'STYLE', 'HEADER', 'NAV', 'FOOTER', 'ASIDE'].includes(n.tagName)) return;
+      if (isNodeHidden(n)) return;
+      for (const ch of n.childNodes) walk(ch);
+    };
+    walk(doc.body);
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  };
+
+  return { doc, win, h, run, readyEvents, secEvents, advanceTimers, isNodeHidden, visibleText };
+}
+
+function examGoalPromo(h) {
+  return h('div', { id: 'promo-top' },
+    h('h3', 'JEE Main Ultimate Online Test Series - 2027'),
+    h('p', '459 Tests 10,155 Questions'),
+    h('a', { href: 'https://room.examgoal.com/tests/series/tsr-1' }, 'Check Out'),
+  );
+}
+
+function freeTestCard(h) {
+  return h('div', { class: 'free-test' },
+    h('div', 'Free chapter test'),
+    h('div', 'Test yourself on Chemical Bonding'),
+    h('a', { href: '/past-years/jee/jee-main/chemistry/bonding/test?n=25&from=question' }, 'Start a 25-question test'),
+  );
+}
+
+function mcqCard(h, num, shift, stem, correctLetter, expText, badge = 'MCQ (Single Correct Answer)+4−1') {
+  return h('div', { id: `q-${num}`, class: 'question-card' },
+    h('div', { class: 'q-header' },
+      h('span', { id: `num-${num}` }, String(num)),
+      h('div', { id: `meta-${num}` }, shift),
+      h('div', { id: `badge-${num}` }, badge),
+    ),
+    h('div', { id: `stem-${num}` }, stem),
+    h('div', { class: 'options' },
+      ...['A', 'B', 'C', 'D'].map(L =>
+        h('button', { id: `opt-${num}-${L}`, 'data-option': L, 'data-correct': L === correctLetter ? 'true' : 'false' },
+          `${L} Option ${L} text`,
+          h('span', 'Correct'),
+          h('span', 'Your answer'),
+        ),
+      ),
+    ),
+    h('div', { id: `exp-box-${num}`, class: 'exp' },
+      h('h2', 'Explanation'),
+      h('p', expText),
+    ),
+  );
+}
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+  console.log(`  PASS  ${name}`);
+}
+
+console.log(`Testing EXAM_MODE_JS (${rawJs.length} bytes) from MockExamSession.kt...`);
+
+test('1. Standard 4-Q JEE Main MCQ page isolates strictly Q1 (running)', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('h1', 'Chemical Bonding'),
+        examGoalPromo(h),
+        mcqCard(h, 1, 'JEE Main 2025 (Online) 22nd January Evening Shift', 'Arrange dipole moments.', 'C', 'Q1 secret explanation (C).'),
+        freeTestCard(h),
+        mcqCard(h, 2, 'JEE Main 2024 (Online) 9th April Evening Shift', 'Bond angles among BF3.', 'B', 'Q2 secret explanation.'),
+        mcqCard(h, 3, 'JEE Main 2024 (Online) 9th April Morning Shift', 'Central atom hybridization.', 'A', 'Q3 secret explanation.'),
+        mcqCard(h, 4, 'JEE Main 2024 (Online) 8th April Evening Shift', 'Shape of carbocation.', 'D', 'Q4 secret explanation.'),
+        h('div', 'Chemical Bonding by paper'),
+      ));
+    },
+  });
+  env.run(false, true, true, 1);
+  const last = env.readyEvents.at(-1);
+  assert.equal(last.isolated, true);
+  assert.equal(last.visibleMarkers, 1);
+  assert.deepEqual(last.options, ['C']);
+  assert.match(last.badge, /MCQ \(Single Correct Answer\)/);
+  const vis = env.visibleText();
+  assert.match(vis, /Arrange dipole moments/);
+  assert.doesNotMatch(vis, /Bond angles among BF3/);
+  assert.doesNotMatch(vis, /Central atom hybridization/);
+  assert.doesNotMatch(vis, /Shape of carbocation/);
+  assert.doesNotMatch(vis, /Q1 secret explanation/);
+  assert.doesNotMatch(vis, /Ultimate Online Test Series/);
+  assert.doesNotMatch(vis, /Free chapter test/);
+  assert.doesNotMatch(vis, /22nd January Evening Shift/); // hideMeta=true
+  assert.doesNotMatch(vis, /Chemical Bonding/);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('num-1')), true);
+  // data-correct stripped for anti-AI protection
+  assert.equal(env.doc.getElementById('opt-1-C').getAttribute('data-correct'), null);
+});
+
+test('2. 4-Q JEE Main Numerical page isolates strictly Q1 & hides Answer/Explanation', () => {
+  const numCard = (h, n, shift, stem, ans) => h('div', { id: `q-${n}` },
+    h('span', String(n)),
+    h('div', shift),
+    h('div', 'Numerical+4−1'),
+    h('p', stem),
+    h('div', 'Your answer—'),
+    h('div', { id: `ans-${n}` }, h('h2', 'Answer'), h('p', `Correct answer is ${ans}`)),
+    h('div', { id: `exp-${n}` }, h('h2', 'Explanation'), h('p', `Steps leading to ${ans}`)),
+  );
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        examGoalPromo(h),
+        numCard(h, 1, 'JEE Main 2025 (Online) 28th January Evening Shift', 'Sum of digits is 15.', 64),
+        freeTestCard(h),
+        numCard(h, 2, 'JEE Main 2025 (Online) 24th January Evening Shift', 'Number of functions to 98.', 392),
+        numCard(h, 3, 'JEE Main 2025 (Online) 24th January Morning Shift', 'First ten prime numbers.', 5120),
+      ));
+    },
+  });
+  env.run(false, true, true, 2);
+  const last = env.readyEvents.at(-1);
+  assert.equal(last.isolated, true);
+  assert.match(last.answer, /64/);
+  assert.match(last.badge, /Numerical\+4/);
+  const vis = env.visibleText();
+  assert.match(vis, /Sum of digits is 15/);
+  assert.doesNotMatch(vis, /64/);
+  assert.doesNotMatch(vis, /392/);
+  assert.doesNotMatch(vis, /5120/);
+  assert.doesNotMatch(vis, /Number of functions/);
+});
+
+test('3. Split-span Numerical, bare Integer, and Match List badges do not leak Q2–Q3', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('div', h('span', 'Numerical'), h('span', '+4'), h('span', '−1')),
+          h('p', 'Q1 split span numerical stem.'),
+        ),
+        h('div', { id: 'q2' },
+          h('div', h('span', 'Integer')),
+          h('p', 'Q2 bare integer stem.'),
+        ),
+        h('div', { id: 'q3' },
+          h('div', h('span', 'Match List')),
+          h('p', 'Q3 match list stem.'),
+        ),
+      ));
+    },
+  });
+  env.run(false, false, true, 3);
+  const vis = env.visibleText();
+  assert.match(vis, /Q1 split span numerical stem/);
+  assert.doesNotMatch(vis, /Q2 bare integer stem/);
+  assert.doesNotMatch(vis, /Q3 match list stem/);
+});
+
+test('4. "integer" and "numerical" inside Q1 stem do not confuse badge matching or truncate Q1', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        mcqCard(h, 1, 'JEE Main 2025 (Online) 22nd January Evening Shift',
+          'Find the smallest positive integer numerical value of k such that the sum converges.', 'A', 'Because k=2 is the positive integer.'),
+        mcqCard(h, 2, 'JEE Main 2024 (Online) 9th April Evening Shift', 'Second unrelated question.', 'B', 'Exp 2'),
+      ));
+    },
+  });
+  env.run(false, true, true, 4);
+  const vis = env.visibleText();
+  assert.match(vis, /smallest positive integer numerical value/);
+  assert.doesNotMatch(vis, /Second unrelated question/);
+});
+
+test('5. Flat-sibling DOM (no per-question wrapper divs) isolates strictly Q1', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('h1', 'Electrostatics'),
+        examGoalPromo(h),
+        h('div', { class: 'hdr' }, 'JEE Main 2025 (Online) 23rd Jan Morning'),
+        h('div', { class: 'bdg' }, 'MCQ (Single Correct Answer)+4−1'),
+        h('p', 'Q1 flat stem about Gauss law.'),
+        h('div', 'A. E/2  B. E  C. 2E  D. 0'),
+        h('h2', 'Explanation'),
+        h('p', 'Q1 flat explanation.'),
+        h('div', 'Free chapter test'),
+        h('div', { class: 'hdr' }, 'JEE Main 2024 (Online) 5th Apr Morning'),
+        h('div', { class: 'bdg' }, 'MCQ (Single Correct Answer)+4−1'),
+        h('p', 'Q2 flat stem should be hidden.'),
+      ));
+    },
+  });
+  env.run(false, true, true, 5);
+  const last = env.readyEvents.at(-1);
+  assert.equal(last.isolated, true);
+  const vis = env.visibleText();
+  assert.match(vis, /Q1 flat stem about Gauss law/);
+  assert.match(vis, /A\. E\/2/);
+  assert.doesNotMatch(vis, /Q1 flat explanation/);
+  assert.doesNotMatch(vis, /Q2 flat stem should be hidden/);
+  assert.doesNotMatch(vis, /Free chapter test/);
+  assert.doesNotMatch(vis, /Electrostatics/);
+});
+
+test('6. Tiny header wrapper (< 80 chars) does not fall back to document.body', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('div', { id: 'wrap' },
+        h('div', { class: 'tiny-hdr' }, h('span', 'Integer')),
+        h('p', 'Tiny header Q1 body text.'),
+        h('div', { class: 'tiny-hdr2' }, h('span', 'Integer')),
+        h('p', 'Tiny header Q2 leak text.'),
+      ));
+    },
+  });
+  env.run(false, false, true, 6);
+  const vis = env.visibleText();
+  assert.match(vis, /Tiny header Q1 body text/);
+  assert.doesNotMatch(vis, /Tiny header Q2 leak text/);
+});
+
+test('7. Top ExamGOAL promo wrapped inside Q1 parent container is stripped while Q1 stays', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('section', { id: 'top-bundle' },
+          examGoalPromo(h),
+          mcqCard(h, 1, 'JEE Main 2025 (Online) 22nd Jan', 'Q1 inside bundle.', 'A', 'Exp1'),
+        ),
+        mcqCard(h, 2, 'JEE Main 2024 (Online) 1st Feb', 'Q2 outside bundle.', 'B', 'Exp2'),
+      ));
+    },
+  });
+  env.run(false, true, true, 7);
+  const vis = env.visibleText();
+  assert.match(vis, /Q1 inside bundle/);
+  assert.doesNotMatch(vis, /Ultimate Online Test Series/);
+  assert.doesNotMatch(vis, /Q2 outside bundle/);
+});
+
+test('8. Late Next.js hydration (appending Q2–Q4 & stripping className) triggers MutationObserver re-hide', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main', { id: 'main' },
+        mcqCard(h, 1, 'JEE Main 2025 (Online) 22nd Jan', 'Q1 hydrated stem.', 'C', 'Exp1'),
+      ));
+    },
+  });
+  env.run(false, true, true, 8);
+  assert.equal(env.readyEvents.at(-1).isolated, true);
+  // Simulate Next.js hydration appending Q2 & Q3 and clobbering className
+  const main = env.doc.getElementById('main');
+  const q2 = mcqCard(env.h, 2, 'JEE Main 2024 (Online) 2nd Apr', 'Hydrated Q2 sneaked in!', 'A', 'Exp2');
+  const q3 = mcqCard(env.h, 3, 'JEE Main 2024 (Online) 3rd Apr', 'Hydrated Q3 sneaked in!', 'B', 'Exp3');
+  main.appendChild(q2);
+  main.appendChild(q3);
+  env.advanceTimers(100);
+  assert.doesNotMatch(env.visibleText(), /Hydrated Q2/);
+  assert.doesNotMatch(env.visibleText(), /Hydrated Q3/);
+  // Now simulate React resetting q2.className
+  q2.className = 'question-card';
+  q2.removeAttribute('data-np-hide');
+  env.advanceTimers(100);
+  assert.doesNotMatch(env.visibleText(), /Hydrated Q2/);
+  assert.match(env.visibleText(), /Q1 hydrated stem/);
+});
+
+test('9. Related-question links (/past-years/jee/question/other) are cut off cleanly', () => {
+  const env = createEnv({
+    pathname: '/past-years/jee/question/current-abc',
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        mcqCard(h, 1, 'JEE Main 2025 (Online) 22nd Jan', 'Only this current Q1.', 'D', 'Exp1'),
+        h('div', { id: 'related' },
+          h('h3', 'Related'),
+          h('a', { href: '/past-years/jee/question/other-xyz' }, 'Another related question'),
+        ),
+      ));
+    },
+  });
+  env.run(false, true, true, 9);
+  const vis = env.visibleText();
+  assert.match(vis, /Only this current Q1/);
+  assert.doesNotMatch(vis, /Another related question/);
+});
+
+test('10. Second Explanation heading without Q2 badge trims before Q2 explanation', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', 'JEE Main 2025 (Online) 22nd Jan'),
+        h('div', 'Numerical+4−1'),
+        h('p', 'Q1 stem text here.'),
+        h('h2', 'Explanation'),
+        h('p', 'Q1 explanation.'),
+        h('h2', 'Explanation'),
+        h('p', 'Q2 leaked explanation without badge.'),
+      ));
+    },
+  });
+  env.run(true, false, false, 10);
+  const vis = env.visibleText();
+  assert.match(vis, /Q1 explanation/);
+  assert.doesNotMatch(vis, /Q2 leaked explanation/);
+});
+
+test('11. Cloudflare challenge page stays hidden and reports challenge=true', () => {
+  const env = createEnv({
+    title: 'Just a moment...',
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('div', { id: 'cf-browser-verification' }, 'Checking your browser...'));
+    },
+  });
+  env.run(false, true, true, 11);
+  const last = env.readyEvents.at(-1);
+  assert.equal(last.isolated, false);
+  assert.equal(last.challenge, true);
+  assert.equal(env.doc.documentElement.classList.contains('nitepad-exam-pending'), true);
+});
+
+test('12. Empty/skeleton page never falls back to revealing document.body', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('div', 'Loading skeleton without any question yet...'));
+    },
+  });
+  env.run(false, true, true, 12);
+  const last = env.readyEvents.at(-1);
+  assert.equal(last.isolated, false);
+  assert.equal(last.pending, true);
+  assert.equal(env.visibleText(), '');
+});
+
+test('13. Anti-automation lock blocks copy/contextmenu/Ctrl+C and scrubs spoiler text after 800ms', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        mcqCard(h, 1, 'JEE Main 2025 (Online) 22nd Jan', 'Protected stem.', 'B', 'TOP_SECRET_SOLUTION_TEXT'),
+      ));
+    },
+  });
+  env.run(false, true, true, 13);
+  const copyAllowed = env.doc.dispatchEvent({ type: 'copy' });
+  const ctxAllowed = env.doc.dispatchEvent({ type: 'contextmenu' });
+  const keyAllowed = env.doc.dispatchEvent({ type: 'keydown', key: 'c', ctrlKey: true });
+  assert.equal(copyAllowed, false);
+  assert.equal(ctxAllowed, false);
+  assert.equal(keyAllowed, false);
+  assert.ok(env.secEvents.length >= 1);
+  // After 800ms delay, spoiler text is scrubbed from DOM so scrapers cannot dump it
+  env.advanceTimers(900);
+  assert.equal(env.doc.getElementById('exp-box-1').textContent.includes('TOP_SECRET_SOLUTION_TEXT'), false);
+  assert.match(env.visibleText(), /Protected stem/);
+});
+
+test('14. SOLUTIONS mode (reveal=true) expands details/buttons, reveals explanation, hides Q2 & stale prompt', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { id: 'q1' },
+          h('div', 'JEE Main 2025 (Online) 28th Jan'),
+          h('div', 'Numerical+4−1'),
+          h('p', 'Solve for x.'),
+          h('div', { id: 'stale' }, 'Your answer—'),
+          h('button', { id: 'btn-show' }, 'Show Explanation'),
+          h('div', { id: 'hidden-wrap', class: 'hidden', 'aria-hidden': 'true' },
+            h('div', { id: 'exp' }, h('h2', 'Explanation'), h('p', 'x equals 42.')),
+          ),
+          h('details', { id: 'det' }, h('summary', 'Hint'), h('p', 'Divide by 2.')),
+        ),
+        mcqCard(h, 2, 'JEE Main 2024 (Online) 1st Feb', 'Q2 must remain hidden in solutions.', 'A', 'Q2 exp'),
+      ));
+    },
+  });
+  env.run(true, false, false, 14);
+  assert.equal(env.doc.getElementById('btn-show').clicks, 1);
+  assert.equal(env.doc.getElementById('det').open, true);
+  assert.equal(env.doc.getElementById('hidden-wrap').classList.contains('hidden'), false);
+  const vis = env.visibleText();
+  assert.match(vis, /Solve for x/);
+  assert.match(vis, /x equals 42/);
+  assert.match(vis, /28th Jan/); // hideMeta=false in solutions
+  assert.doesNotMatch(vis, /Your answer—/);
+  assert.doesNotMatch(vis, /Q2 must remain hidden/);
+  // Re-running does not double-click toggle button
+  env.run(true, false, false, 14);
+  assert.equal(env.doc.getElementById('btn-show').clicks, 1);
+});
+
+test('15. Single-question page (no Q2) still isolates cleanly & preserves "1" inside KaTeX/options', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('h1', 'Matrices'),
+        examGoalPromo(h),
+        h('div', { id: 'only-q' },
+          h('span', { id: 'qnum' }, '1'),
+          h('div', 'JEE Main 2026 (Online) 21st Jan'),
+          h('div', 'Numerical+4−1'),
+          h('p', 'Evaluate determinant of ', h('span', { class: 'katex', id: 'kx1' }, '1'), ' plus 1.'),
+          h('div', h('h2', 'Answer'), h('p', '2')),
+        ),
+      ));
+    },
+  });
+  env.run(false, true, true, 15);
+  assert.equal(env.readyEvents.at(-1).isolated, true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('qnum')), true);
+  assert.equal(env.isNodeHidden(env.doc.getElementById('kx1')), false);
+  const vis = env.visibleText();
+  assert.match(vis, /Evaluate determinant of 1 plus 1/);
+  assert.doesNotMatch(vis, /Ultimate Online Test Series/);
+});
+
+test('16. Breadcrumb chip saying "Numerical" before paired Q1 is skipped in favor of paired Q1', () => {
+  const env = createEnv({
+    buildBody: (h, doc) => {
+      doc.body.appendChild(h('main',
+        h('div', { class: 'crumb' }, h('span', 'Numerical')),
+        h('div', { id: 'real-q1' },
+          h('div', 'JEE Main 2025 (Online) 28th Jan'),
+          h('div', 'Numerical+4−1'),
+          h('p', 'Real Q1 stem after breadcrumb.'),
+        ),
+        h('div', { id: 'real-q2' },
+          h('div', 'JEE Main 2025 (Online) 24th Jan'),
+          h('div', 'Numerical+4−1'),
+          h('p', 'Real Q2 stem hidden.'),
+        ),
+      ));
+    },
+  });
+  env.run(false, true, true, 16);
+  const vis = env.visibleText();
+  assert.match(vis, /Real Q1 stem after breadcrumb/);
+  assert.doesNotMatch(vis, /Real Q2 stem hidden/);
+});
+
+console.log(`\nAll ${passed} EXAM_MODE_JS isolation & security tests passed!`);

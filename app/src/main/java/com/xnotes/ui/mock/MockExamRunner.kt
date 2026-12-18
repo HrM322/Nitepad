@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.xnotes.R
 import com.xnotes.ui.ExplorerIcon
+import com.xnotes.ui.SheetButton
 import com.xnotes.ui.SheetDialog
 import com.xnotes.ui.Tooltip
 import com.xnotes.ui.icons.XnotesIcons
@@ -79,6 +80,7 @@ internal fun MockRunnerScreen(
     compactPane: Boolean,
     mounted: Boolean,
     handleBack: Boolean,
+    onOpenThemePicker: () -> Unit = {},
     onOpenRoughSheet: (() -> Unit)?,
     onSwapSides: (() -> Unit)?,
     onExpand: (() -> Unit)?,
@@ -98,6 +100,10 @@ internal fun MockRunnerScreen(
 
     val q = attempt.questions.getOrNull(attempt.currentIndex) ?: return
     val isPaused = attempt.phase == AttemptPhase.PAUSED
+    val securityBlocked = session.securitySnapshot.hasBlocker
+    val humanChallenge = session.pendingHumanChallenge
+    val inputsEnabled = !isPaused && !securityBlocked && humanChallenge == null
+    var showShieldDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(attempt.attemptId, attempt.currentIndex, mounted) {
         if (mounted && attempt.phase == AttemptPhase.RUNNING) {
@@ -163,6 +169,14 @@ internal fun MockRunnerScreen(
                     Spacer(Modifier.weight(1f))
                 }
 
+                // Live Exam Shield indicator
+                IntegrityStatusPill(
+                    report = session.activeIntegrity.takeIf { it.isRecorded } ?: attempt.integrity,
+                    blocked = securityBlocked,
+                    compact = narrow || compactPane,
+                    onClick = { showShieldDialog = true },
+                )
+
                 // Live countdown chip
                 Row(
                     Modifier
@@ -213,6 +227,12 @@ internal fun MockRunnerScreen(
 
                 if (!narrow) {
                     ExplorerIcon(
+                        XnotesIcons.palette,
+                        stringResource(R.string.mock_switch_theme),
+                        tint = if (session.themeStyle != MockThemeStyle.APP) accent else null,
+                        onClick = onOpenThemePicker,
+                    )
+                    ExplorerIcon(
                         XnotesIcons.contrast,
                         stringResource(R.string.mock_night_invert),
                         tint = if (session.nightInvert) accent else null,
@@ -250,7 +270,13 @@ internal fun MockRunnerScreen(
                     }
                 }
             }
-            HorizontalDivider(color = borderCol)
+            // Subtle 2dp answered-progress rail across the entire test
+            val progressFrac = if (attempt.questions.isNotEmpty()) {
+                attempt.questions.count { it.isAnswered }.toFloat() / attempt.questions.size.toFloat()
+            } else 0f
+            Box(Modifier.fillMaxWidth().height(2.dp).background(c.borderSubtle)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progressFrac.coerceIn(0f, 1f)).background(accent))
+            }
 
             // --- Subject & Section strip ---
             Row(
@@ -361,10 +387,10 @@ internal fun MockRunnerScreen(
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         MockQuestionWebView(
                             session = session,
-                            mounted = mounted && !isPaused,
+                            mounted = mounted && !isPaused && !securityBlocked && humanChallenge == null,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (isPaused) {
+                        if (isPaused && !securityBlocked && humanChallenge == null) {
                             Box(
                                 Modifier
                                     .fillMaxSize()
@@ -399,6 +425,7 @@ internal fun MockRunnerScreen(
                     ResponseInputBar(
                         question = q,
                         draft = session.draftResponse,
+                        enabled = inputsEnabled,
                         onToggleOption = session::toggleOption,
                         onAppendNumeric = session::appendNumericChar,
                         onBackspaceNumeric = session::backspaceNumeric,
@@ -419,7 +446,7 @@ internal fun MockRunnerScreen(
                         MockButton(
                             if (narrow) "Prev" else stringResource(R.string.mock_prev),
                             primary = false,
-                            enabled = attempt.questions.size > 1,
+                            enabled = inputsEnabled && attempt.questions.size > 1,
                             compact = true,
                             horizontalPadding = if (narrow) 10.dp else 14.dp,
                         ) { session.goPrevious() }
@@ -427,7 +454,7 @@ internal fun MockRunnerScreen(
                             label = if (narrow) "Clear" else stringResource(R.string.mock_clear_response),
                             primary = false,
                             tint = c.danger,
-                            enabled = !session.draftResponse.isBlank || q.isAnswered,
+                            enabled = inputsEnabled && (!session.draftResponse.isBlank || q.isAnswered),
                             compact = true,
                             horizontalPadding = if (narrow) 10.dp else 14.dp,
                         ) { session.clearResponse() }
@@ -436,12 +463,14 @@ internal fun MockRunnerScreen(
                             label = if (narrow) "Mark" else stringResource(R.string.mock_mark_next),
                             primary = false,
                             tint = if (q.markedForReview) c.review else null,
+                            enabled = inputsEnabled,
                             compact = true,
                             horizontalPadding = if (narrow) 10.dp else 14.dp,
                         ) { session.markForReviewAndNext() }
                         MockButton(
                             label = if (narrow || isLast) "Save" else stringResource(R.string.mock_save_next),
                             primary = true,
+                            enabled = inputsEnabled,
                             compact = true,
                             horizontalPadding = if (narrow) 14.dp else 16.dp,
                         ) { session.saveAndNext() }
@@ -490,6 +519,47 @@ internal fun MockRunnerScreen(
                         .clickable(enabled = false) {},
                 )
             }
+        }
+        if (securityBlocked) {
+            ExamShieldBlockerOverlay(
+                snapshot = session.securitySnapshot,
+                onRecheck = {
+                    session.refreshSecurityEnvironment()
+                    if (!session.securitySnapshot.hasBlocker && session.pendingHumanChallenge == null) {
+                        session.resumeExam()
+                    }
+                },
+                onSubmitExam = { showSubmitDialog = true },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (humanChallenge != null) {
+            HumanCheckOverlay(
+                challenge = humanChallenge,
+                onPassed = { session.resolveHumanChallenge() },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+
+    if (showShieldDialog) {
+        SheetDialog(
+            title = stringResource(R.string.mock_shield_title),
+            text = stringResource(R.string.mock_shield_summary_protections),
+            width = 400.dp,
+            onDismiss = { showShieldDialog = false },
+            foot = {
+                SheetButton(
+                    label = stringResource(R.string.done),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showShieldDialog = false },
+                )
+            },
+        ) {
+            val liveReport = session.activeIntegrity.takeIf { it.isRecorded } ?: attempt.integrity
+            IntegrityReportCard(
+                attemptId = attempt.attemptId,
+                report = liveReport,
+            )
         }
     }
 
@@ -555,6 +625,7 @@ internal fun MockRunnerScreen(
 private fun ResponseInputBar(
     question: MockQuestion,
     draft: UserResponse,
+    enabled: Boolean = true,
     onToggleOption: (String) -> Unit,
     onAppendNumeric: (Char) -> Unit,
     onBackspaceNumeric: () -> Unit,
@@ -620,7 +691,7 @@ private fun ResponseInputBar(
                                         .clip(keyShape)
                                         .background(if (isAction) c.danger.copy(alpha = 0.10f) else c.surfaceSubtle)
                                         .border(1.dp, if (isAction) c.danger.copy(alpha = 0.35f) else borderCol, keyShape)
-                                        .clickable(role = Role.Button) {
+                                        .clickable(enabled = enabled, role = Role.Button) {
                                             when (keyLabel) {
                                                 "⌫" -> onBackspaceNumeric()
                                                 "C" -> onClearNumeric()
@@ -685,6 +756,7 @@ private fun ResponseInputBar(
                             .background(optBg)
                             .then(if (!checked) Modifier.border(1.dp, c.borderSubtle, controlShape) else Modifier)
                             .clickable(
+                                enabled = enabled,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 role = if (isMulti) Role.Checkbox else Role.RadioButton,
@@ -1003,6 +1075,7 @@ internal fun MockReviewScreen(
     mounted: Boolean,
     onBack: () -> Unit,
     onRetake: () -> Unit,
+    onOpenThemePicker: () -> Unit = {},
     onOpenRoughSheet: (() -> Unit)?,
     onOpenExamSideUrl: ((String) -> Unit)?,
     onSwapSides: (() -> Unit)?,
@@ -1075,8 +1148,9 @@ internal fun MockReviewScreen(
                 ExplorerIcon(
                     XnotesIcons.palette,
                     stringResource(R.string.mock_switch_theme),
-                    tint = if (session.themeStyle == MockThemeStyle.EXAMSIDE) accent else dimCol,
-                ) { session.toggleThemeStyle() }
+                    tint = if (session.themeStyle != MockThemeStyle.APP) accent else dimCol,
+                    onClick = onOpenThemePicker,
+                )
             }
             if (!compactPane && onOpenRoughSheet != null) {
                 ExplorerIcon(XnotesIcons.split, stringResource(R.string.mock_rough_sheet_hint), onClick = onOpenRoughSheet)
@@ -1459,6 +1533,38 @@ internal fun MockQuestionWebView(
                     Spacer(Modifier.height(4.dp))
                     Text(err, color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
+                Spacer(Modifier.height(12.dp))
+                MockButton(stringResource(R.string.examside_retry), primary = true) {
+                    session.reloadCurrentQuestion()
+                }
+            }
+        } else if (session.questionNeedsChallenge) {
+            Column(
+                Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(XnotesIcons.shield, null, tint = c.warning, modifier = Modifier.size(34.dp))
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.mock_question_challenge_title), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(4.dp))
+                Text(stringResource(R.string.mock_question_challenge_body), color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
+                Spacer(Modifier.height(12.dp))
+                MockButton(stringResource(R.string.examside_retry), primary = true) {
+                    session.reloadCurrentQuestion()
+                }
+            }
+        } else if (session.questionIsolationFailed) {
+            Column(
+                Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(XnotesIcons.shieldAlert, null, tint = c.warning, modifier = Modifier.size(34.dp))
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.mock_question_isolate_error_title), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(4.dp))
+                Text(stringResource(R.string.mock_question_isolate_error_body), color = c.inkMuted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
                 Spacer(Modifier.height(12.dp))
                 MockButton(stringResource(R.string.examside_retry), primary = true) {
                     session.reloadCurrentQuestion()

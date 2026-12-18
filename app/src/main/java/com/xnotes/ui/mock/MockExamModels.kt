@@ -500,6 +500,7 @@ data class MockAttempt(
     val questions: List<MockQuestion>,
     val warnings: List<String> = emptyList(),
     val difficulty: DifficultyLevel = DifficultyLevel.NORMAL,
+    val integrity: IntegrityReport = IntegrityReport.EMPTY,
 ) {
     val subjects: List<JeeSubject>
         get() = JeeSubject.entries.filter { subj -> questions.any { it.subject == subj } }
