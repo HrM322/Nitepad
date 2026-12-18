@@ -107,22 +107,28 @@ jobs:
       - name: Verify merged manifests across all 6 variants
         run: |
           python3 - <<'PY'
-          import glob, sys, xml.etree.ElementTree as ET
+          import glob, re, sys, xml.etree.ElementTree as ET
           NS = "{http://schemas.android.com/apk/res/android}"
+          gradle = open("app/build.gradle.kts", encoding="utf-8").read()
+          base_vc = int(re.search(r'^\s*versionCode\s*=\s*([0-9]+)', gradle, re.M).group(1))
+          zui_offset = int(re.search(r'zuiVersionCodeOffset\s*=\s*([0-9_]+)', gradle).group(1).replace("_", ""))
+          zui_vc = base_vc + zui_offset
           expected = [
-              ("nitepadSpotifyRelease", "com.nitepad", True),
-              ("nitepadNospotifyRelease", "com.nitepad", False),
-              ("notepadSpotifyRelease", "com.nitepad.notepad", True),
-              ("notepadNospotifyRelease", "com.nitepad.notepad", False),
-              ("notepadZuiSpotifyRelease", "com.zui.notes", True),
-              ("notepadZuiNospotifyRelease", "com.zui.notes", False),
+              ("nitepadSpotifyRelease", "com.nitepad", True, base_vc),
+              ("nitepadNospotifyRelease", "com.nitepad", False, base_vc),
+              ("notepadSpotifyRelease", "com.nitepad.notepad", True, base_vc),
+              ("notepadNospotifyRelease", "com.nitepad.notepad", False, base_vc),
+              ("notepadZuiSpotifyRelease", "com.zui.notes", True, zui_vc),
+              ("notepadZuiNospotifyRelease", "com.zui.notes", False, zui_vc),
           ]
-          for variant, pkg, has_spotify in expected:
+          for variant, pkg, has_spotify, exp_vc in expected:
               hits = glob.glob(f"app/build/intermediates/merged_manifests/{variant}/**/AndroidManifest.xml", recursive=True)
               assert hits, f"Missing merged manifest for {variant}"
               root = ET.parse(hits[0]).getroot()
               got_pkg = root.attrib.get("package")
               assert got_pkg == pkg, f"{variant}: package={got_pkg} expected={pkg}"
+              got_vc = root.attrib.get(f"{NS}versionCode")
+              assert got_vc == str(exp_vc), f"{variant}: versionCode={got_vc} expected={exp_vc}"
               raw = open(hits[0], encoding="utf-8").read()
               assert f'android:authorities="{pkg}.fileprovider"' in raw, f"{variant}: missing fileprovider authority"
               assert f'android:authorities="{pkg}.documents"' in raw, f"{variant}: missing documents authority"
@@ -131,17 +137,21 @@ jobs:
               assert "android.intent.action.WEB_SEARCH" in raw, f"{variant}: missing WEB_SEARCH query"
               assert "android.media.action.IMAGE_CAPTURE" in raw, f"{variant}: missing IMAGE_CAPTURE query"
               assert "QuickNoteTileService" in raw, f"{variant}: missing QuickNoteTileService"
-              print(f"::notice::Manifest OK: {variant} -> {pkg} (spotify={has_spotify})")
+              print(f"::notice::Manifest OK: {variant} -> {pkg} (vc={got_vc}, spotify={has_spotify})")
           PY
 
       - name: Read app version
         id: ver
         run: |
-          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-          VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
+          VERSION_NAME=$(grep -oP '^\s*versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          VERSION_CODE=$(grep -oP '^\s*versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -n 1)
+          ZUI_OFFSET=$(grep -oP 'zuiVersionCodeOffset\s*=\s*\K[0-9_]+' app/build.gradle.kts | tr -d '_' | head -n 1)
+          [ -n "$VERSION_NAME" ] && [ -n "$VERSION_CODE" ] || { echo "::error::Failed to parse versionName/versionCode"; exit 1; }
+          ZUI_VERSION_CODE=$((VERSION_CODE + ${ZUI_OFFSET:-0}))
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "::notice::Tests passed for Nitepad ${VERSION_NAME} (${VERSION_CODE})"
+          echo "zui_code=$ZUI_VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "::notice::Tests passed for Nitepad ${VERSION_NAME} (${VERSION_CODE}, ZUI ${ZUI_VERSION_CODE})"
 
       - name: Upload unit test report on failure
         if: failure()
@@ -153,6 +163,7 @@ jobs:
     outputs:
       version_name: ${{ steps.ver.outputs.name }}
       version_code: ${{ steps.ver.outputs.code }}
+      zui_version_code: ${{ steps.ver.outputs.zui_code }}
 
   lint:
     name: Android Lint (advisory)
@@ -332,6 +343,7 @@ jobs:
               PKG="com.zui.notes"
               LABEL="Notepad"
               FILE_BRAND="notepad-zui"
+              C="${{ needs.test.outputs.zui_version_code }}"
               ;;
             *)
               PKG="com.nitepad"
@@ -429,6 +441,7 @@ jobs:
         run: |
           V="${{ needs.test.outputs.version_name }}"
           C="${{ needs.test.outputs.version_code }}"
+          ZC="${{ needs.test.outputs.zui_version_code }}"
           EXPLICIT_TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}"
           TAG="${EXPLICIT_TAG:-v${V}}"
 
@@ -454,7 +467,7 @@ jobs:
 
           - **Requirements:** Android 8.0+ (API 26–36).
           - **Side-by-side & switching:** **Nitepad** (\`com.nitepad\`) and **Notepad** (\`com.nitepad.notepad\`) install side by side and upgrade cleanly from \`v1.2.2\`–\`v1.2.5\`. Pick **\`arm64-v8a\`** (or **\`universal\`**) on modern Android phones & tablets — \`x86_64\` is only for Intel/AMD Chromebooks and emulators (installing the wrong ABI shows *"package appears to be invalid"*). Within each package ID, **With Spotify** and **Without Spotify** switch in place without losing notes or settings.
-          - **Important note on \`notepad-zui\` (\`com.zui.notes\`):** Android only installs an APK as an in-place update if it is signed with the **exact same private key** as the installed app. Because stock Lenovo Notepad is signed by Lenovo/ZUK, \`notepad-zui\` **cannot** update stock Lenovo Notepad in place (Android rejects it with \`INSTALL_FAILED_UPDATE_INCOMPATIBLE\`). It only installs if stock \`com.zui.notes\` is completely uninstalled/removed first (on non-rooted ROMs where it is a locked system app, use \`notepad-${V}-*.apk\` instead).
+          - **Important note on \`notepad-zui\` (\`com.zui.notes\`):** \`notepad-zui\` uses \`versionCode ${ZC}\` (above stock Lenovo Notepad's \`66050139+\`) so it does not trigger \`INSTALL_FAILED_VERSION_DOWNGRADE\` (*"package appears to be invalid"*). However, Android also requires an in-place update to be signed with the **exact same private key** as the installed app. Because stock Lenovo Notepad is signed by Lenovo/ZUK, \`notepad-zui\` still cannot update it in place on unrooted tablets (Android rejects it with \`INSTALL_FAILED_UPDATE_INCOMPATIBLE\`, even after \`adb shell pm uninstall --user 0 com.zui.notes\`). It installs when stock \`com.zui.notes\` is completely removed (e.g. via root or on a ROM without it) or on a rooted device with signature verification disabled (e.g. LSPosed + CorePatch). On unrooted Lenovo tablets, use \`notepad-${V}-*.apk\` instead.
           - **Without Spotify:** Removes Spotify UI entries, \`SpotifyPlaybackService\`, and the \`FOREGROUND_SERVICE_MEDIA_PLAYBACK\` and \`WAKE_LOCK\` permissions.
           EOF
 

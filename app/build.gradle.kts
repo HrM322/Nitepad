@@ -32,6 +32,12 @@ val includeArtProfile = providers.gradleProperty("includeArtProfile").orNull.equ
 
 val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
+// Offset added only to `notepadZui` (`com.zui.notes`) so its versionCode stays above stock Lenovo
+// Notepad (e.g. 66050139+) and avoids INSTALL_FAILED_VERSION_DOWNGRADE ("package appears to be
+// invalid") when updating over it (on rooted devices with signature checks disabled). Stays below
+// Google Play's 2,100,000,000 cap and Android's signed 32-bit Int.MAX_VALUE.
+val zuiVersionCodeOffset = 2_000_000_000
+
 android {
     namespace = "com.xnotes"
     compileSdk = 36
@@ -163,6 +169,7 @@ android {
         create("notepadZui") {
             dimension = "brand"
             applicationId = "com.zui.notes"
+            versionCode = requireNotNull(defaultConfig.versionCode) + zuiVersionCodeOffset
         }
         create("spotify") {
             dimension = "edition"
