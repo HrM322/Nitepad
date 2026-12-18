@@ -1071,6 +1071,13 @@ internal fun MockReviewScreen(
                 }
             }
             ExplorerIcon(XnotesIcons.rotateRight, stringResource(R.string.mock_retake), onClick = onRetake)
+            if (!compactPane) {
+                ExplorerIcon(
+                    XnotesIcons.palette,
+                    stringResource(R.string.mock_switch_theme),
+                    tint = if (session.themeStyle == MockThemeStyle.EXAMSIDE) accent else dimCol,
+                ) { session.toggleThemeStyle() }
+            }
             if (!compactPane && onOpenRoughSheet != null) {
                 ExplorerIcon(XnotesIcons.split, stringResource(R.string.mock_rough_sheet_hint), onClick = onOpenRoughSheet)
             }
@@ -1182,23 +1189,37 @@ internal fun MockReviewScreen(
                     for (qs in filtered) {
                         val col = outcomeColor(qs.outcome, c)
                         val active = qs.index == reviewIndex
-                        Box(
+                        val tileMarks = MockExamEngine.formatMarksCompact(qs)
+                        Column(
                             Modifier
-                                .size(32.dp)
+                                .widthIn(min = 42.dp)
+                                .heightIn(min = 44.dp)
                                 .clip(numShape)
                                 .background(if (active) c.accent else col.copy(alpha = if (c.isDark) 0.16f else 0.10f))
-                                .then(if (!active) Modifier.border(1.dp, col.copy(alpha = 0.32f), numShape) else Modifier)
+                                .then(if (!active) Modifier.border(1.dp, col.copy(alpha = 0.28f), numShape) else Modifier)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
-                                ) { reviewIndex = qs.index },
-                            contentAlignment = Alignment.Center,
+                                ) { reviewIndex = qs.index }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
                                 qs.question.number.toString(),
-                                color = if (active) c.onAccent else col,
+                                color = if (active) c.onAccent else c.ink,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Text(
+                                tileMarks,
+                                color = if (active) c.onAccent.copy(alpha = 0.92f) else col,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -1227,8 +1248,23 @@ internal fun MockReviewScreen(
                                     reviewIndex = filtered[filteredPos + 1].index
                                 }
                             }
-                            val markStr = if (selectedScore.marks > 0) "+${selectedScore.marks}" else selectedScore.marks.toString()
-                            MockTag("${outcomeLabel(selectedScore.outcome)} ($markStr)", col)
+                            val marksCompact = MockExamEngine.formatMarksCompact(selectedScore)
+                            Box(
+                                Modifier
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(col.copy(alpha = if (c.isDark) 0.22f else 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    marksCompact,
+                                    color = col,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                             Spacer(Modifier.weight(1f))
                             Text(
                                 "${q.subject.shortLabel} · ${MockExamEngine.formatDurationShort(q.spentSeconds)}",
@@ -1260,8 +1296,17 @@ internal fun MockReviewScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
+                            MockTag("${outcomeLabel(selectedScore.outcome)} · ${MockExamEngine.formatMarksDetail(selectedScore)}", col)
+                            val yourAnswer = if (q.isAnswered) q.response.display(q.kind) else "Skipped"
+                            val keyAnswer = q.answerKey?.display() ?: "See solution below"
                             Text(
-                                "Yours: ${q.response.display(q.kind)} · Key: ${q.answerKey?.display() ?: "See solution"}",
+                                "Yours: $yourAnswer",
+                                color = if (q.isAnswered) col else dimCol,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "· Key: $keyAnswer · ${q.marking.compactSummary()}",
                                 color = textCol,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,

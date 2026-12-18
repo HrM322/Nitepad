@@ -9,6 +9,13 @@ sealed class IncomingNoteAction {
         val useStylusMode: Boolean = false,
         val initialTitle: String? = null,
         val initialText: String? = null,
+        val launchCamera: Boolean = false,
+    ) : IncomingNoteAction()
+
+    /** Shared image (photo, screenshot, or Easy Jot capture) placed onto a fresh pen-ready note. */
+    data class ImportImage(
+        val uri: String,
+        val caption: String? = null,
     ) : IncomingNoteAction()
 
     /**
@@ -33,6 +40,7 @@ sealed class IncomingNoteAction {
 object IncomingNoteIntent {
     const val ACTION_CREATE_NOTE = "android.intent.action.CREATE_NOTE"
     const val ACTION_GMS_CREATE_NOTE = "com.google.android.gms.actions.CREATE_NOTE"
+    const val ACTION_CAMERA_NOTE = "com.xnotes.action.CAMERA_NOTE"
     const val ACTION_SEND = "android.intent.action.SEND"
     const val ACTION_VIEW = "android.intent.action.VIEW"
 
@@ -140,6 +148,10 @@ object IncomingNoteIntent {
                     initialText = normalizedText,
                 )
             }
+            ACTION_CAMERA_NOTE -> IncomingNoteAction.CreateNote(
+                useStylusMode = true,
+                launchCamera = true,
+            )
             ACTION_VIEW -> {
                 val uri = dataUri?.takeIf { it.isNotBlank() } ?: return null
                 val scheme = dataScheme?.lowercase(Locale.ROOT)
@@ -160,11 +172,19 @@ object IncomingNoteIntent {
             ACTION_SEND -> {
                 val stream = streamUri?.takeIf { it.isNotBlank() }
                 val effectiveStreamMime = mime ?: normalizeMime(resolvedStreamMime)
+                val sScheme = streamScheme?.lowercase(Locale.ROOT)
                 if (stream != null && effectiveStreamMime in IMPORT_FILE_TYPES) {
                     return IncomingNoteAction.ImportFile(stream)
                 }
+                if (stream != null && effectiveStreamMime?.startsWith("image/") == true &&
+                    (sScheme == null || sScheme in SUPPORTED_FILE_SCHEMES)
+                ) {
+                    return IncomingNoteAction.ImportImage(
+                        uri = stream,
+                        caption = extraText?.let(::normalizePlainText)?.takeIf { it.isNotBlank() },
+                    )
+                }
                 if (mime == MIME_TEXT_PLAIN || (mime == null && effectiveStreamMime == MIME_TEXT_PLAIN)) {
-                    val sScheme = streamScheme?.lowercase(Locale.ROOT)
                     if (stream != null && (sScheme == null || sScheme in SUPPORTED_FILE_SCHEMES)) {
                         return IncomingNoteAction.ImportText(
                             defaultTitle = deriveTitle(subject, streamDisplayName, null, defaultSharedTitle),

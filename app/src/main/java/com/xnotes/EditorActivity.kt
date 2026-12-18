@@ -72,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -209,6 +210,7 @@ class EditorActivity : ComponentActivity() {
                 com.xnotes.platform.TemplateLibrary.init(app)
                 com.xnotes.ui.AudioPlayback.init(app)
                 com.xnotes.ui.AudioRecording.init(app)
+                runCatching { com.xnotes.platform.AppShortcuts.publish(app) }
             }
             com.xnotes.ui.RetiredEditors.inProcess.await()
             compose()
@@ -909,15 +911,28 @@ private fun EditorScreen(
     }
 
     // A photo the camera app is taking, into a cache file handed to it, for the pane that asked.
-    var pendingPhoto by remember { mutableStateOf<Pair<Editor, java.io.File>?>(null) }
+    // Stored as a saveable path so activity recreation while the camera is open does not drop it.
+    var pendingPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPhotoSecondary by rememberSaveable { mutableStateOf(false) }
     val takePhotoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        val (pane, file) = pendingPhoto ?: return@rememberLauncherForActivityResult
-        pendingPhoto = null
+        val path = pendingPhotoPath ?: return@rememberLauncherForActivityResult
+        val isSecondary = pendingPhotoSecondary
+        pendingPhotoPath = null
+        pendingPhotoSecondary = false
+        val file = java.io.File(path)
+        val pane = (if (isSecondary) editor.secondary else null) ?: editor
         scope.launch {
             val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 (if (taken) runCatching { file.readBytes() }.getOrNull() else null).also { file.delete() }
             }
-            if (bytes == null || bytes.isEmpty()) return@launch
+            if (bytes == null || bytes.isEmpty()) {
+                if (taken) pane.say(context.getString(R.string.err_take_photo))
+                return@launch
+            }
+            if (!pane.noteOpen) {
+                pane.newNote()
+                pane.selectTool(com.xnotes.core.tools.Tool.PEN)
+            }
             if (pane.canvasOpen) pane.infinite.insertImage(bytes) else pane.insertImageAt(bytes, null)
         }
     }
@@ -928,12 +943,35 @@ private fun EditorScreen(
             java.io.File(dir, "photo-${System.currentTimeMillis()}.jpg")
         }.getOrNull() ?: return
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        pendingPhoto = pane to file
+        pendingPhotoPath = file.absolutePath
+        pendingPhotoSecondary = pane === editor.secondary
         try {
             takePhotoLauncher.launch(uri)
         } catch (_: android.content.ActivityNotFoundException) {
-            pendingPhoto = null
+            pendingPhotoPath = null
+            pendingPhotoSecondary = false
+            file.delete()
             pane.message = context.getString(R.string.err_no_camera)
+        } catch (_: SecurityException) {
+            pendingPhotoPath = null
+            pendingPhotoSecondary = false
+            file.delete()
+            pane.message = context.getString(R.string.err_no_camera)
+        }
+    }
+
+    fun startPhotoNote() {
+        activeCompanion = null
+        val launch = {
+            editor.newNote()
+            editor.selectTool(com.xnotes.core.tools.Tool.PEN)
+            takePhoto(editor)
+        }
+        if (editor.tabs.enabled || lockedQuickNote) {
+            editor.persist()
+            launch()
+        } else {
+            guarded { launch() }
         }
     }
 
@@ -1271,12 +1309,55 @@ private fun EditorScreen(
                     if (!action.initialText.isNullOrBlank()) {
                         editor.appendPlainText(action.initialText, separatorBlankLine = false)
                     }
+                    if (action.launchCamera) {
+                        takePhoto(editor)
+                    }
                 }
                 if (tabs.enabled || lockedQuickNote) {
                     editor.persist()
                     openFresh()
                 } else {
                     guarded { openFresh() }
+                }
+            }
+            is com.xnotes.ui.IncomingNoteAction.ImportImage -> {
+                val src = Uri.parse(action.uri)
+                val maxBytes = 32 * 1024 * 1024
+                val bytes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        resolver.openInputStream(src)?.use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                total += n
+                                if (total > maxBytes) return@use null
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                    }.getOrNull()
+                }
+                if (bytes == null || bytes.isEmpty()) {
+                    editor.say(context.getString(R.string.err_import_image))
+                } else {
+                    activeCompanion = null
+                    val openFresh = {
+                        editor.newNote()
+                        editor.selectTool(com.xnotes.core.tools.Tool.PEN)
+                        editor.insertImageAt(bytes, null)
+                        if (!action.caption.isNullOrBlank()) {
+                            editor.appendPlainText(action.caption, separatorBlankLine = true)
+                        }
+                    }
+                    if (tabs.enabled || lockedQuickNote) {
+                        editor.persist()
+                        openFresh()
+                    } else {
+                        guarded { openFresh() }
+                    }
                 }
             }
             is com.xnotes.ui.IncomingNoteAction.ImportText -> {
@@ -1442,6 +1523,7 @@ private fun EditorScreen(
                 onImportFont = importFont,
                 onBackup = backup,
                 onImportPdf = { importPdfLauncher.launch(arrayOf("application/pdf")) },
+                onPhotoNote = { startPhotoNote() },
                 onOpenFile = { uri -> openTreeFile(uri) },
                 onPickRoot = { pickRootLauncher.launch(null) },
                 // A PDF is shared as the file it is; only a note or a canvas has a second form to offer.

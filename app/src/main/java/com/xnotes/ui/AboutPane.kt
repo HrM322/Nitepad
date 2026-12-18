@@ -62,6 +62,8 @@ private const val REPO_URL = "https://github.com/HrM322/Nitepad"
 private const val ISSUES_URL = "https://github.com/HrM322/Nitepad/issues/new"
 private const val LICENSE_URL = "https://github.com/HrM322/Nitepad/blob/main/LICENSE"
 private const val UPSTREAM_URL = "https://github.com/shardulvs/xnotes-android"
+private const val EXAMSIDE_URL = "https://questions.examside.com/"
+private const val SPOTIFY_URL = "https://open.spotify.com/"
 private const val MIN_FILL_MS = 120L
 
 /**
@@ -101,6 +103,7 @@ fun AboutPane() {
             Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(top = 16.dp, bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val appName = stringResource(R.string.app_name)
             val heroShape = MaterialTheme.shapes.large
             Column(
                 Modifier
@@ -111,7 +114,6 @@ fun AboutPane() {
                     .padding(horizontal = 24.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val appName = stringResource(R.string.app_name)
                 AppIconImage(icon, 76.dp, appName, Modifier.holdForIconPicker(openPicker))
                 Spacer(Modifier.height(16.dp))
                 Text(appName, color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 26.sp, letterSpacing = (-0.4).sp)
@@ -119,6 +121,15 @@ fun AboutPane() {
                 Text(
                     stringResource(if (BuildConfig.ENABLE_SPOTIFY) R.string.app_tagline else R.string.app_tagline_nospotify),
                     color = palette.textDim.toComposeColor(), fontSize = 13.5.sp, textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.based_on_xnotes_by),
+                    color = palette.accent.toComposeColor(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.clickable { open(UPSTREAM_URL) },
                 )
                 if (version.isNotEmpty()) {
                     Spacer(Modifier.height(14.dp))
@@ -150,12 +161,73 @@ fun AboutPane() {
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AboutButton(XnotesIcons.bug, stringResource(R.string.report_bug)) { open(bugReportUrl(version)) }
-                AboutButton(XnotesIcons.idea, stringResource(R.string.request_feature)) { open(featureRequestUrl()) }
+                AboutButton(XnotesIcons.bug, stringResource(R.string.report_bug)) { open(bugReportUrl(appName, version)) }
+                AboutButton(XnotesIcons.idea, stringResource(R.string.request_feature)) { open(featureRequestUrl(appName)) }
                 AboutButton(XnotesIcons.github, stringResource(R.string.about_github)) { open(REPO_URL) }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(22.dp))
+            Text(stringResource(R.string.credits_heading), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.height(10.dp))
+            val creditShape = MaterialTheme.shapes.medium
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(creditShape)
+                    .background(palette.menuBg.toComposeColor())
+                    .border(1.dp, palette.border.toComposeColor(), creditShape)
+                    .clickable { open(UPSTREAM_URL) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        stringResource(R.string.xnotes_credit_title),
+                        color = palette.text.toComposeColor(),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.5.sp,
+                    )
+                    Icon(
+                        XnotesIcons.externalLink,
+                        contentDescription = null,
+                        tint = palette.accent.toComposeColor(),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Text(
+                    stringResource(R.string.xnotes_credit_body),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                )
+                Text(
+                    stringResource(R.string.xnotes_credit_link),
+                    color = palette.accent.toComposeColor(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.examside_credit_line),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.clickable { open(EXAMSIDE_URL) },
+                )
+                if (BuildConfig.ENABLE_SPOTIFY) {
+                    Text(
+                        stringResource(R.string.spotify_credit_line),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.clickable { open(SPOTIFY_URL) },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
             // Quiet, single-line growth nudge (a link, never a popup).
             Row(
                 Modifier.clickable { open(REPO_URL) },
@@ -239,7 +311,7 @@ private fun copyVersion(ctx: Context, version: String) {
 }
 
 /** GitHub new-issue link with a bug template and the reporter's version/device/OS pre-filled. */
-private fun bugReportUrl(version: String): String {
+private fun bugReportUrl(appName: String, version: String): String {
     val body = """
         **What happened?**
 
@@ -252,7 +324,7 @@ private fun bugReportUrl(version: String): String {
 
 
         ---
-        Nitepad ${version.ifEmpty { "(unknown)" }}
+        $appName ${version.ifEmpty { "(unknown)" }}
         ${Build.MANUFACTURER} ${Build.MODEL}
         Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
     """.trimIndent()
@@ -260,9 +332,9 @@ private fun bugReportUrl(version: String): String {
 }
 
 /** GitHub new-issue link with a lightweight feature template. */
-private fun featureRequestUrl(): String {
+private fun featureRequestUrl(appName: String): String {
     val body = """
-        **What would you like Nitepad to do?**
+        **What would you like $appName to do?**
 
     """.trimIndent()
     return "$ISSUES_URL?title=${Uri.encode("[Feature] ")}&body=${Uri.encode(body)}"

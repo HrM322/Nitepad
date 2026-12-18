@@ -799,12 +799,7 @@ internal fun MockAnswerKeyTab(
                 for (qs in rows) {
                     val q = qs.question
                     val col = outcomeColor(qs.outcome, c)
-                    val markStr = when {
-                        qs.outcome == GradeOutcome.PENDING_KEY -> "?"
-                        qs.marks > 0 -> "+${qs.marks}"
-                        qs.marks < 0 -> "−${-qs.marks}"
-                        else -> "0"
-                    }
+                    val markStr = MockExamEngine.formatMarksCompact(qs)
                     Row(
                         Modifier
                             .fillMaxWidth()

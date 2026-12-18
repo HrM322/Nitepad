@@ -279,8 +279,12 @@ else:
         errs.append(".EditorActivity missing showWhenLocked/turnScreenOn required for ROLE_NOTES")
     if not any("android.intent.action.SEND" in f["actions"] and "text/plain" in f["mimes"] for f in filters):
         errs.append(".EditorActivity missing ACTION_SEND text/plain intent-filter")
+    if not any("android.intent.action.SEND" in f["actions"] and "image/*" in f["mimes"] for f in filters):
+        errs.append(".EditorActivity missing ACTION_SEND image/* intent-filter")
     if not any("android.intent.action.VIEW" in f["actions"] and "text/plain" in f["mimes"] for f in filters):
         errs.append(".EditorActivity missing ACTION_VIEW text/plain intent-filter")
+if 'QuickNoteTileService' not in raw or 'android.service.quicksettings.action.QS_TILE' not in raw:
+    errs.append("missing QuickNoteTileService QS_TILE declaration")
 
 if errs:
     for e in errs:

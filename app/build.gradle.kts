@@ -41,8 +41,8 @@ android {
         applicationId = "com.nitepad"
         minSdk = 26
         targetSdk = 36
-        versionCode = 81
-        versionName = "1.2.2"
+        versionCode = 82
+        versionName = "1.2.3"
         if (!splitApks) {
             ndk {
                 abiFilters += supportedAbis
@@ -160,6 +160,10 @@ android {
             dimension = "brand"
             applicationIdSuffix = ".notepad"
         }
+        create("notepadZui") {
+            dimension = "brand"
+            applicationId = "com.zui.notes"
+        }
         create("spotify") {
             dimension = "edition"
             isDefault = true
@@ -168,6 +172,12 @@ android {
         create("nospotify") {
             dimension = "edition"
             buildConfigField("boolean", "ENABLE_SPOTIFY", "false")
+        }
+    }
+
+    sourceSets {
+        getByName("notepadZui") {
+            res.srcDirs("src/notepad/res")
         }
     }
 

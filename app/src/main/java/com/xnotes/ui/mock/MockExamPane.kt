@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -94,27 +96,28 @@ internal fun MockExamPane(
     handleBack: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val c = mockColors()
-    val deskArgb = c.canvas.toArgb()
-    LaunchedEffect(c.isDark, deskArgb) {
-        session.syncTheme(c.isDark, deskArgb)
-    }
-    SideEffect {
-        session.onMessage = onMessage
-    }
+    CompositionLocalProvider(LocalMockThemeStyle provides session.themeStyle) {
+        val c = mockColors()
+        val deskArgb = c.canvas.toArgb()
+        LaunchedEffect(c.isDark, deskArgb) {
+            session.syncTheme(c.isDark, deskArgb)
+        }
+        SideEffect {
+            session.onMessage = onMessage
+        }
 
-    val frameShape = MaterialTheme.shapes.large
-    val containerMod = if (compactPane) {
-        modifier.fillMaxSize().background(c.canvas)
-    } else {
-        modifier
-            .fillMaxSize()
-            .clip(frameShape)
-            .background(c.canvas)
-            .border(1.dp, c.border, frameShape)
-    }
+        val frameShape = MaterialTheme.shapes.large
+        val containerMod = if (compactPane) {
+            modifier.fillMaxSize().background(c.canvas)
+        } else {
+            modifier
+                .fillMaxSize()
+                .clip(frameShape)
+                .background(c.canvas)
+                .border(1.dp, c.border, frameShape)
+        }
 
-    Box(containerMod) {
+        Box(containerMod) {
         val attempt = session.currentAttempt
         when {
             attempt == null -> MockHubScreen(
@@ -163,6 +166,7 @@ internal fun MockExamPane(
                 onExpand = onExpand,
                 onClose = onClose,
             )
+        }
         }
     }
 }
@@ -242,6 +246,48 @@ private fun MockHubScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+
+            val isExamSideTheme = session.themeStyle == MockThemeStyle.EXAMSIDE
+            val themeTooltip = stringResource(R.string.mock_switch_theme)
+            if (compactPane) {
+                ExplorerIcon(
+                    XnotesIcons.palette,
+                    themeTooltip,
+                    tint = if (isExamSideTheme) c.accent else c.inkMuted,
+                ) { session.toggleThemeStyle() }
+            } else {
+                Tooltip(themeTooltip) {
+                    Row(
+                        Modifier
+                            .heightIn(min = 32.dp)
+                            .clip(CircleShape)
+                            .background(if (isExamSideTheme) c.selBg else c.surfaceSubtle)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                            ) { session.toggleThemeStyle() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            XnotesIcons.palette,
+                            contentDescription = null,
+                            tint = if (isExamSideTheme) c.selFg else c.inkMuted,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = stringResource(if (isExamSideTheme) R.string.mock_theme_examside else R.string.mock_theme_app),
+                            color = if (isExamSideTheme) c.selFg else c.inkMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
 
             MockSegmented(
                 options = listOf(

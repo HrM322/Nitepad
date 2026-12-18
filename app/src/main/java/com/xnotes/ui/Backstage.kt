@@ -182,6 +182,7 @@ fun Backstage(
     view: BackstageView,
     onSelectView: (BackstageView) -> Unit,
     onImportPdf: () -> Unit,
+    onPhotoNote: () -> Unit = {},
     onOpenFile: (String) -> Unit,
     onPickRoot: () -> Unit,
     onShareFile: (String) -> Unit,
@@ -237,6 +238,7 @@ fun Backstage(
         openFile = onOpenFile,
         pickRoot = onPickRoot,
         importPdf = { if (editor.browseRoot != null) onImportPdf() else onPickRoot() },
+        photoNote = onPhotoNote,
         shareFile = onShareFile,
         shareFiles = onShareFiles,
         saveCopyFile = onSaveCopyFile,
@@ -998,6 +1000,7 @@ private fun SortOption(
 private fun NewItemMenuItems(
     onClose: () -> Unit,
     onCreateMode: (CreateMode) -> Unit,
+    onPhotoNote: () -> Unit,
     onImportPdf: () -> Unit,
 ) {
     val tint = LocalPalette.current.accent.toComposeColor()
@@ -1011,6 +1014,7 @@ private fun NewItemMenuItems(
     )
     item(XnotesIcons.edit, stringResource(R.string.new_note_menu)) { onCreateMode(CreateMode.FILE) }
     item(XnotesIcons.canvas, stringResource(R.string.new_canvas_menu)) { onCreateMode(CreateMode.CANVAS) }
+    item(XnotesIcons.camera, stringResource(R.string.photo_note_menu)) { onPhotoNote() }
     item(XnotesIcons.importDoc, stringResource(R.string.import_pdf)) { onImportPdf() }
     item(XnotesIcons.newFolder, stringResource(R.string.new_folder_menu)) { onCreateMode(CreateMode.FOLDER) }
 }
@@ -1020,6 +1024,7 @@ private class ExplorerCalls(
     val openFile: (String) -> Unit,
     val pickRoot: () -> Unit,
     val importPdf: () -> Unit,
+    val photoNote: () -> Unit,
     val shareFile: (String) -> Unit,
     val shareFiles: (List<String>) -> Unit,
     val saveCopyFile: (String) -> Unit,
@@ -1059,6 +1064,7 @@ private fun HomePane(
 private fun CreateButton(
     exporting: Boolean,
     onCreateMode: (CreateMode) -> Unit,
+    onPhotoNote: () -> Unit,
     onImportPdf: () -> Unit,
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1082,7 +1088,7 @@ private fun CreateButton(
             )
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            NewItemMenuItems({ menuOpen = false }, onCreateMode, onImportPdf)
+            NewItemMenuItems({ menuOpen = false }, onCreateMode, onPhotoNote, onImportPdf)
         }
     }
 }
@@ -1151,9 +1157,17 @@ private fun ExplorerSection(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        stringResource(R.string.app_tagline),
+                        stringResource(if (com.xnotes.BuildConfig.ENABLE_SPOTIFY) R.string.app_tagline else R.string.app_tagline_nospotify),
                         color = palette.textDim.toComposeColor(),
                         fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(max = 380.dp),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        stringResource(R.string.based_on_xnotes_by),
+                        color = palette.textDim.toComposeColor().copy(alpha = 0.85f),
+                        fontSize = 12.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.widthIn(max = 380.dp),
                     )
@@ -1929,6 +1943,7 @@ private fun ExplorerSection(
                     EmptyPane(empty.text, empty.art, if (!empty.offersCreate) null else { {
                         PrimaryButton(XnotesIcons.edit, stringResource(R.string.new_note_menu)) { onCreateMode(CreateMode.FILE) }
                         PrimaryButton(XnotesIcons.canvas, stringResource(R.string.new_canvas_menu)) { onCreateMode(CreateMode.CANVAS) }
+                        PrimaryButton(XnotesIcons.camera, stringResource(R.string.photo_note_menu), onClick = calls.photoNote)
                         PrimaryButton(XnotesIcons.importDoc, stringResource(R.string.import_pdf), onClick = calls.importPdf)
                         PrimaryButton(XnotesIcons.graduationCap, stringResource(R.string.examside), onClick = onOpenExamSide)
                         PrimaryButton(XnotesIcons.clipboardCheck, stringResource(R.string.mock_tests), onClick = onOpenMockTests)
@@ -2105,7 +2120,7 @@ private fun ExplorerSection(
                     Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
                         ExplorerIcon(XnotesIcons.more, stringResource(R.string.more)) { moreOpen = true }
                         DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            NewItemMenuItems({ moreOpen = false }, onCreateMode, calls.importPdf)
+                            NewItemMenuItems({ moreOpen = false }, onCreateMode, calls.photoNote, calls.importPdf)
                             MenuDivider()
                             clipboard?.let { clip ->
                                 MenuItem(pluralStringResource(R.plurals.paste_items_here, clip.entries.size, clip.entries.size), XnotesIcons.paste, onClick = { moreOpen = false; paste(clip) })
@@ -2202,6 +2217,7 @@ private fun ExplorerSection(
         CreateButton(
             exporting = selection.isNotEmpty(),
             onCreateMode = onCreateMode,
+            onPhotoNote = calls.photoNote,
             onImportPdf = calls.importPdf,
             onExport = {
                 val picked = selection.toList()

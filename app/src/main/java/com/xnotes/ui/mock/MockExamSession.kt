@@ -155,6 +155,16 @@ class MockExamSession(context: Context) {
     private val activeFile = File(storeDir, "active.json")
     private val historyFile = File(storeDir, "history.json")
     private val seenFile = File(storeDir, "seen.json")
+    private val prefs = appContext.getSharedPreferences("mock_tests_prefs", Context.MODE_PRIVATE)
+
+    internal var themeStyle by mutableStateOf(MockThemeStyle.fromId(prefs.getString("theme_style", null)))
+        private set
+
+    internal fun toggleThemeStyle() {
+        val next = if (themeStyle == MockThemeStyle.EXAMSIDE) MockThemeStyle.APP else MockThemeStyle.EXAMSIDE
+        themeStyle = next
+        runCatching { prefs.edit().putString("theme_style", next.id).apply() }
+    }
 
     var config by mutableStateOf(MockConfig())
         private set
@@ -238,6 +248,7 @@ class MockExamSession(context: Context) {
     private var buildJob: Job? = null
     private var refreshKeysJob: Job? = null
     private var revealJob: Job? = null
+    private var solutionRevealJob: Job? = null
     private var persistTickCounter = 0
 
     internal var onMessage: ((String) -> Unit)? = null
@@ -1434,7 +1445,10 @@ class MockExamSession(context: Context) {
                 loadedReveal = reveal
                 loadedHideMeta = hideMeta
                 loadedQuestionId = q.id
+                solutionRevealJob?.cancel()
                 injectExamMode(wv, reveal, hideMeta)
+                if (reveal) scheduleSolutionHydrationReveal(wv, q.id)
+                if (!questionLoading && questionReady) wv.alpha = 1f
             } else if (questionReady) {
                 wv.alpha = 1f
             }
@@ -1448,6 +1462,7 @@ class MockExamSession(context: Context) {
         questionLoading = true
         questionReady = false
         revealJob?.cancel()
+        solutionRevealJob?.cancel()
         // Hide the WebView behind the loading overlay until Exam Mode CSS strips answers & banners.
         wv.alpha = 0f
         wv.loadUrl(q.url)
@@ -1512,6 +1527,7 @@ class MockExamSession(context: Context) {
                 val target = view ?: return
                 applyInvertCss(target, nightInvert)
                 injectExamMode(target, loadedReveal, loadedHideMeta)
+                if (loadedReveal) scheduleSolutionHydrationReveal(target, loadedQuestionId)
                 revealJob?.cancel()
                 revealJob = scope.launch {
                     delay(REVEAL_FALLBACK_DELAY_MS)
@@ -1610,11 +1626,26 @@ class MockExamSession(context: Context) {
                 }
             }
         }
+        val wasReady = questionReady
         questionLoading = false
         questionReady = true
         webView?.let { wv ->
-            wv.scrollTo(0, 0)
+            if (!wasReady) wv.scrollTo(0, 0)
             wv.alpha = 1f
+        }
+    }
+
+    private fun scheduleSolutionHydrationReveal(wv: WebView, questionId: String) {
+        solutionRevealJob?.cancel()
+        solutionRevealJob = scope.launch {
+            delay(450L)
+            if (webView === wv && loadedReveal && loadedQuestionId == questionId && questionError == null) {
+                injectExamMode(wv, revealSolution = true, hideMeta = false)
+            }
+            delay(850L)
+            if (webView === wv && loadedReveal && loadedQuestionId == questionId && questionError == null) {
+                injectExamMode(wv, revealSolution = true, hideMeta = false)
+            }
         }
     }
 
@@ -1913,6 +1944,7 @@ class MockExamSession(context: Context) {
         buildJob?.cancel()
         refreshKeysJob?.cancel()
         revealJob?.cancel()
+        solutionRevealJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         currentAttempt?.takeIf { it.phase == AttemptPhase.RUNNING || it.phase == AttemptPhase.PAUSED }?.let { a ->
             val paused = if (a.phase == AttemptPhase.RUNNING) a.copy(phase = AttemptPhase.PAUSED) else a
@@ -1953,6 +1985,8 @@ function(reveal, hideMeta) {
         '.nitepad-mock-hidden { display: none !important; }',
         'html.nitepad-exam-locked .nitepad-exam-spoiler { display: none !important; }',
         'html.nitepad-exam-locked .nitepad-exam-nolick { pointer-events: none !important; user-select: text !important; }',
+        'html.nitepad-exam-revealed .nitepad-exam-solution { display: block !important; visibility: visible !important; opacity: 1 !important; max-height: none !important; height: auto !important; overflow: visible !important; }',
+        'html.nitepad-exam-revealed .nitepad-exam-stale { display: none !important; }',
         'header, nav, footer, aside { display: none !important; }',
         '.nitepad-mock-card { max-width: 100% !important; width: 100% !important; margin: 0 !important; padding: 14px 16px 24px 16px !important; box-shadow: none !important; border: none !important; }',
         '.nitepad-mock-card img { max-width: 100% !important; height: auto !important; }',
@@ -1963,13 +1997,16 @@ function(reveal, hideMeta) {
 
     if (reveal) {
       root.classList.remove('nitepad-exam-locked');
+      root.classList.add('nitepad-exam-revealed');
     } else {
+      root.classList.remove('nitepad-exam-revealed');
       root.classList.add('nitepad-exam-locked');
     }
 
     var badgeRe = /(MCQ\s*\((?:Single|More than One|Multiple)[^)]*\)|Numerical|Integer)\s*(?:\+\s*\d+\s*[-−–]\s*\d+)?/i;
     var metaRe = /^(?:JEE\s+(?:Main|Advanced)|IIT[- ]JEE)\s+(?:19|20)\d{2}/i;
-    var promoRe = /(Ultimate Online Test Series|Transform Your JEE|Plans start at|Start free trial|Check Out)/i;
+    var promoRe = /(Ultimate Online Test Series|Transform Your JEE|Plans start at|Start free trial|Check Out|Free chapter test|Test yourself on)/i;
+    var expandBtnRe = /^(?:show|view|see|reveal|check|open)\s+(?:the\s+)?(?:answer|solution|explanation)(?:\s*(?:&|and)\s*(?:solution|explanation))?$/i;
 
     function clearClass(cls) {
       var list = document.querySelectorAll('.' + cls);
@@ -1977,6 +2014,8 @@ function(reveal, hideMeta) {
     }
     clearClass('nitepad-mock-hidden');
     clearClass('nitepad-exam-spoiler');
+    clearClass('nitepad-exam-solution');
+    clearClass('nitepad-exam-stale');
     clearClass('nitepad-exam-nolick');
     clearClass('nitepad-mock-card');
 
@@ -2010,7 +2049,7 @@ function(reveal, hideMeta) {
       while (cur && cur !== document.body) {
         var c = countBadges(cur);
         var len = normText(cur).length;
-        if ((c === 1 || (c === 0 && cur.contains(firstBadgeEl))) && len >= 80 && len <= 22000) {
+        if ((c === 1 || (c === 0 && cur.contains(firstBadgeEl))) && len >= 80 && len <= 60000) {
           card = cur;
         } else if (c > 1) {
           break;
@@ -2043,7 +2082,7 @@ function(reveal, hideMeta) {
     var domOptions = [];
 
     if (scopeEl) {
-      var links = scopeEl.querySelectorAll('a[href*="room.examgoal.com"], a[href*="promotion_banner"]');
+      var links = scopeEl.querySelectorAll('a[href*="room.examgoal.com"], a[href*="promotion_banner"], a[href^="/test?"], a[href*="/test?"]');
       for (var l = 0; l < links.length; l++) {
         var best = links[l];
         var box = links[l].parentElement;
@@ -2064,6 +2103,21 @@ function(reveal, hideMeta) {
         }
       }
 
+      function markSolution(node) {
+        if (!node || node === scopeEl || node.classList.contains('nitepad-mock-hidden')) return;
+        node.classList.add('nitepad-exam-spoiler');
+        node.classList.add('nitepad-exam-solution');
+        if (reveal) {
+          var anc = node;
+          while (anc && anc !== scopeEl && anc !== card && !anc.classList.contains('nitepad-mock-hidden')) {
+            anc.classList.remove('hidden');
+            if (anc.removeAttribute) anc.removeAttribute('hidden');
+            if (anc.getAttribute && anc.getAttribute('aria-hidden') === 'true') anc.setAttribute('aria-hidden', 'false');
+            anc = anc.parentElement;
+          }
+        }
+      }
+
       var headings = scopeEl.querySelectorAll('h1, h2, h3, h4, h5');
       for (var h = 0; h < headings.length; h++) {
         var hd = headings[h];
@@ -2071,16 +2125,16 @@ function(reveal, hideMeta) {
         if (ht === 'answer' || ht === 'correct answer' || ht === 'explanation' || ht === 'solution') {
           var sectionBox = hd.parentElement;
           var collected = '';
-          if (sectionBox && sectionBox !== scopeEl && (!firstBadgeEl || !sectionBox.contains(firstBadgeEl)) && normText(sectionBox).length < 16000) {
-            sectionBox.classList.add('nitepad-exam-spoiler');
+          if (sectionBox && sectionBox !== scopeEl && (!firstBadgeEl || !sectionBox.contains(firstBadgeEl)) && normText(sectionBox).length < 50000) {
+            markSolution(sectionBox);
             collected = normText(sectionBox);
           } else {
-            hd.classList.add('nitepad-exam-spoiler');
+            markSolution(hd);
             var sib = hd.nextElementSibling;
             while (sib) {
               var st = normText(sib);
               if (/^(answer|explanation|solution)/i.test(st) || badgeRe.test(st)) break;
-              sib.classList.add('nitepad-exam-spoiler');
+              markSolution(sib);
               collected += ' ' + st;
               sib = sib.nextElementSibling;
             }
@@ -2123,7 +2177,12 @@ function(reveal, hideMeta) {
       for (var ip = 0; ip < inputs.length; ip++) {
         var inp = inputs[ip];
         var wrap = inp.closest ? (inp.closest('form') || inp.parentElement) : inp.parentElement;
-        (wrap && wrap !== scopeEl ? wrap : inp).classList.add('nitepad-exam-spoiler');
+        var target = (wrap && wrap !== scopeEl) ? wrap : inp;
+        target.classList.add('nitepad-exam-spoiler');
+        var itype = (inp.getAttribute && (inp.getAttribute('type') || '') || '').toLowerCase();
+        if (itype !== 'radio' && itype !== 'checkbox') {
+          target.classList.add('nitepad-exam-stale');
+        }
       }
 
       var micro = scopeEl.querySelectorAll('span, div, p');
@@ -2131,10 +2190,29 @@ function(reveal, hideMeta) {
         var me = micro[m];
         if (me.children.length > 2) continue;
         var mt = normText(me);
-        if (mt === 'Correct' || mt === 'Incorrect' || mt === 'Your answer' || mt === 'Your answer —' || mt === 'Your answer—') {
+        if (mt === 'Your answer' || mt === 'Your answer —' || mt === 'Your answer—') {
+          me.classList.add('nitepad-exam-spoiler');
+          me.classList.add('nitepad-exam-stale');
+        } else if (mt === 'Correct' || mt === 'Incorrect') {
           me.classList.add('nitepad-exam-spoiler');
         } else if (hideMeta && !reveal && metaRe.test(mt) && mt.length <= 90) {
           me.classList.add('nitepad-exam-spoiler');
+        }
+      }
+
+      if (reveal) {
+        var dets = scopeEl.querySelectorAll('details');
+        for (var d = 0; d < dets.length; d++) dets[d].open = true;
+        var btns = scopeEl.querySelectorAll('button, [role="button"], summary');
+        for (var bi = 0; bi < btns.length; bi++) {
+          var btn = btns[bi];
+          if (btn.getAttribute && btn.getAttribute('data-nitepad-expanded') === '1') continue;
+          if (btn.closest && btn.closest('.nitepad-mock-hidden')) continue;
+          var btxt = normText(btn);
+          if (btxt.length > 0 && btxt.length <= 42 && expandBtnRe.test(btxt)) {
+            if (btn.setAttribute) btn.setAttribute('data-nitepad-expanded', '1');
+            try { btn.click(); } catch (ce) {}
+          }
         }
       }
     }
